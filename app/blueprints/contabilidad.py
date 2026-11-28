@@ -894,14 +894,11 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
 
     cod_deb = vars_dict.get('cuenta_debito') or '513535'
     cod_cred = vars_dict.get('cuenta_credito') or '233525'
+    es_banco = str(cod_cred).startswith(('1110', '1120'))
     
-    cta_deb = conn.execute("SELECT id FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) LIMIT 1", (cod_deb, negocio_id)).fetchone()
-    if not cta_deb:
-        cta_deb = conn.execute("SELECT id FROM cuentas_puc WHERE codigo LIKE '51%%' AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) AND acepta_movimiento IS TRUE AND LENGTH(codigo) >= 6 ORDER BY codigo ASC LIMIT 1", (negocio_id,)).fetchone()
+    cta_deb = conn.execute("SELECT id FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) AND acepta_movimiento IS TRUE AND activo IS TRUE LIMIT 1", (cod_deb, negocio_id)).fetchone()
         
-    cta_cred = conn.execute("SELECT id, maneja_documentos FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) LIMIT 1", (cod_cred, negocio_id)).fetchone()
-    if not cta_cred:
-        cta_cred = conn.execute("SELECT id, maneja_documentos FROM cuentas_puc WHERE codigo LIKE '2335%%' AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) AND acepta_movimiento IS TRUE AND LENGTH(codigo) >= 6 ORDER BY codigo ASC LIMIT 1", (negocio_id,)).fetchone()
+    cta_cred = conn.execute("SELECT id, maneja_documentos FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) AND acepta_movimiento IS TRUE AND activo IS TRUE LIMIT 1", (cod_cred, negocio_id)).fetchone()
 
     if not cta_deb or not cta_cred:
         return None
@@ -923,9 +920,12 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
     
     hoy = fecha_override or date.today()
     concepto = vars_dict.get('concepto') or prog_row['descripcion'] or 'Gasto Fijo Recurrente'
+    from .rockola import _validar_tercero_id
     tercero_id = vars_dict.get('tercero_id')
+    if tercero_id and not _validar_tercero_id(conn, tercero_id):
+        return None
     centro_utilidad_id = vars_dict.get('centro_utilidad_id') or 1
-    desc_gen = f"Causación periódica: {concepto}"
+    desc_gen = f"{'Débito automático programado' if es_banco else 'Causación periódica'}: {concepto}"
 
     # Asientos Débito (Gasto) con soporte de distribución multi-centro
     distribucion_centros = vars_dict.get('distribucion_centros') or []
@@ -966,12 +966,12 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
             (negocio_id, comprobante_id, cuenta_id, cuenta, concepto, tipo, monto, registrado_por, tercero_id,
              tipo_documento_id, numero_documento, fecha, tipo_documento, descripcion_general, origen_tipo, centro_utilidad_id)
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-    """, (negocio_id, new_comp_id, cta_cred['id'], cod_cred, f"CxP - {concepto}", 'credito',
+    """, (negocio_id, new_comp_id, cta_cred['id'], cod_cred, (f"Débito automático - {concepto}" if es_banco else f"CxP - {concepto}"), 'credito',
           monto, 1, tercero_id, td_row['id'] if td_row else None, numero_documento_str, hoy, tipo_doc_codigo,
           desc_gen, 'causacion_recurrente', centro_utilidad_id))
 
     # Registrar en saldo_por_documentos si la cuenta o el tercero aplican
-    if tercero_id and cta_cred:
+    if tercero_id and cta_cred and not es_banco:
         conn.execute("""
             INSERT INTO saldo_por_documentos
                 (negocio_id, tercero_id, cuenta_id, tipo_documento, numero_documento,
@@ -4778,7 +4778,7 @@ def api_cxp_cuentas_buscar(negocio_id):
             WHERE (p.creada_por_negocio_id = %s OR p.creada_por_negocio_id IS NULL)
               AND p.acepta_movimiento = true
               AND p.activo = true
-              AND p.codigo LIKE '2%%'
+              AND (p.codigo LIKE '2%%' OR p.codigo LIKE '1110%%' OR p.codigo LIKE '1120%%')
         """
         params = [negocio_id]
         if q:
@@ -4904,6 +4904,7 @@ def api_suscripciones_gastos(negocio_id):
                 d['monto_recurrente'] = float(vars_h.get('monto_recurrente') or vars_h.get('monto') or 0.0)
                 d['cuenta_credito_nombre'] = _nom_cred.get(str(vars_h.get('cuenta_credito') or ''), '')
                 d['cuenta_debito_nombre'] = _nom_cred.get(str(vars_h.get('cuenta_debito') or ''), '')
+                d['modo_contrapartida'] = vars_h.get('modo_contrapartida') or ('banco' if str(vars_h.get('cuenta_credito') or '').startswith(('1110', '1120')) else 'cxp')
                 d['concepto'] = vars_h.get('concepto') or d['descripcion'] or 'Gasto Fijo'
                 d['nota'] = vars_h.get('nota') or ''
                 for k in ('ultimo_ejecutado', 'proximo_ejecutado'):
@@ -4956,15 +4957,7 @@ def api_suscripciones_gastos(negocio_id):
                     conn.close()
                     return jsonify({'ok': False, 'error': f'La suma de las sedes (${tot_dist_monto:,.2f}) no coincide con el monto total (${monto:,.2f})'}), 400
 
-            # Resolver tipo_doc_id (buscar CAU o GAS)
-            td = conn.execute("SELECT id FROM tipos_documento_negocio WHERE negocio_id = %s AND codigo IN ('CAU', 'CXP') LIMIT 1", (negocio_id,)).fetchone()
-            if not td:
-                td = conn.execute("SELECT id FROM tipos_documento_negocio WHERE negocio_id = %s AND codigo = 'GAS' LIMIT 1", (negocio_id,)).fetchone()
-            if not td:
-                td = conn.execute("SELECT id FROM tipos_documento_negocio WHERE negocio_id = %s LIMIT 1", (negocio_id,)).fetchone()
             
-            tipo_doc_id = td['id'] if td else 1
-
             # Resolver cuentas PUC sugeridas o seleccionadas exactamente
             cuenta_puc_id = data.get('cuenta_puc_id')
             cuenta_debito = (data.get('cuenta_debito') or '').strip()
@@ -5007,9 +5000,23 @@ def api_suscripciones_gastos(negocio_id):
                 if not _cred_ok:
                     conn.close()
                     return jsonify({'ok': False, 'error': 'La cuenta por pagar %s no existe en el plan contable: creela en Cuentas PUC antes de programar.' % cta_cred_cod}), 400
-            if not str(cta_cred_cod).startswith('2'):
+            if str(cta_cred_cod).startswith('1105'):
                 conn.close()
-                return jsonify({'ok': False, 'error': 'La contrapartida debe ser una cuenta del pasivo (clase 2)'}), 400
+                return jsonify({'ok': False, 'error': 'Las cajas no se acreditan solas: use una cuenta bancaria (1110/1120) o una cuenta por pagar (clase 2)'}), 400
+            if not (str(cta_cred_cod).startswith('2') or str(cta_cred_cod).startswith('1110') or str(cta_cred_cod).startswith('1120')):
+                conn.close()
+                return jsonify({'ok': False, 'error': 'La contrapartida debe ser una cuenta del pasivo (clase 2) o una cuenta bancaria (1110/1120)'}), 400
+            # Resolver tipo_doc_id (egreso si debito bancario, causacion si CxP)
+            _es_banco_td = str(cta_cred_cod).startswith(('1110', '1120'))
+            _orden_td = ['COMP_EGRESO', 'CAU', 'CXP', 'GAS'] if _es_banco_td else ['CAU', 'CXP', 'GAS']
+            td = None
+            for _c in _orden_td:
+                td = conn.execute("SELECT id FROM tipos_documento_negocio WHERE negocio_id = %s AND codigo = %s LIMIT 1", (negocio_id, _c)).fetchone()
+                if td:
+                    break
+            if not td:
+                td = conn.execute("SELECT id FROM tipos_documento_negocio WHERE negocio_id = %s LIMIT 1", (negocio_id,)).fetchone()
+            tipo_doc_id = td['id'] if td else 1
 
             vars_h = {
                 'tipo_programacion': 'gasto_fijo_recurrente',
@@ -5021,6 +5028,7 @@ def api_suscripciones_gastos(negocio_id):
                 'cuenta_debito': cta_deb_cod,
                 'cuenta_puc_id': int(cuenta_puc_id) if cuenta_puc_id else None,
                 'cuenta_credito': cta_cred_cod,
+                'modo_contrapartida': 'banco' if str(cta_cred_cod).startswith(('1110', '1120')) else 'cxp',
                 'cuenta_puc_credito_id': int(_cred_id) if _cred_id else None,
                 'nota': nota
             }
@@ -5124,7 +5132,7 @@ def api_suscripciones_ejecutar_ahora(negocio_id, pid):
             """, (ahora, proximo, pid))
             conn.commit()
             conn.close()
-            return jsonify({'ok': True, 'comprobante_id': comp_id, 'mensaje': 'Gasto recurrente causado a Cuentas por Pagar exitosamente.'})
+            return jsonify({'ok': True, 'comprobante_id': comp_id, 'mensaje': ('Débito automático ejecutado exitosamente.' if str((vars_dict.get('cuenta_credito') or '')).startswith(('1110', '1120')) else 'Gasto recurrente causado a Cuentas por Pagar exitosamente.')})
         else:
             conn.close()
             return jsonify({'ok': False, 'error': 'No fue posible generar el comprobante. Verifique el monto y cuentas.'}), 400

@@ -596,7 +596,8 @@
         <!-- Cuenta Contrapartida CxP (Buscador Autocomplete Dropdown) -->
         <div class="relative">
           <div class="flex justify-between items-center mb-1">
-            <label class="block text-xs font-semibold text-gray-600 uppercase">Cuenta Contrapartida (CxP) <span class="text-rose-500">*</span></label>
+            <label class="block text-xs font-semibold text-gray-600 uppercase">Cuenta Contrapartida <span class="text-rose-500">*</span></label>
+            <p class="text-[10px] text-gray-400 mb-1">Puede ser una cuenta por pagar o débito automático de cuenta bancaria. Las cajas no aplican.</p>
             <button type="button" onclick="crearSuscripcionCxP(document.getElementById('modal-suscripcion-cxp-txt').value.trim())" class="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold hover:underline flex items-center gap-0.5 cursor-pointer">
               <span>✨+</span> Nueva Cuenta
             </button>
@@ -3880,7 +3881,8 @@
         return;
       }
 
-      tb.innerHTML = progs.map(p => {
+      const esBancoSus = p => { const cc = String(((p.variables_h || {}).cuenta_credito) || ''); return (p.modo_contrapartida || (cc.startsWith('1110') || cc.startsWith('1120') ? 'banco' : 'cxp')) === 'banco'; };
+      const filaSuscripcion = p => {
         const proxStr = p.proximo_ejecutado ? p.proximo_ejecutado.split('T')[0] : 'Pendiente';
         const freqLbl = {
           'mensual': 'Cada mes',
@@ -3943,7 +3945,7 @@
             <td class="px-3 py-2.5 text-center">
               <div class="flex items-center justify-center gap-1.5">
                 <button onclick="ejecutarSuscripcionAhora(${p.id}, '${escapeJsString(p.concepto)}')"
-                        class="p-1 rounded-lg text-emerald-600 hover:bg-emerald-50 transition cursor-pointer" title="Registrar a Cuentas por Pagar Ahora">
+                        class="p-1 rounded-lg text-emerald-600 hover:bg-emerald-50 transition cursor-pointer" title="${esBancoSus(p) ? 'Ejecutar débito ahora' : 'Registrar a Cuentas por Pagar Ahora'}">
                   ▶️
                 </button>
                 <button onclick="toggleSuscripcionGasto(${p.id})"
@@ -3958,7 +3960,10 @@
             </td>
           </tr>
         `;
-      }).join('');
+      };
+      const gbSus = progs.filter(esBancoSus), gxSus = progs.filter(p => !esBancoSus(p));
+      const divSus = (t, n) => `<tr><td colspan="10" class="px-3 pt-4 pb-1"><div class="flex items-center gap-2"><span class="text-[11px] font-extrabold uppercase tracking-wide text-gray-500">${t} (${n})</span><span class="flex-1 border-t border-gray-200"></span></div></td></tr>`;
+      tb.innerHTML = (gbSus.length ? divSus('🏦 DÉBITO AUTOMÁTICO — BANCOS', gbSus.length) + gbSus.map(filaSuscripcion).join('') : '') + (gxSus.length ? divSus('🧾 CUENTAS POR PAGAR', gxSus.length) + gxSus.map(filaSuscripcion).join('') : '');
 
     } catch (e) {
       console.error(e);
@@ -4372,7 +4377,7 @@
                 ${c.cuenta_codigo ? `<span class="text-[10px] text-gray-400 font-mono">PUC: ${c.cuenta_codigo}</span>` : ''}
               </div>
               <div class="flex items-center gap-1.5">
-                <span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">CxP</span>
+                ${((c.cuenta_codigo||'').startsWith('1110')||(c.cuenta_codigo||'').startsWith('1120')) ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">Banco</span>' : '<span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">CxP</span>'}
                 <span class="text-[10px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded font-bold border border-indigo-100">Seleccionar</span>
               </div>
             </div>

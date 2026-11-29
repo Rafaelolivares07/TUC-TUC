@@ -135,30 +135,32 @@ _CATEGORIA_BUSQUEDA = """
 _BUSQUEDA = f"""
 WITH venta AS (
     SELECT 'productos' AS tipo, p.id, p.nombre, {_CATEGORIA_BUSQUEDA} AS categoria,
-           t.nombre AS negocio, t.slug, p.precio, {_AMBITO_PRODUCTO} AS ambito, 0 AS grupo
+           t.nombre AS negocio, t.slug, p.precio, {_AMBITO_PRODUCTO} AS ambito, 0 AS grupo,
+           p.descripcion
       {_PRODUCTOS_PUBLICOS}
     UNION ALL
-    SELECT 'platos', p.id, p.nombre, {_CATEGORIA_BUSQUEDA}, r.nombre, r.slug, p.precio, {_AMBITO_CARTA}, 0
+    SELECT 'platos', p.id, p.nombre, {_CATEGORIA_BUSQUEDA}, r.nombre, r.slug, p.precio, {_AMBITO_CARTA}, 0,
+           p.descripcion
       {_PLATOS_PUBLICOS}
     UNION ALL
     SELECT 'publicaciones', p.id, p.nombre, p.categoria, {_ORIGEN_PUBLICACION},
-           NULL, NULLIF(p.precio,0), {_AMBITO_PRODUCTO}, 0
+           NULL, NULLIF(p.precio,0), {_AMBITO_PRODUCTO}, 0, p.descripcion
       {_PUBLICACIONES_APROBADAS} AND s.negocio_destino_id IS NULL
 ), fichas AS (
     SELECT * FROM venta
     UNION ALL
-    SELECT 'categorias', 0, min(categoria), NULL, NULL, NULL, NULL, '', 1
+    SELECT 'categorias', 0, min(categoria), NULL, NULL, NULL, NULL, '', 1, NULL AS descripcion
       FROM venta
      WHERE NULLIF(categoria, '') IS NOT NULL
        AND lower(categoria) NOT IN ('carta', 'sin categoria', 'sin categoría')
        AND (%(ambito)s = '' OR ambito = %(ambito)s)
      GROUP BY translate(lower(categoria), '{_ACENTOS}', '{_SIN_ACENTOS}')
     UNION ALL
-    SELECT 'tiendas', t.id, t.nombre, 'Tienda', t.nombre, t.slug, NULL, 'productos', 2
+    SELECT 'tiendas', t.id, t.nombre, 'Tienda', t.nombre, t.slug, NULL, 'productos', 2, NULL AS descripcion
       FROM tiendas t
      WHERE t.activo IS TRUE AND (t.fecha_vence IS NULL OR t.fecha_vence >= CURRENT_DATE)
     UNION ALL
-    SELECT 'restaurantes', r.id, r.nombre, 'Restaurante', r.nombre, r.slug, NULL, 'restaurantes', 2
+    SELECT 'restaurantes', r.id, r.nombre, 'Restaurante', r.nombre, r.slug, NULL, 'restaurantes', 2, NULL AS descripcion
       {_RESTAURANTES_PUBLICOS}
 ), nombres AS (
     SELECT *, translate(lower(btrim(regexp_replace(nombre, '[^[:alnum:]_]+', ' ', 'g'))),
@@ -166,7 +168,9 @@ WITH venta AS (
            CASE WHEN ambito = 'servicios' THEN
                 translate(lower(regexp_replace(negocio, '[^[:alnum:]_]+', ' ', 'g')),
                           '{_ACENTOS}', '{_SIN_ACENTOS}')
-           END AS termino_negocio
+           END AS termino_negocio,
+           translate(lower(btrim(regexp_replace(COALESCE(descripcion, ''), '[^[:alnum:]_]+', ' ', 'g'))),
+                     '{_ACENTOS}', '{_SIN_ACENTOS}') AS termino_descripcion
       FROM fichas
      WHERE (%(ambito)s = '' OR ambito IN ('', %(ambito)s))
        AND (%(rubro)s = '' OR (grupo = 0 AND
@@ -182,7 +186,7 @@ WITH venta AS (
      WHERE %(q)s = '' OR NOT EXISTS (
         SELECT 1 FROM unnest(string_to_array(%(q)s, ' ')) AS palabras(palabra)
          WHERE NOT EXISTS (
-            SELECT 1 FROM unnest(string_to_array(concat_ws(' ', termino, termino_negocio), ' ')) AS nombre(palabra_publica)
+            SELECT 1 FROM unnest(string_to_array(concat_ws(' ', termino, termino_negocio, termino_descripcion), ' ')) AS nombre(palabra_publica)
              WHERE starts_with(palabra_publica, palabra)
          )
      )

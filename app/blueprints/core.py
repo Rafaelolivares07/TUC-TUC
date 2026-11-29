@@ -869,7 +869,7 @@ def api_admin_db_estructura(nombre):
             SELECT a.attname
             FROM pg_index i
             JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-            WHERE i.indrelid = %s::regclass AND i.indisprimary
+            WHERE i.indrelid = to_regclass(quote_ident(%s)) AND i.indisprimary
         """, (nombre,)).fetchall()
         primary_key = [r['attname'] for r in pk_rows]
         

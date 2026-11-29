@@ -514,7 +514,7 @@
                     header.innerHTML = headerHTML;
 
                     // Actualizar total
-                    document.getElementById('total-registros').textContent = data.total_registros.toLocaleString();
+                    document.getElementById('total-registros').textContent = data.total.toLocaleString();
 
                     // Establecer columna de orden (PK o primera columna)
                     ordenActual = data.primary_key[0] || data.columnas[0]?.column_name || '';

@@ -3,7 +3,7 @@
   if (!carousel) return;
   const slides = [...carousel.querySelectorAll('img')];
   if (slides.length < 2) return;
-  const descripcion = document.getElementById('hero-descripcion');
+  const frase = document.getElementById('hero-frase');
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   let current = 0;
   window.setInterval(() => {
@@ -12,6 +12,11 @@
     current = (current + 1) % slides.length;
     const slide = slides[current];
     slide.hidden = false;
-    if (descripcion) descripcion.textContent = slide.dataset.descripcion;
+    if (frase && slide.dataset.descripcion) {
+      frase.textContent = slide.dataset.descripcion;
+      frase.classList.remove('cambia');
+      void frase.offsetWidth;
+      frase.classList.add('cambia');
+    }
   }, 7000);
 })();

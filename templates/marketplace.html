@@ -6,9 +6,9 @@
 <meta name="description" content="Encuentra productos y servicios de tu zona y de otras ciudades. Descubre comercios y consulta dónde entregan.">
 {% include 'marketplace_estilos.html' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='marketplace/busqueda.css', v=1) }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='marketplace/carrusel.css', v=3) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='marketplace/carrusel.css', v=4) }}">
 <script src="{{ url_for('static', filename='marketplace/busqueda.js', v=2) }}" defer></script>
-<script src="{{ url_for('static', filename='marketplace/carrusel.js', v=3) }}" defer></script>
+<script src="{{ url_for('static', filename='marketplace/carrusel.js', v=4) }}" defer></script>
 </head>
 <body>
 <header class="head"><div class="head-inner wrap">
@@ -31,7 +31,6 @@
 <div class="hero-copy">
 <div class="tagline"><span class="pin" aria-hidden="true"></span>Compra local</div>
 <h1 id="hero-title">Lo que buscas,<br><em>cerca de ti.</em></h1>
-<p id="hero-descripcion">{{ escenas[0][2] }}</p>
 <div class="market-search">
 <form id="search" class="search" role="search" action="{{ url_for('marketplace.portada') }}#explorar" data-sugerencias="{{ url_for('marketplace.portada', sugerencias=1) }}">
 <span class="search-icon" aria-hidden="true"></span>
@@ -50,6 +49,7 @@
   {% for archivo, alt, descripcion, ancho, alto in escenas %}
   <img src="{{ url_for('static', filename='marketplace/' ~ archivo) }}" alt="{{ alt }}" data-descripcion="{{ descripcion }}" width="{{ ancho }}" height="{{ alto }}" draggable="false"{% if loop.first %} fetchpriority="high"{% else %} decoding="async" loading="lazy" hidden{% endif %}>
   {% endfor %}
+  <p class="hero-caption" id="hero-frase">{{ escenas[0][2] }}</p>
 </div>
 </section>
 {% endif %}

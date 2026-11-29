@@ -37,8 +37,8 @@
     border-radius: 17px 17px 0 0;
   }
   .hero-caption {
-    padding: 10px 14px;
+    padding: 8px 12px;
     border-radius: 0 0 17px 17px;
-    font-size: 1.05rem;
+    font-size: .95rem;
   }
 }

@@ -1,4 +1,6 @@
 """Buscador clinico de la drogueria: sintoma/diagnostico -> medicamentos -> ofertas. Publico, stdlib+flask."""
+from decimal import Decimal
+
 from flask import Blueprint, jsonify, request
 
 bp = Blueprint("farmacia", __name__)
@@ -44,8 +46,21 @@ def buscar_clinico(conn, q, limite=50):
                 AND p.disponible IS TRUE AND p.precio > 0
               ORDER BY CASE WHEN p.medicamento_id = ANY(%s) THEN 0 ELSE 1 END, p.precio
               LIMIT %s""", (sorted(meds), ids_directos or [-1], limite)).fetchall()
-    return {"sintomas": sintomas, "diagnosticos": diagnosticos,
-            "medicamentos": directos, "ofertas": ofertas, "total": len(ofertas)}
+    return {"sintomas": _jsonable(sintomas), "diagnosticos": _jsonable(diagnosticos),
+            "medicamentos": _jsonable(directos), "ofertas": _jsonable(ofertas),
+            "total": len(ofertas)}
+
+
+def _jsonable(rows):
+    """PostgreSQLRow/Decimal -> dict/float (jsonify no los serializa)."""
+    out = []
+    for r in rows:
+        d = dict(r.items()) if hasattr(r, "items") else dict(r)
+        for k, v in d.items():
+            if isinstance(v, Decimal):
+                d[k] = float(v)
+        out.append(d)
+    return out
 
 
 @bp.get("/api/farmacia/buscar")

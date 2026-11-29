@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tuc-Tuc · Marketplace</title>
-<meta name="description" content="Descubre restaurantes y tiendas de tu zona. Encuentra productos y servicios y consulta dónde entregan.">
+<meta name="description" content="Encuentra productos y servicios de tu zona y de otras ciudades. Descubre comercios y consulta dónde entregan.">
 {% include 'marketplace_estilos.html' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='marketplace/busqueda.css', v=1) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='marketplace/carrusel.css', v=2) }}">
@@ -20,7 +20,7 @@
 {% if aviso %}<p class="wrap notice" role="status">Recibimos tu solicitud. Tu oferta aparecerá cuando quede confirmada.</p>{% endif %}
 {% if not campana %}
 {% set escenas = [
-  ('barrio.webp', 'Dos mujeres intercambian una bolsa de mercado en una tienda', 'Descubre restaurantes y tiendas de tu zona.', 1400, 933),
+  ('comercios-zona.webp', 'Una calle colombiana con una tienda, un restaurante y una droguería', 'Encuentra productos y servicios de tu zona y de otras ciudades.', 1536, 1024),
   ('restaurante.webp', 'Una mesera sirve un almuerzo en un restaurante de barrio', 'Descubre los platos de los restaurantes de tu zona.', 1536, 1024),
   ('comida-rapida.webp', 'Un cocinero sirve una hamburguesa con papas en un local de comida rápida', 'Hamburguesas, papas y otros antojos cerca de ti.', 1536, 1024),
   ('compra-zona.webp', 'Una clienta elige productos frescos en un mercado de su zona', 'Encuentra productos frescos en los comercios de tu zona.', 1399, 933),

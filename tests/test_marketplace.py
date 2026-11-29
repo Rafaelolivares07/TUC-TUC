@@ -599,7 +599,9 @@ class CompraMarketplaceTest(unittest.TestCase):
         self.assertIn("Hola, David", html)
         self.assertIn('"telefono": "3001112233"', html)
         self.assertNotIn('href="/entrar"', html)
-        self.assertIn("@media(max-width:1024px){.head nav a{display:none}}", html)
+        # 29-11 Rafa: nav visible en todo ancho (unificado movil+PC), ya no se oculta
+        self.assertNotIn(".head nav a{display:none}", html)
+        self.assertIn(".head nav{display:flex;gap:10px;margin-left:auto;font-size:.76rem}", html)
         self.assertIn(".head-inner{flex-wrap:wrap", html)
 
     def test_portada_invitada_muestra_entrar(self):

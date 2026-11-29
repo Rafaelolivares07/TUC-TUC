@@ -6,6 +6,7 @@
   const controls = carousel.querySelector('.market-carousel-controls');
   const dots = [...carousel.querySelectorAll('.market-carousel-dots i')];
   const status = carousel.querySelector('.market-carousel-status');
+  const descripcion = document.getElementById('hero-descripcion');
   const toggle = controls.querySelector('.market-carousel-toggle');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let current = 0;
@@ -16,9 +17,11 @@
     slides[current].hidden = true;
     dots[current].classList.remove('is-current');
     current = (current + direction + slides.length) % slides.length;
-    slides[current].hidden = false;
+    const slide = slides[current];
+    slide.hidden = false;
     dots[current].classList.add('is-current');
-    if (announce) status.textContent = `Imagen ${current + 1} de ${slides.length}. ${slides[current].alt}`;
+    descripcion.textContent = slide.dataset.descripcion;
+    if (announce) status.textContent = `Imagen ${current + 1} de ${slides.length}. ${slide.alt}. ${slide.dataset.descripcion}`;
   }
 
   function setRotation(running) {

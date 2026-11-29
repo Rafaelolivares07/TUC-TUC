@@ -6,9 +6,9 @@
 <meta name="description" content="Descubre restaurantes y tiendas de tu zona. Encuentra productos y servicios y consulta dónde entregan.">
 {% include 'marketplace_estilos.html' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='marketplace/busqueda.css', v=1) }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='marketplace/carrusel.css', v=1) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='marketplace/carrusel.css', v=2) }}">
 <script src="{{ url_for('static', filename='marketplace/busqueda.js', v=2) }}" defer></script>
-<script src="{{ url_for('static', filename='marketplace/carrusel.js', v=1) }}" defer></script>
+<script src="{{ url_for('static', filename='marketplace/carrusel.js', v=2) }}" defer></script>
 </head>
 <body>
 <header class="head"><div class="head-inner wrap">
@@ -18,11 +18,18 @@
 </div></header>
 <main id="inicio">
 {% if aviso %}<p class="wrap notice" role="status">Recibimos tu solicitud. Tu oferta aparecerá cuando quede confirmada.</p>{% endif %}
-{% if not campana %}<section class="hero wrap" aria-labelledby="hero-title">
+{% if not campana %}
+{% set escenas = [
+  ('barrio.webp', 'Dos mujeres intercambian una bolsa de mercado en una tienda', 'Descubre restaurantes y tiendas de tu zona.', 1400, 933),
+  ('compra-zona.webp', 'Una clienta elige productos frescos en un mercado de su zona', 'Encuentra productos frescos en los comercios de tu zona.', 1399, 933),
+  ('envios-ciudades.webp', 'Un negocio entrega a un repartidor un paquete listo para enviar', 'Pide productos de tu zona o recibe envíos de otras ciudades.', 1399, 933),
+  ('drogueria.webp', 'Una farmacéutica entrega una bolsa a una clienta en una droguería de barrio', 'Medicamentos y cuidado personal en droguerías de tu zona.', 1536, 1024)
+] %}
+<section class="hero wrap" aria-labelledby="hero-title">
 <div class="hero-copy">
 <div class="tagline"><span class="pin" aria-hidden="true"></span>Compra local</div>
 <h1 id="hero-title">Lo que buscas,<br><em>cerca de ti.</em></h1>
-<p>Descubre restaurantes y tiendas de tu zona.</p>
+<p id="hero-descripcion">{{ escenas[0][2] }}</p>
 <div class="market-search">
 <form id="search" class="search" role="search" action="{{ url_for('marketplace.portada') }}#explorar" data-sugerencias="{{ url_for('marketplace.portada', sugerencias=1) }}">
 <span class="search-icon" aria-hidden="true"></span>
@@ -38,12 +45,12 @@
 </div>
 </div>
 <div class="hero-media market-carousel" role="group" aria-label="Escenas del Marketplace">
-  <img src="{{ url_for('static', filename='marketplace/barrio.webp') }}" alt="Dos mujeres intercambian una bolsa de mercado en una tienda" width="1400" height="933" fetchpriority="high" draggable="false">
-  <img src="{{ url_for('static', filename='marketplace/compra-zona.webp') }}" alt="Una clienta elige productos frescos en un mercado de su zona" width="1399" height="933" decoding="async" loading="lazy" draggable="false" hidden>
-  <img src="{{ url_for('static', filename='marketplace/envios-ciudades.webp') }}" alt="Un negocio entrega a un repartidor un paquete listo para enviar" width="1399" height="933" decoding="async" loading="lazy" draggable="false" hidden>
+  {% for archivo, alt, descripcion, ancho, alto in escenas %}
+  <img src="{{ url_for('static', filename='marketplace/' ~ archivo) }}" alt="{{ alt }}" data-descripcion="{{ descripcion }}" width="{{ ancho }}" height="{{ alto }}" draggable="false"{% if loop.first %} fetchpriority="high"{% else %} decoding="async" loading="lazy" hidden{% endif %}>
+  {% endfor %}
   <div class="market-carousel-controls" hidden>
     <button type="button" class="market-carousel-prev" aria-label="Imagen anterior"><span aria-hidden="true">‹</span></button>
-    <span class="market-carousel-dots" aria-hidden="true"><i class="is-current"></i><i></i><i></i></span>
+    <span class="market-carousel-dots" aria-hidden="true">{% for escena in escenas %}<i{% if loop.first %} class="is-current"{% endif %}></i>{% endfor %}</span>
     <button type="button" class="market-carousel-next" aria-label="Imagen siguiente"><span aria-hidden="true">›</span></button>
     <button type="button" class="market-carousel-toggle" aria-label="Pausar carrusel"><span aria-hidden="true">❚❚</span></button>
   </div>

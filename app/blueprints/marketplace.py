@@ -29,7 +29,8 @@ LIMITE_ICONO_OFERTANTE = 160_000
 DIMENSION_ICONO_OFERTANTE = 320
 VIGENCIA_COMPRADOR = 90 * 24 * 60 * 60
 CATEGORIAS = {"": "Todo", "restaurantes": "Comida y bebidas",
-              "productos": "Productos", "servicios": "Servicios"}
+              "productos": "Productos", "servicios": "Servicios",
+              "medicamentos": "Medicamentos"}
 LIMITE = 24
 METODO_CONTRAENTREGA = "contraentrega"
 
@@ -66,7 +67,7 @@ _PUBLICACIONES_APROBADAS = """
 _NOMBRE_OFERTANTE = """CASE WHEN s.contacto_aprobado OR ofertante.icono_marketplace IS NOT NULL
                             THEN s.nombre END"""
 _ORIGEN_PUBLICACION = f"COALESCE({_NOMBRE_OFERTANTE}, 'Publicación particular')"
-_AMBITO_PRODUCTO = f"CASE WHEN {TIPO_OFERTA_SQL} = 'servicio' THEN 'servicios' ELSE 'productos' END"
+_AMBITO_PRODUCTO = f"CASE WHEN p.medicamento_id IS NOT NULL THEN 'medicamentos' WHEN {TIPO_OFERTA_SQL} = 'servicio' THEN 'servicios' ELSE 'productos' END"
 _AMBITO_CARTA = f"CASE WHEN {TIPO_OFERTA_SQL} = 'servicio' THEN 'servicios' ELSE 'restaurantes' END"
 
 
@@ -940,9 +941,17 @@ def _cookie_editor(respuesta, sesion, solicitud_id=None):
     return respuesta
 
 
+def asegurar_medicamento_id(conn):
+    def migrar():
+        conn.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS medicamento_id INTEGER")
+        conn.commit()
+    asegurar_una_vez("productos.medicamento_id", migrar)
+
+
 def _conexion_publicaciones():
     conn = get_db_connection()
     asegurar_tipo_oferta(conn)
+    asegurar_medicamento_id(conn)
     asegurar_una_vez("marketplace.solicitudes", lambda: _crear_solicitudes(conn))
     return conn
 

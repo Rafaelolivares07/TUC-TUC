@@ -14,7 +14,7 @@
 <header class="head"><div class="head-inner wrap">
 {% include 'marketplace_logo.html' %}
 <nav aria-label="Navegación principal"><a href="#explorar">Explorar</a><a href="#negocios">Para negocios</a><a href="#reparto">Reparto</a></nav>
-<span class="mp-userpill"><a class="btn dark publish" href="{{ url_for('marketplace.publicar') }}">Publicar gratis</a>{% if usuario %}<span class="mp-hello">Hola, {{ usuario.nombre|e }}</span>{% else %}<a class="mp-login" href="/entrar">Entrar</a>{% endif %}</span><button class="btn clear mp-cart-btn" id="mp-cart-open" type="button">Carrito <b id="mp-cart-count">0</b></button>{% if usuario %}{% if usuario.negocios %}<span class="mp-sell">Vendes:{% for n in usuario.negocios %} <a href="https://{{ n.slug }}.tuc-tuc.co/" target="_blank" rel="noopener">{{ n.nombre|e }}</a>{% endfor %}</span>{% endif %}{% endif %}
+<span class="mp-userpill"><a class="btn dark publish" href="{{ url_for('marketplace.publicar') }}">Publicar gratis</a>{% if usuario %}<span class="mp-hello">Hola, {{ usuario.nombre|e }}</span>{% else %}<a class="mp-login" href="/entrar">Entrar</a>{% endif %}<button class="btn clear mp-cart-btn" id="mp-cart-open" type="button">Carrito <b id="mp-cart-count">0</b></button></span>{% if usuario %}{% if usuario.negocios %}<span class="mp-sell">Vendes:{% for n in usuario.negocios %} <a href="https://{{ n.slug }}.tuc-tuc.co/" target="_blank" rel="noopener">{{ n.nombre|e }}</a>{% endfor %}</span>{% endif %}{% endif %}
 </div></header>
 <main id="inicio">
 {% if aviso %}<p class="wrap notice" role="status">Recibimos tu solicitud. Tu oferta aparecerá cuando quede confirmada.</p>{% endif %}
@@ -131,13 +131,16 @@ for (const button of plans) {
 .mp-login{font-weight:700;font-size:.9rem;white-space:nowrap;text-decoration:underline;text-underline-offset:4px}
 .mp-sell{font-size:.82rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
 .mp-sell a{font-weight:700;text-decoration:underline;text-underline-offset:3px}
-.mp-userpill{display:contents}
+.mp-userpill{display:inline-flex;align-items:center;gap:10px;background:var(--ink);border-radius:100px;padding:5px 16px 5px 5px;color:#fff}
+.mp-userpill .publish{min-height:0;margin-left:0;padding:9px 16px;font-size:.9rem;border-radius:100px}
+.mp-userpill .mp-hello{color:var(--lime)}
+.mp-userpill .mp-login{color:#fff;text-decoration:none}
+.mp-userpill .mp-cart-btn{border:1px solid #5c7a6b;color:#fff;background:transparent;border-radius:100px;min-height:0;padding:8px 14px;font-size:.9rem}
 .mp-pinrow{display:flex;gap:8px}
 .mp-pinrow input{flex:1;border:1px solid #c6d1c6;border-radius:9px;padding:10px;font:inherit;min-width:0}
 .mp-pinrow button{border:1px solid #829587;background:transparent;border-radius:9px;padding:10px 14px;font-weight:700;white-space:nowrap}
 @media(max-width:760px){.mp-hello{max-width:100px;overflow:hidden;text-overflow:ellipsis;font-size:.82rem}.mp-login{font-size:.82rem}}
-@media(max-width:1024px){.head nav a{display:none}}
-@media(max-width:760px){.head-inner{flex-wrap:wrap;row-gap:6px;padding-block:8px}.mp-userpill{display:inline-flex;align-items:center;gap:10px;background:var(--ink);border-radius:100px;padding:5px 16px 5px 5px}.mp-userpill .publish{min-height:0;padding:7px 13px;font-size:.82rem;border-radius:100px}.mp-userpill .mp-hello{color:var(--lime);max-width:110px;font-size:.82rem}.mp-userpill .mp-login{color:#fff;text-decoration:none;font-size:.82rem}.mp-sell{flex-basis:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:none;font-size:.78rem}}
+@media(max-width:760px){.head-inner{flex-wrap:wrap;row-gap:6px;padding-block:8px}.mp-userpill{flex-basis:100%;justify-content:space-between;gap:8px;padding:5px 12px 5px 5px}.mp-userpill .publish{padding:7px 13px;font-size:.82rem}.mp-userpill .mp-hello{max-width:110px;font-size:.82rem}.mp-userpill .mp-login{font-size:.82rem}.mp-userpill .mp-cart-btn{padding:7px 11px;font-size:.82rem}.mp-sell{flex-basis:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:none;font-size:.78rem}}
 </style>
 <div class="mp-cart" id="mp-cart" hidden>
 <div class="mp-cart-panel" role="dialog" aria-label="Carrito del Marketplace">

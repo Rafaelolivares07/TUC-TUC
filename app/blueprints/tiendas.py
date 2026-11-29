@@ -1435,6 +1435,19 @@ def _asegurar_imagenes_categorias(conn, tienda_id, tercero_id):
     conn.commit()
 
 
+def _foto_producto_tienda(imagen, slug, producto_id):
+    """URL publica de la foto principal del producto en vitrina.
+
+    La foto guardada como data: base64 (flujo publicar de marketplace) no
+    puede viajar cruda en el JSON (decenas de KB por fila), asi que se sirve
+    por la ruta /foto del API tienda. Lo demas sigue la regla central.
+    """
+    from .marketplace import _FORMATOS_FOTO, _foto_publica
+    cruda = imagen or ""
+    if cruda.partition(",")[0].lower() in _FORMATOS_FOTO:
+        return url_for("tiendas.api_tienda_producto_foto", slug=slug, producto_id=producto_id)
+    return _foto_publica(cruda)
+
 @bp.route('/api/tienda/<slug>/productos')
 def api_tienda_productos(slug):
     conn = get_db_connection()
@@ -1541,7 +1554,6 @@ def api_tienda_productos(slug):
                 ).fetchall()
             ]
 
-        from .marketplace import _foto_publica
         resultado = []
         for p in productos:
             pid = p['id']
@@ -1553,7 +1565,7 @@ def api_tienda_productos(slug):
             cat_p = p['categoria'] or ''
             resultado.append({
                 'id': pid, 'nombre': p['nombre'], 'categoria': cat_p, 'tipo_oferta': p['tipo_oferta'],
-                'precio': float(p['precio']), 'costo': float(p['costo'] or 0), 'imagen': _foto_publica(p['imagen']),
+                'precio': float(p['precio']), 'costo': float(p['costo'] or 0), 'imagen': _foto_producto_tienda(p['imagen'], slug, pid),
                 'disponible': p['disponible'], 'orden': p['orden'],
                 'descripcion': p['descripcion'] or '',
                 'codigo_barra': p['codigo_barra'] or '',
@@ -4363,6 +4375,22 @@ def api_tienda_producto_imagenes(slug, producto_id):
     finally:
         conn.close()
 
+
+@bp.route('/api/tienda/<slug>/producto/<int:producto_id>/foto')
+def api_tienda_producto_foto(slug, producto_id):
+    """Sirve los bytes de la foto principal (formato data: base64)."""
+    from .marketplace import _servir_imagen
+    conn = get_db_connection()
+    try:
+        fila = conn.execute(
+            """SELECT p.imagen AS imagen FROM productos p
+               JOIN tiendas t ON t.tercero_id = p.negocio_id
+               WHERE t.slug = %s AND p.id = %s""",
+            (slug, producto_id)
+        ).fetchone()
+    finally:
+        conn.close()
+    return _servir_imagen(fila)
 
 @bp.route('/api/tienda/<slug>/producto/<int:producto_id>/imagen-extra', methods=['POST'])
 def api_tienda_producto_imagen_extra(slug, producto_id):

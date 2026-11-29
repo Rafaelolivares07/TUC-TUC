@@ -14,3 +14,6 @@
 .market-all,#market-sin-sugerencias{display:block;margin:0;padding:10px 13px;font-weight:700}
 .market-all{border-top:1px solid var(--line);background:#f5f8f2}
 @media(max-width:420px){.market-option{grid-template-columns:35px minmax(0,1fr)}.market-option b{grid-column:2;font-size:.82rem}}
+/* Resultados: foto completa sin recorte en alto (meds y todo producto vertical). Sin blur: fondo blanco. */
+.card-photo{background:#fff}
+.card-photo img{object-fit:contain}

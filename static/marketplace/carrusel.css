@@ -1,3 +1,7 @@
+#hero-descripcion {
+  min-block-size: 2lh;
+}
+
 .market-carousel [hidden] {
   display: none;
 }

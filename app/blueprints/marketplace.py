@@ -254,7 +254,7 @@ def _foto_publica(valor):
             return valor
     except ValueError:
         pass
-    if "/" not in valor and "\\" not in valor and valor not in (".", ".."):
+    if "/" not in valor and "\\" not in valor and ":" not in valor and valor not in (".", ".."):
         return "/static/uploads/" + quote(valor)
     return ""
 

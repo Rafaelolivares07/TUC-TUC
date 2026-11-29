@@ -1412,6 +1412,29 @@ def api_tienda_dias_pagados(slug):
 # ── API productos ──────────────────────────────────────────────────────────────
 
 @bp.route('/api/caja/<slug>/productos')
+def _asegurar_imagenes_categorias(conn, tienda_id, tercero_id):
+    """Rellena tienda_categorias.imagen vacias con las URLs V1 (tabla categorias).
+    Idempotente; respeta puestas a mano; no falla si V1 ya no existe."""
+    if not conn.execute("SELECT to_regclass('categorias')").fetchone()[0]:
+        return
+    conn.execute("""
+        INSERT INTO tienda_categorias (tienda_id, categoria, imagen, updated_at)
+        SELECT DISTINCT %s, p.categoria, NULL, NOW()
+        FROM productos p
+        WHERE p.negocio_id = %s AND p.categoria IS NOT NULL AND p.categoria <> ''
+        ON CONFLICT (tienda_id, categoria) DO NOTHING
+    """, (tienda_id, tercero_id))
+    conn.execute("""
+        UPDATE tienda_categorias tc SET imagen = v.imagen, updated_at = NOW()
+        FROM categorias v
+        WHERE tc.tienda_id = %s AND (tc.imagen IS NULL OR tc.imagen = '')
+          AND v.imagen IS NOT NULL AND v.imagen <> ''
+          AND lower(translate(tc.categoria, 'ÁÉÍÓÚÜÑáéíóúüñ', 'AEIOUUNaeiouun'))
+            = lower(translate(v.nombre, 'ÁÉÍÓÚÜÑáéíóúüñ', 'AEIOUUNaeiouun'))
+    """, (tienda_id,))
+    conn.commit()
+
+
 @bp.route('/api/tienda/<slug>/productos')
 def api_tienda_productos(slug):
     conn = get_db_connection()
@@ -1438,6 +1461,7 @@ def api_tienda_productos(slug):
         
         media_por_categoria = {}
         if negocio['tipo_negocio'] == 'tienda':
+            _asegurar_imagenes_categorias(conn, negocio['id'], negocio['tercero_id'])
             categorias_media = conn.execute(
                 """
                 SELECT categoria, imagen
@@ -1517,6 +1541,7 @@ def api_tienda_productos(slug):
                 ).fetchall()
             ]
 
+        from .marketplace import _foto_publica
         resultado = []
         for p in productos:
             pid = p['id']
@@ -1528,7 +1553,7 @@ def api_tienda_productos(slug):
             cat_p = p['categoria'] or ''
             resultado.append({
                 'id': pid, 'nombre': p['nombre'], 'categoria': cat_p, 'tipo_oferta': p['tipo_oferta'],
-                'precio': float(p['precio']), 'costo': float(p['costo'] or 0), 'imagen': p['imagen'] or '',
+                'precio': float(p['precio']), 'costo': float(p['costo'] or 0), 'imagen': _foto_publica(p['imagen']),
                 'disponible': p['disponible'], 'orden': p['orden'],
                 'descripcion': p['descripcion'] or '',
                 'codigo_barra': p['codigo_barra'] or '',

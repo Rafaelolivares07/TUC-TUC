@@ -2,6 +2,10 @@
   display: none;
 }
 
+.hero-visual {
+  min-width: 0;
+}
+
 .market-carousel {
   border-radius: 24px 24px 0 0;
 }

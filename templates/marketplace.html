@@ -6,7 +6,7 @@
 <meta name="description" content="Encuentra productos y servicios de tu zona y de otras ciudades. Descubre comercios y consulta dónde entregan.">
 {% include 'marketplace_estilos.html' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='marketplace/busqueda.css', v=1) }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='marketplace/carrusel.css', v=5) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='marketplace/carrusel.css', v=6) }}">
 <script src="{{ url_for('static', filename='marketplace/busqueda.js', v=2) }}" defer></script>
 <script src="{{ url_for('static', filename='marketplace/carrusel.js', v=4) }}" defer></script>
 </head>
@@ -45,12 +45,14 @@
 </div>
 </div>
 </div>
+<div class="hero-visual">
 <div class="hero-media market-carousel" role="group" aria-label="Escenas del Marketplace">
   {% for archivo, alt, descripcion, ancho, alto in escenas %}
   <img src="{{ url_for('static', filename='marketplace/' ~ archivo) }}" alt="{{ alt }}" data-descripcion="{{ descripcion }}" width="{{ ancho }}" height="{{ alto }}" draggable="false"{% if loop.first %} fetchpriority="high"{% else %} decoding="async" loading="lazy" hidden{% endif %}>
   {% endfor %}
 </div>
   <p class="hero-caption" id="hero-frase">{{ escenas[0][2] }}</p>
+</div>
 </section>
 {% endif %}
 <section class="browse wrap" id="explorar" aria-labelledby="browse-title">

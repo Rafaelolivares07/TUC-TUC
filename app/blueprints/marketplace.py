@@ -8,7 +8,7 @@ from io import BytesIO
 import re
 import secrets
 from time import time
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from flask import Blueprint, abort, current_app, jsonify, make_response, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import Conflict
@@ -254,6 +254,8 @@ def _foto_publica(valor):
             return valor
     except ValueError:
         pass
+    if "/" not in valor and "\\" not in valor and valor not in (".", ".."):
+        return "/static/uploads/" + quote(valor)
     return ""
 
 

@@ -74,18 +74,18 @@ stmts = ' '.join(c.stmts)
 check('seed crea tabla', 'CREATE TABLE IF NOT EXISTS pantallas' in stmts)
 check('seed 7 columnas', stmts.count('ADD COLUMN IF NOT EXISTS') == 7)
 check('seed indice unico', 'ux_pantallas_clave' in stmts)
-check('seed 59 inserts', sum('INSERT INTO pantallas' in s for s in c.stmts) == 59)
+check('seed 65 inserts', sum('INSERT INTO pantallas' in s for s in c.stmts) == 65)
 _dels = [s for s in c.stmts if s.strip().startswith('DELETE')]
-check('seed delete solo huerfanos', len(_dels) == 59 and all('NOT EXISTS (SELECT 1 FROM permisos_terceros' in s for s in _dels))
+check('seed delete solo huerfanos', len(_dels) == 65 and all('NOT EXISTS (SELECT 1 FROM permisos_terceros' in s for s in _dels))
 check('seed commit', c.commits == 1)
-check('datos 59', len(_CATALOGO_PANTALLAS) == 59)
-check('datos 34+25', sum(1 for f in _CATALOGO_PANTALLAS if f[9]) == 34)
+check('datos 65', len(_CATALOGO_PANTALLAS) == 65)
+check('datos 37+28', sum(1 for f in _CATALOGO_PANTALLAS if f[9]) == 37)
 
 # 2. semilla con todo existente rellena huecos sin insertar
 c = _Conn(existe=True)
 _asegurar_pantallas_catalogo(c)
 check('backfill sin inserts', not any('INSERT INTO pantallas' in s for s in c.stmts))
-check('backfill 59 por-ID', sum('UPDATE pantallas SET clave =' in s for s in c.stmts) == 59)
+check('backfill 65 por-ID', sum('UPDATE pantallas SET clave =' in s for s in c.stmts) == 65)
 
 # 3. constructor de URL
 check('tpl pagina', _url_pantalla({'url_tpl': '/contabilidad/{nid}', 'endpoint': 'x', 'query': None}, 59, None) == '/contabilidad/59')

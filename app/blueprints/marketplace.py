@@ -28,6 +28,9 @@ LIMITE_FOTO_PUBLICACION = 450_000
 LIMITE_ICONO_OFERTANTE = 160_000
 DIMENSION_ICONO_OFERTANTE = 320
 VIGENCIA_COMPRADOR = 90 * 24 * 60 * 60
+PROMOTOR = "__Host-tuctuc_promotor"
+VIGENCIA_PROMOTOR = 90 * 24 * 60 * 60
+VIGENCIA_CATALOGO = 2 * 60 * 60
 CATEGORIAS = {"": "Todo", "restaurantes": "Comida y bebidas",
               "productos": "Productos", "servicios": "Servicios",
               "medicamentos": "Medicamentos"}
@@ -115,6 +118,25 @@ SELECT tipo, id, nombre, categoria, negocio, slug, precio, imagen, ambito
  WHERE (%s = '' OR ambito = %s)
    AND (%s = '' OR strpos(lower(concat_ws(' ', nombre, categoria, negocio)), lower(%s)) > 0)
  ORDER BY (NULLIF(btrim(imagen), '') IS NOT NULL) DESC, negocio, nombre, tipo, id
+ LIMIT %s OFFSET %s
+"""
+
+_CATALOGO = f"""
+WITH base AS (
+    SELECT 'productos' AS tipo, p.id, p.negocio_id, p.nombre, p.categoria,
+           t.nombre AS negocio, t.slug, p.precio, left({_FOTO_PRODUCTO},1501) AS imagen,
+           {_AMBITO_PRODUCTO} AS ambito
+      {_PRODUCTOS_PUBLICOS}
+    UNION ALL
+    SELECT 'platos', p.id, p.negocio_id, p.nombre, p.categoria,
+           r.nombre, r.slug, p.precio, left({_FOTO_PRODUCTO},1501),
+           {_AMBITO_CARTA}
+      {_PLATOS_PUBLICOS}
+)
+SELECT b.*, c.comision_pct, c.parte_promotor_pct
+  FROM base b
+  JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa
+ ORDER BY b.negocio, b.nombre, b.tipo, b.id
  LIMIT %s OFFSET %s
 """
 
@@ -1324,6 +1346,195 @@ def _guardar_campana(conn, ficha, condiciones, moderador):
         abort(400)
     conn.commit()
     return redirect(url_for("marketplace.campanas_marketplace", producto=producto_id, enlace=codigo), code=303)
+
+
+# ---------------------------------------------------------------------------
+# Catalogo de promotores (P1, 2026-11-30): tuc-tuc.co/catalogo
+# Mundo aparte del comprador: aqui SI se ven comisiones y enlaces propios.
+# ---------------------------------------------------------------------------
+
+def _firma_promotor():
+    return _firma("promotor")
+
+
+def _perfil_promotor():
+    token = request.cookies.get(PROMOTOR)
+    if not token:
+        return None
+    try:
+        return _firma_promotor().loads(token, max_age=VIGENCIA_PROMOTOR)
+    except BadData:
+        return None
+
+
+def datos_promotor():
+    perfil = _perfil_promotor()
+    if not perfil or not _entero(perfil.get("promotor_id")):
+        return None
+    return {"promotor_id": perfil["promotor_id"],
+            "nombre": perfil.get("nombre") or "",
+            "telefono": perfil.get("telefono") or ""}
+
+
+def _recordar_promotor(respuesta, nombre, telefono, promotor_id):
+    respuesta.set_cookie(PROMOTOR, _firma_promotor().dumps(
+        dict(nombre=nombre, telefono=telefono, promotor_id=promotor_id)),
+        max_age=VIGENCIA_PROMOTOR, secure=True, httponly=True, samesite="Lax")
+    return respuesta
+
+
+def _ganas_promotor(precio, comision_pct, parte_pct):
+    try:
+        ganas = (Decimal(str(precio)) * Decimal(str(comision_pct)) / 100
+                 * Decimal(str(parte_pct)) / 100).quantize(Decimal("1"))
+    except Exception:
+        return ""
+    return _precio_visible(ganas)
+
+
+@bp.post("/api/catalogo/promotor")
+def registrar_promotor():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Envía tu nombre y celular."), 400
+    nombre = _texto(data.get("nombre"), 100)
+    telefono = _telefono(data.get("telefono"))
+    if not nombre or not telefono:
+        return jsonify(ok=False, error="Escribe tu nombre y un celular colombiano válido."), 400
+    conn = get_db_connection()
+    try:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("promotor:" + telefono,))
+        tercero = conn.execute(
+            """SELECT id, nombre FROM terceros
+                WHERE telefono IN (%s, %s, %s)
+                  AND COALESCE(tipo_tercero, '') <> 'negocio' AND es_empresa IS NOT TRUE
+                ORDER BY CASE WHEN telefono = %s THEN 0 ELSE 1 END, id LIMIT 1""",
+            (telefono, "57" + telefono, "+57" + telefono, telefono),
+        ).fetchone()
+        if not tercero:
+            tercero = conn.execute(
+                """INSERT INTO terceros (nombre, telefono, tipo_tercero, fecha_creacion)
+                   VALUES (%s, %s, 'cliente', NOW()) RETURNING id, nombre""",
+                (nombre, telefono),
+            ).fetchone()
+        conn.commit()
+    except Exception:
+        current_app.logger.exception("Error al registrar promotor del catálogo")
+        conn.rollback()
+        return jsonify(ok=False, error="No pudimos registrarte. Intenta otra vez."), 503
+    finally:
+        conn.close()
+    return _recordar_promotor(jsonify(ok=True, promotor_id=tercero["id"], nombre=tercero["nombre"]),
+                              tercero["nombre"], telefono, tercero["id"])
+
+
+@bp.get("/catalogo")
+def catalogo_promotor():
+    comercial.asegurar_comisiones()
+    promotor = datos_promotor()
+    try:
+        pagina = max(1, min(100, int(request.args.get("pagina", 1))))
+    except (TypeError, ValueError):
+        pagina = 1
+    with get_db_connection() as conn:
+        filas = conn.execute(_CATALOGO, (LIMITE, (pagina - 1) * LIMITE)).fetchall()
+        codigos = {}
+        if promotor:
+            for enlace in conn.execute(
+                    """SELECT producto_id, codigo FROM marketplace_campanas
+                        WHERE promotor_id=%s AND canal='promotor' AND activa""",
+                    (promotor["promotor_id"],)).fetchall():
+                codigos.setdefault(enlace["producto_id"], enlace["codigo"])
+    ofertas = []
+    for fila in filas:
+        oferta = _oferta(fila)
+        oferta["ganas"] = _ganas_promotor(fila["precio"], fila["comision_pct"], fila["parte_promotor_pct"])
+        codigo = codigos.get(fila["id"])
+        oferta["mi_enlace"] = ("https://tuc-tuc.co" + url_for("marketplace.portada", campana=codigo)) if codigo else ""
+        ofertas.append(oferta)
+    token = _firma("catalogo-csrf").dumps(promotor["promotor_id"]) if promotor else ""
+    respuesta = make_response(render_template("catalogo_promotor.html", ofertas=ofertas,
+                                              promotor=promotor, pagina=pagina, hay_mas=len(filas) == LIMITE,
+                                              token=token))
+    respuesta.headers["Cache-Control"] = "private, no-store"
+    return respuesta
+
+
+@bp.post("/api/catalogo/enlace")
+def enlace_promotor():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Envía la oferta."), 400
+    promotor = datos_promotor()
+    if not promotor:
+        return jsonify(ok=False, error="Regístrate con tu nombre y celular para vender."), 401
+    try:
+        titular = _firma("catalogo-csrf").loads(data.get("token", ""), max_age=VIGENCIA_CATALOGO)
+    except BadData:
+        abort(403)
+    if titular != promotor["promotor_id"]:
+        abort(403)
+    producto_id = _entero(data.get("producto_id"))
+    if not producto_id:
+        return jsonify(ok=False, error="Oferta inválida."), 400
+    comercial.asegurar_comisiones()
+    conn = get_db_connection()
+    try:
+        ficha = _ficha_campana(conn, producto_id)
+        if not ficha:
+            return jsonify(ok=False, error="La oferta ya no está disponible."), 404
+        if ficha["negocio_id"] == promotor["promotor_id"]:
+            return jsonify(ok=False, error="Esa oferta es de tu propio negocio; se vende directo."), 400
+        valido = conn.execute(
+            """SELECT 1 FROM terceros WHERE id=%s AND es_empresa IS NOT TRUE
+                 AND COALESCE(tipo_tercero,'') <> 'negocio'""", (promotor["promotor_id"],)).fetchone()
+        if not valido:
+            return jsonify(ok=False, error="Tu registro ya no es válido."), 403
+        activa = conn.execute(
+            """SELECT 1 FROM marketplace_condiciones
+                WHERE producto_id=%s AND negocio_id=%s AND activa""",
+            (producto_id, ficha["negocio_id"])).fetchone()
+        if not activa:
+            return jsonify(ok=False, error="La oferta ya no tiene comisión."), 400
+        codigo, nuevo = comercial.obtener_o_crear_campana(
+            conn, producto_id, ficha["negocio_id"], "promotor", promotor["promotor_id"])
+        conn.commit()
+    finally:
+        conn.close()
+    url = "https://tuc-tuc.co" + url_for("marketplace.portada", campana=codigo)
+    return jsonify(ok=True, url=url, nuevo=nuevo)
+
+
+@bp.get("/catalogo/mis-ventas")
+def mis_ventas_promotor():
+    promotor = datos_promotor()
+    if not promotor:
+        return redirect(url_for("marketplace.catalogo_promotor"))
+    with get_db_connection() as conn:
+        enlaces = conn.execute(
+            """SELECT c.codigo, c.activa, c.creada_en, p.nombre AS producto,
+                      COALESCE(t.nombre, r.nombre, 'Oferta') AS negocio,
+                      (SELECT COUNT(*) FROM marketplace_comisiones_pedido m
+                        WHERE m.codigo_campana=c.codigo) AS ventas,
+                      (SELECT COALESCE(SUM(m.promotor_cop),0) FROM marketplace_comisiones_pedido m
+                        WHERE m.codigo_campana=c.codigo) AS ganado
+                 FROM marketplace_campanas c
+                 JOIN productos p ON p.id=c.producto_id
+                 LEFT JOIN tiendas t ON t.tercero_id=c.negocio_id
+                 LEFT JOIN restaurantes r ON r.tercero_id=c.negocio_id
+                WHERE c.promotor_id=%s AND c.canal='promotor'
+                ORDER BY c.creada_en DESC LIMIT 50""", (promotor["promotor_id"],)).fetchall()
+        total = conn.execute(
+            """SELECT COALESCE(SUM(promotor_cop),0) AS ganado, COUNT(*) AS ventas
+                 FROM marketplace_comisiones_pedido WHERE promotor_id=%s""",
+            (promotor["promotor_id"],)).fetchone()
+    filas = [dict(e, url="https://tuc-tuc.co" + url_for("marketplace.portada", campana=e["codigo"]),
+                  ganado_fmt=_precio_visible(e["ganado"])) for e in enlaces]
+    respuesta = make_response(render_template("catalogo_mis_ventas.html", promotor=promotor,
+                                              enlaces=filas, ganado_fmt=_precio_visible(total["ganado"]),
+                                              ventas=total["ventas"]))
+    respuesta.headers["Cache-Control"] = "private, no-store"
+    return respuesta
 
 
 def _terceros_de_publicacion(conn, telefono):

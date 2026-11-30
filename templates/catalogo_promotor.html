@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="es-CO">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Catálogo Tuc-Tuc · Vende y gana</title>
+{% include 'marketplace_estilos.html' %}
+<style>
+.catalogo{max-width:960px}
+.catalogo .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));margin-top:16px}
+.catalogo .card{border:1px solid var(--line);border-radius:10px;padding:12px}
+.catalogo .card img{width:100%;height:150px;object-fit:cover;border-radius:8px;background:#f1efe9}
+.catalogo .card h2{font-size:1rem;margin:8px 0 2px}
+.catalogo .card .negocio{margin:0;color:#5b5b55;font-size:.85rem}
+.catalogo .card .precio{margin:6px 0 0;font-weight:700}
+.catalogo .card .ganas{margin:2px 0 0;font-weight:700;color:#2e7d32}
+.catalogo .card .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.catalogo .card .linkzone{margin-top:10px}
+.catalogo .card .linkzone input{width:100%;font-size:.8rem}
+.catalogo .alta{border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:14px}
+.catalogo .alta .row{display:flex;gap:8px;flex-wrap:wrap}
+.catalogo .alta label{flex:1 1 200px}
+.catalogo .error{color:#b3261e;min-height:1.2em}
+.catalogo .paginacion{margin-top:18px;display:flex;gap:16px}
+</style>
+</head>
+<body>
+<main class="wrap" data-token="{{ token }}"><section class="publication catalogo">
+<h1>Catálogo Tuc-Tuc</h1>
+{% if promotor %}
+<p>Hola {{ promotor.nombre }} · <a href="{{ url_for('marketplace.mis_ventas_promotor') }}">Mis ventas</a></p>
+{% else %}
+<p>Elige una oferta, comparte tu enlace y gana comisión por cada venta. Comprar para ti también cuenta.</p>
+<form class="alta" id="alta-form">
+<h2>Quiero vender</h2>
+<div class="row">
+<label>Nombre<input name="nombre" maxlength="100" required autocomplete="name"></label>
+<label>Celular<input name="telefono" inputmode="tel" required autocomplete="tel"></label>
+</div>
+<p class="error" id="alta-error"></p>
+<button class="btn dark" type="submit">Empezar a vender</button>
+</form>
+{% endif %}
+<div class="grid">
+{% for o in ofertas %}
+<article class="card">
+{% if o.imagen %}<img src="{{ o.imagen }}" alt="" loading="lazy">{% endif %}
+<h2>{{ o.nombre }}</h2>
+<p class="negocio">{{ o.negocio }}</p>
+<p class="precio">{{ o.precio }}</p>
+<p class="ganas">Te ganas {{ o.ganas }}</p>
+{% if promotor %}
+<div class="row"><button class="btn dark js-enlace" type="button" data-producto="{{ o.oferta_id }}">Mi enlace</button></div>
+<div class="linkzone" {% if not o.mi_enlace %}hidden{% endif %}>
+<input type="url" readonly value="{{ o.mi_enlace }}">
+<div class="row">
+<button class="btn clear js-copiar" type="button">Copiar</button>
+<a class="btn clear js-wa" href="{% if o.mi_enlace %}https://wa.me/?text=Mira%20esta%20oferta%3A%20{{ o.mi_enlace|urlencode }}{% endif %}" target="_blank" rel="noopener">WhatsApp</a>
+<a class="btn clear js-comprar" href="{{ o.mi_enlace }}">Comprar para mí</a>
+</div>
+</div>
+{% else %}
+<div class="row"><a class="btn dark" href="#alta-form">Quiero vender esto</a></div>
+{% endif %}
+</article>
+{% endfor %}
+</div>
+{% if not ofertas %}<p>Aún no hay ofertas con comisión. Vuelve pronto.</p>{% endif %}
+<div class="paginacion">
+{% if pagina > 1 %}<a href="{{ url_for('marketplace.catalogo_promotor', pagina=pagina-1) }}">« Anterior</a>{% endif %}
+{% if hay_mas %}<a href="{{ url_for('marketplace.catalogo_promotor', pagina=pagina+1) }}">Siguiente »</a>{% endif %}
+</div>
+</section></main>
+<script>
+(function () {
+  var main = document.querySelector('main.wrap');
+  var token = main ? main.getAttribute('data-token') : '';
+  function post(url, datos, ok, fail) {
+    fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(datos)})
+      .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, j: j}; }); })
+      .then(function (x) { if (x.ok && x.j.ok) { ok(x.j); } else { fail((x.j && x.j.error) || 'Intenta otra vez.'); } })
+      .catch(function () { fail('Sin conexión. Intenta otra vez.'); });
+  }
+  var alta = document.getElementById('alta-form');
+  if (alta) {
+    alta.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var err = document.getElementById('alta-error');
+      err.textContent = '';
+      var btn = alta.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      post('/api/catalogo/promotor',
+        {nombre: alta.nombre.value.trim(), telefono: alta.telefono.value.trim()},
+        function () { window.location.reload(); },
+        function (msg) { err.textContent = msg; btn.disabled = false; });
+    });
+  }
+  document.querySelectorAll('.js-enlace').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var card = btn.closest('.card');
+      var zone = card.querySelector('.linkzone');
+      btn.disabled = true;
+      post('/api/catalogo/enlace', {producto_id: parseInt(btn.getAttribute('data-producto'), 10), token: token},
+        function (j) {
+          zone.hidden = false;
+          zone.querySelector('input').value = j.url;
+          zone.querySelector('.js-wa').href = 'https://wa.me/?text=' + encodeURIComponent('Mira esta oferta: ' + j.url);
+          zone.querySelector('.js-comprar').href = j.url;
+          btn.disabled = false;
+        },
+        function (msg) { btn.textContent = msg; });
+    });
+  });
+  document.querySelectorAll('.js-copiar').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var input = btn.closest('.linkzone').querySelector('input');
+      function listo() { btn.textContent = 'Copiado'; }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(input.value).then(listo, function () { input.select(); document.execCommand('copy'); listo(); });
+      } else {
+        input.select();
+        document.execCommand('copy');
+        listo();
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>

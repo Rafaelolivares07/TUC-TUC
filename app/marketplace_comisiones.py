@@ -101,6 +101,19 @@ def crear_campana(conn, producto_id, negocio_id, canal, promotor_id):
     return codigo
 
 
+def obtener_o_crear_campana(conn, producto_id, negocio_id, canal, promotor_id):
+    # Un enlace activo por promotor+oferta: reutiliza el vigente o crea uno.
+    fila = conn.execute("""
+        SELECT codigo FROM marketplace_campanas
+         WHERE producto_id=%s AND negocio_id=%s AND canal=%s
+           AND promotor_id IS NOT DISTINCT FROM %s AND activa
+         ORDER BY creada_en DESC LIMIT 1
+    """, (producto_id, negocio_id, canal, promotor_id)).fetchone()
+    if fila:
+        return fila["codigo"], False
+    return crear_campana(conn, producto_id, negocio_id, canal, promotor_id), True
+
+
 def buscar_campana(conn, codigo):
     if not isinstance(codigo, str) or not re.fullmatch(r"[A-Za-z0-9_-]{24}", codigo):
         return None
@@ -113,6 +126,8 @@ def buscar_campana(conn, codigo):
 
 def registrar_comisiones(conn, pedido_id, origenes):
     # Usa el precio guardado por el motor de pedidos, sin domicilio ni montos del navegador.
+    # La autocompra SI genera comision (veredicto Rafa 2026-11-30): el enlace trae el
+    # promotor y la plata cae a el, compre el o su cliente.
     conn.execute("""
         WITH base AS (
             SELECT i.producto_id, p.negocio_id, SUM(i.precio_unitario::numeric * i.cantidad) AS base_cop,
@@ -123,7 +138,6 @@ def registrar_comisiones(conn, pedido_id, origenes):
               JOIN marketplace_condiciones t ON t.producto_id=i.producto_id AND t.negocio_id=p.negocio_id AND t.activa
               LEFT JOIN marketplace_campanas c ON c.codigo=(%s::jsonb ->> i.producto_id::text) AND c.producto_id=t.producto_id
                    AND c.negocio_id=t.negocio_id AND c.activa
-                   AND (c.promotor_id IS NULL OR c.promotor_id IS DISTINCT FROM p.cliente_id)
              WHERE p.id=%s
              GROUP BY i.producto_id,p.negocio_id,t.comision_pct,t.parte_promotor_pct,c.codigo,c.canal,c.promotor_id
             HAVING SUM(i.precio_unitario::numeric * i.cantidad)>0

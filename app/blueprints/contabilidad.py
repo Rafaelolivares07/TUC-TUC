@@ -973,9 +973,9 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
           monto, 1, tercero_cred, td_row['id'] if td_row else None, numero_documento_str, hoy, tipo_doc_codigo,
           desc_gen, 'causacion_recurrente', centro_utilidad_id))
 
-    # Registrar en saldo_por_documentos si la cuenta o el tercero aplican
+    # Cuota en saldos solo si la contrapartida maneja documentos (una cuenta, una seccion)
     # fecha_hora = vencimiento de la cuota (record dias corridos), no el hoy
-    if cta_cred and not es_banco:
+    if cta_cred and not es_banco and cta_cred.get('maneja_documentos'):
         _fh_gf = _datetime.datetime(hoy.year, hoy.month, hoy.day, 8, 0, 0)
         conn.execute("""
             INSERT INTO saldo_por_documentos
@@ -7413,6 +7413,12 @@ def api_tesoreria_detalle(negocio_id):
                     'saldo': s_libros_total
                 })
                 
+        # Una cuenta, una seccion: remanente de cuentas con docs va a directos (A)
+        _ctas_docs_dt = {d['cuenta_id'] for d in documentos}
+        directos = [r for r in cuentas_sin_doc if r['cuenta_id'] in _ctas_docs_dt]
+        directos += [r for r in terceros_sub if r.get('cuenta_id') in _ctas_docs_dt]
+        cuentas_sin_doc = [r for r in cuentas_sin_doc if r['cuenta_id'] not in _ctas_docs_dt]
+        terceros_sub = [r for r in terceros_sub if r.get('cuenta_id') not in _ctas_docs_dt]
         conn.close()
         return jsonify({
             'ok': True,
@@ -7420,6 +7426,7 @@ def api_tesoreria_detalle(negocio_id):
             'documentos': documentos,
             'cuentas_sin_doc': cuentas_sin_doc,
             'terceros_sub': terceros_sub,
+            'directos': directos,
             'total_pasivo': round(total_pasivo, 2)
         })
 
@@ -7519,10 +7526,16 @@ def api_tesoreria_cxp_global(negocio_id):
                     'saldo': round(a['rem'], 2)
                 })
         cuentas.sort(key=lambda r: (r['cuenta_codigo'], r['tercero_nombre'] or ''))
+        # Una cuenta, una seccion: remanente de cuentas con docs va a directos (A)
+        _ctas_docs_gx = {d['cuenta_id'] for d in documentos}
+        _dir_gx = [r for r in cuentas if r['cuenta_id'] in _ctas_docs_gx]
+        cuentas = [r for r in cuentas if r['cuenta_id'] not in _ctas_docs_gx]
         conn.close()
         return jsonify({'ok': True, 'documentos': documentos, 'cuentas': cuentas,
+                        'directos': _dir_gx,
                         'total_pasivo': round(total, 2),
-                        'cant_docs': len(documentos), 'cant_cuentas': len(cuentas)})
+                        'cant_docs': len(documentos), 'cant_cuentas': len(cuentas),
+                        'cant_directos': len(_dir_gx)})
     except Exception as e:
         try: conn.close()
         except Exception: pass

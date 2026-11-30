@@ -136,6 +136,11 @@ def _where_tipo(tipo):
     return ""
 
 
+def _split_sintomas(s):
+    """Pura: 'a,b' -> ['a','b']; None/'' -> []."""
+    return s.split(",") if s else []
+
+
 def _order_by(orden):
     if orden == "alfabetico":
         return "ORDER BY LOWER(p.nombre) ASC"
@@ -522,7 +527,7 @@ def api_pastillero_listar():
               GROUP BY p.id """ + _order_by(orden), tuple(params)).fetchall()
         out = []
         for m in _jsonable(meds):
-            m["sintomas"] = m.pop("sintomas_str").split(",") if m.pop("sintomas_str") else []
+            m["sintomas"] = _split_sintomas(m.pop("sintomas_str"))
             out.append(m)
         return jsonify({"ok": True, "medicamentos": out})
     finally:

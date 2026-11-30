@@ -184,6 +184,55 @@ check("fallo envio cuenta", pt._procesar_vencidos(fc3, enviar=lambda *a: False) 
 check("filtro botiquin", pt._where_tipo("botiquin") == "AND p.tipo_medicamento = 'botiquin'")
 check("filtro tratamiento", pt._where_tipo("tratamiento") == "AND p.tipo_medicamento = 'tratamiento'")
 check("filtro vacio/malo", pt._where_tipo("") == "" and pt._where_tipo("x") == "")
+check("split sintomas", pt._split_sintomas("a,b") == ["a", "b"]
+      and pt._split_sintomas(None) == [] and pt._split_sintomas("") == [])
+
+
+class _FakeCur2(_FakeCur):
+    pass
+
+
+class _FakeConnListar:
+    """Listar con sintomas (regresión 500 KeyError 30-11)."""
+
+    def execute(self, sql, params=None):
+        if "FROM terceros" in sql:
+            return _FakeCur([{"id": 38}])
+        if "FROM pastilleros p" in sql:
+            return _FakeCur([{"id": 1}])
+        if "STRING_AGG" in sql:
+            base = {"medicamento_id": 5, "horas_entre_tomas": 8,
+                    "proxima_toma": None, "recordatorio_activo": False,
+                    "tipo_medicamento": "botiquin", "tomas_completadas": 0}
+            r1 = dict(base, id=1, nombre="M1", cantidad=4, unidad="pastillas",
+                      sintomas_str="tos,fiebre")
+            r2 = dict(base, id=2, nombre="M2", cantidad=1, unidad="capsulas",
+                      sintomas_str=None)
+            return _FakeCur([r1, r2])
+        raise AssertionError("SQL inesperado: " + sql[:60])
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+    def close(self):
+        pass
+
+
+sys.modules["app.db"].get_db_connection = lambda: _FakeConnListar()
+app2 = Flask("botiquin_listar")
+app2.secret_key = "x"
+app2.register_blueprint(pt.bp)
+with app2.test_client() as _c:
+    with _c.session_transaction() as _s:
+        _s["chat_tercero_id"] = 38
+    _r = _c.get("/api/pastillero?tipo=botiquin&orden=alfabetico")
+    check("listar 200", _r.status_code == 200)
+    _d = _r.get_json()
+    check("listar sintomas split", _d["medicamentos"][0]["sintomas"] == ["tos", "fiebre"]
+          and _d["medicamentos"][1]["sintomas"] == [] and "sintomas_str" not in _d["medicamentos"][0])
 
 with open(os.path.join(ROOT, "templates", "botiquin.html"), encoding="utf-8") as f:
     tpl = f.read()

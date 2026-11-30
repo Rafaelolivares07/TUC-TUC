@@ -472,24 +472,105 @@ def api_buscar_sintomas():
         _close(conn)
 
 
-@bp.post("/api/clinico/detectar-sintomas")
-def api_detectar_sintomas():
+@bp.post("/api/clinico/procesar-texto/<int:mid>")
+def api_procesar_texto(mid):
+    """Port V1 procesar_texto_pegado: match real contra sintomiomas/diagnosticos."""
+    if not _es_admin():
+        return jsonify({"ok": False, "error": "solo administradores"}), 403
+    from ..sugerir_helpers import (detectar_diagnosticos_en_texto,
+                                   extraer_sugeridos_de_texto_avanzado, normalizar,
+                                   validar_texto_medicamento)
+    data = request.get_json() or {}
+    texto = (data.get("texto") or "").strip()
+    if not texto or len(texto) < 20:
+        return jsonify({"ok": False, "error": "Texto muy corto (minimo 20 caracteres)"}), 400
+    conn = _db()
+    try:
+        m = conn.execute(
+            """SELECT m.id, m.nombre, ca.nombre AS componente FROM "MEDICAMENTOS" m
+               LEFT JOIN "MEDICAMENTOS" ca ON ca.id = m.componente_activo_id
+               WHERE m.id = %s""", (mid,)).fetchone()
+        if not m:
+            return jsonify({"ok": False, "error": "Medicamento no encontrado"}), 404
+        coincide, confianza = validar_texto_medicamento(texto, m["componente"] or m["nombre"])
+        diag_raw = detectar_diagnosticos_en_texto(texto)
+        diags, derivados = [], set()
+        for d in diag_raw:
+            f = conn.execute('SELECT id FROM "DIAGNOSTICOS" WHERE LOWER(descripcion) = %s',
+                             (d["nombre"].lower(),)).fetchone()
+            diags.append({"nombre": d["nombre"].title(), "id": f["id"] if f else None,
+                          "sintomas": d["sintomas"], "nuevo": not f})
+            for s in d["sintomas"]:
+                derivados.add(normalizar(s))
+        for s in extraer_sugeridos_de_texto_avanzado(texto):
+            derivados.add(normalizar(s))
+        bd = conn.execute('SELECT id, nombre FROM "SINTOMAS"').fetchall()
+        sints = []
+        for norm in sorted(derivados):
+            f = next((x for x in bd if normalizar(x["nombre"]) == norm), None)
+            sints.append({"label": f["nombre"] if f else norm.title(),
+                          "id": f["id"] if f else None, "nuevo": not f})
+        return jsonify({"ok": True,
+                        "validacion": {"coincide": coincide, "confianza": confianza,
+                                       "mensaje": "Texto validado" if coincide
+                                       else "Confianza: %d%%" % confianza},
+                        "diagnosticos": diags, "sintomas": sints})
+    finally:
+        _close(conn)
+
+
+@bp.post("/api/clinico/guardar-sugeridos/<int:mid>")
+def api_guardar_sugeridos(mid):
+    """Port V1 guardar_sugerencias: crea nuevos + asocia + texto fuente + siguiente."""
     if not _es_admin():
         return jsonify({"ok": False, "error": "solo administradores"}), 403
     data = request.get_json() or {}
-    texto = (data.get("texto") or "").strip()
-    if not texto:
-        return jsonify({"ok": False, "error": "texto vacio"}), 400
     conn = _db()
     try:
-        bd = conn.execute('SELECT id, nombre, descripcion_lower FROM "SINTOMAS"').fetchall()
-        rej = conn.execute("SELECT indicacion_nombre FROM indicaciones_rechazadas").fetchall()
-        ex, nuevos = _detectar_en_texto(
-            texto, [(s["id"], s["nombre"], s["descripcion_lower"]) for s in bd],
-            [r["indicacion_nombre"] for r in rej])
-        return jsonify({"ok": True, "sintomas_encontrados": ex,
-                        "sintomas_nuevos_sugeridos": nuevos, "total": len(ex) + len(nuevos),
-                        "fuente": "texto pegado"})
+        cre_s, cre_d = [], []
+        for nom in data.get("nuevos_sintomas", []) or []:
+            nom = (nom or "").strip()
+            if not nom:
+                continue
+            if not conn.execute('SELECT id FROM "SINTOMAS" WHERE LOWER(nombre) = LOWER(%s)',
+                                (nom,)).fetchone():
+                sid = _siguiente_id(conn, "SINTOMAS")
+                conn.execute('INSERT INTO "SINTOMAS" (id, nombre, descripcion_lower)'
+                             " VALUES (%s, %s, %s)", (sid, nom.title(), nom.lower()))
+                cre_s.append(sid)
+        for dg in data.get("nuevos_diagnosticos", []) or []:
+            nom = ((dg or {}).get("nombre") or "").strip()
+            if not nom:
+                continue
+            if not conn.execute('SELECT id FROM "DIAGNOSTICOS" WHERE LOWER(descripcion) = LOWER(%s)',
+                                (nom,)).fetchone():
+                nid = _siguiente_id(conn, "DIAGNOSTICOS")
+                conn.execute('INSERT INTO "DIAGNOSTICOS" (id, descripcion) VALUES (%s, %s)',
+                             (nid, nom.title()))
+                cre_d.append(nid)
+        todos_s = [int(i) for i in (data.get("sintomas", []) or [])] + cre_s
+        todos_d = [int(i) for i in (data.get("diagnosticos", []) or [])] + cre_d
+        for sid in todos_s:
+            conn.execute('INSERT INTO "MEDICAMENTO_SINTOMA" (medicamento_id, sintoma_id)'
+                         " VALUES (%s, %s) ON CONFLICT DO NOTHING", (mid, sid))
+        for did in todos_d:
+            conn.execute('INSERT INTO "DIAGNOSTICO_MEDICAMENTO" (medicamento_id, diagnostico_id)'
+                         " VALUES (%s, %s) ON CONFLICT DO NOTHING", (mid, did))
+        tf = (data.get("texto_fuente") or "").strip()
+        if tf:
+            conn.execute('UPDATE "MEDICAMENTOS" SET texto_fuente = %s WHERE id = %s', (tf, mid))
+        sig = conn.execute(
+            """SELECT m.id FROM "MEDICAMENTOS" m
+               LEFT JOIN "MEDICAMENTO_SINTOMA" ms ON ms.medicamento_id = m.id
+               WHERE ms.sintoma_id IS NULL AND m.id != %s
+               ORDER BY CASE WHEN m.componente_activo_id IS NULL THEN 1 ELSE 0 END,
+                 (SELECT CASE WHEN EXISTS (SELECT 1 FROM productos p
+                    WHERE p.medicamento_id = m.id AND COALESCE(p.precio, 0) > 0)
+                    THEN 0 ELSE 1 END), m.nombre LIMIT 1""", (mid,)).fetchone()
+        conn.commit()
+        return jsonify({"ok": True, "siguiente_id": sig["id"] if sig else None,
+                        "sintomas_guardados": len(todos_s),
+                        "diagnosticos_guardados": len(todos_d)})
     finally:
         _close(conn)
 

@@ -115,6 +115,13 @@ g3 = _FakeConn3()
 check("gestion eliminar", fm._gestionar_cotizacion(g3, 5, "eliminar") is True
       and g3.ops[0][0].startswith("DELETE"))
 check("gestion mala", fm._gestionar_cotizacion(_FakeConn3(), 5, "otra") is False)
+check("url imagen", fm._url_imagen("") == "" and fm._url_imagen("a.jpg") == "/static/uploads/a.jpg"
+      and fm._url_imagen("data:image/png;base64,x") == "data:image/png;base64,x"
+      and fm._url_imagen("http://x/y.png") == "http://x/y.png")
+_ext, _raw = fm._parse_data_url("data:image/png;base64,iVBORw0KGgo=")
+check("parse data url", _ext == "png" and _raw == b"\x89PNG\r\n\x1a\n"
+      and fm._parse_data_url("xxx") == (None, None)
+      and fm._parse_data_url("data:image/bmp;base64,xx") == (None, None))
 
 
 class _FakeConn2:
@@ -168,9 +175,10 @@ esperadas = {
     ("/api/farmacia/cotizacion", ("POST",)),
     ("/api/farmacia/cotizacion/eliminar", ("POST",)),
     ("/api/farmacia/cotizacion/gestionar", ("POST",)),
+    ("/api/farmacia/imagen-producto", ("POST",)),
     ("/admin/precios-dinamicos", ("GET",)),
 }
-check("11 reglas mesa", reglas == esperadas)
+check("12 reglas mesa", reglas == esperadas)
 
 with open(os.path.join(ROOT, "templates", "mesa_precios.html"), encoding="utf-8") as f:
     tpl = f.read()
@@ -190,6 +198,8 @@ check("tpl aplazar", "data-aplazar" in tpl and "data-reactivar" in tpl
       and "cotizacion/gestionar" in tpl and "Pausa hasta" in tpl)
 check("tpl obs", "data-f='obs'" in tpl and "observaciones" in tpl)
 check("tpl ficha", "/admin/medicamento/" in tpl and "medicamento_id" in tpl)
+check("tpl imagen", "data-imgpid" in tpl and "imagen-producto" in tpl
+      and "clipboard.read" in tpl and "o.imagen" in tpl)
 
 with open(os.path.join(ROOT, "app", "asegurar.py"), encoding="utf-8") as f:
     check("precalentar farmacia", "('farmacia', '_asegurar_tablas')" in f.read())

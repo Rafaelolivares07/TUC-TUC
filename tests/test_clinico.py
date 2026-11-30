@@ -91,13 +91,25 @@ esperadas = {
     ("/api/clinico/componentes", ("GET",)),
     ("/api/clinico/medicamento/<int:mid>/es-componente", ("GET",)),
     ("/api/clinico/buscar-sintomas", ("GET",)),
-    ("/api/clinico/detectar-sintomas", ("POST",)),
+    ("/api/clinico/procesar-texto/<int:mid>", ("POST",)),
+    ("/api/clinico/guardar-sugeridos/<int:mid>", ("POST",)),
     ("/api/clinico/sintomas/crear", ("POST",)),
     ("/api/clinico/sintomas/<int:sid>/actualizar", ("POST",)),
     ("/api/clinico/indicaciones/rechazar", ("POST",)),
     ("/api/clinico/medicamento/<int:mid>/imagen", ("POST",)),
 }
-check("19 reglas clinico", reglas == esperadas)
+check("20 reglas clinico", reglas == esperadas)
+
+spec2 = importlib.util.spec_from_file_location(
+    "app.sugerir_helpers", os.path.join(ROOT, "app", "sugerir_helpers.py"))
+sh = importlib.util.module_from_spec(spec2)
+sys.modules["app.sugerir_helpers"] = sh
+spec2.loader.exec_module(sh)
+check("helpers reglas", len(sh.REGLAS_DIAGNOSTICOS) > 100)
+check("helpers normalizar", sh.normalizar("  Fiebre ") == "fiebre")
+_dg = sh.detectar_diagnosticos_en_texto("el paciente presenta alergia y amigdalitis con fiebre alta")
+check("helpers diagnosticos", {d["nombre"] for d in _dg} >= {"alergia", "amigdalitis"})
+check("helpers validar", sh.validar_texto_medicamento("bisolvon para la tos seca", "Bisolvon") == (True, 100))
 
 check("ddl cse cols", any("google_cse_key" in s for s in cl.DDL_CLINICO)
       and any("google_cse_cx" in s for s in cl.DDL_CLINICO))
@@ -125,12 +137,15 @@ with open(os.path.join(ROOT, "templates", "editor_clinico.html"), encoding="utf-
 check("tpl titulo", "Editor cl" in tpl)
 check("tpl datos", "f-componente" in tpl and "f-activo" in tpl and "btn-guardar-med" in tpl)
 check("tpl google", "google.com/search" in tpl and "tbm=isch" in tpl)
-check("tpl sintomas", "lista-sint" in tpl and "btn-online" in tpl and "data-crearsint" in tpl
-      and "data-descartar" in tpl and "Copiar s" in tpl)
+check("tpl sintomas", "lista-sint" in tpl and "btn-guardar-sint" in tpl
+      and "res-sugerir" in tpl and "Copiar s" in tpl)
 check("tpl diagnosticos", "lista-diag" in tpl and "btn-guardar-diag" in tpl)
 check("tpl imagen", "zona-pegar" in tpl and "f-imagen" in tpl)
 check("tpl pegar google", "btn-google-sint" in tpl and "txt-google" in tpl
-      and "detectar-sintomas" in tpl and "clipboard" in tpl)
+      and "clipboard" in tpl and "res-sugerir" in tpl and "btn-online" not in tpl)
+check("tpl procesar", "procesar-texto" in tpl and "guardar-sugeridos" in tpl
+      and 'addEventListener("paste"' in tpl and "btn-guardar-sug" in tpl
+      and "Siguiente pendiente" in tpl)
 check("tpl escapa", "function esc(" in tpl)
 check("tpl divs balanceados", tpl.count("<div") == tpl.count("</div>"))
 

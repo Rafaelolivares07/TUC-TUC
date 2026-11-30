@@ -1,10 +1,13 @@
 """Buscador clinico de la drogueria: sintoma/diagnostico -> medicamentos -> ofertas. Publico, stdlib+flask."""
+import os
+import re
 from decimal import Decimal
 
 from flask import Blueprint, abort, jsonify, render_template, request, session
 
 bp = Blueprint("farmacia", __name__)
 NEGOCIO_DROGUERIA = 178
+UPLOADS = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "static", "uploads"))
 
 
 def _like(q):
@@ -172,6 +175,39 @@ def _config_precios(conn):
     return dict(f.items()) if f and hasattr(f, "items") else (dict(f) if f else {})
 
 
+def _url_imagen(valor):
+    v = (valor or "").strip()
+    if not v:
+        return ""
+    if v.startswith(("data:image", "http://", "https://", "/")):
+        return v
+    from urllib.parse import quote
+    return "/static/uploads/" + quote(v)
+
+
+def _parse_data_url(data_url):
+    """data:image/<ext>;base64,<b64> -> (ext, bytes) o (None, None)."""
+    import base64
+    if not data_url or not data_url.startswith("data:image/"):
+        return None, None
+    try:
+        head, b64 = data_url.split(",", 1)
+        mime = head.split(";")[0].split("/")[1].lower()
+    except (ValueError, IndexError):
+        return None, None
+    if mime == "jpeg":
+        mime = "jpg"
+    if mime not in ("jpg", "png", "webp", "gif"):
+        return None, None
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except Exception:
+        return None, None
+    if not raw or len(raw) > 8 * 1024 * 1024:
+        return None, None
+    return mime, raw
+
+
 def _reactivar_vencidas(conn):
     """V1 data: reactiva cotizaciones cuya pausa ya expiro."""
     conn.execute("""UPDATE precios_competencia SET inactivo_hasta = NULL, activo = TRUE
@@ -279,7 +315,7 @@ def api_mesa_data():
         cfg = _config_precios(conn)
         ofertas = conn.execute(
             """SELECT p.id AS producto_id, p.nombre, p.precio AS actual,
-                      p.medicamento_id, p.fabricante_id, f.nombre AS fab
+                      p.medicamento_id, p.fabricante_id, f.nombre AS fab, p.imagen
                FROM productos p LEFT JOIN "FABRICANTES" f ON f.id = p.fabricante_id
                WHERE p.negocio_id = 178 AND COALESCE(p.precio, 0) > 0
                  AND p.medicamento_id IS NOT NULL ORDER BY p.id""").fetchall()
@@ -291,7 +327,8 @@ def api_mesa_data():
             out.append({"producto_id": o["producto_id"], "nombre": o["nombre"],
                         "actual": float(o["actual"] or 0), "sugerido": sug,
                         "num_cot": len(cots), "cotizaciones": cots, "fab": o["fab"],
-                        "medicamento_id": o["medicamento_id"]})
+                        "medicamento_id": o["medicamento_id"],
+                        "imagen": _url_imagen(o["imagen"])})
         out.sort(key=lambda d: (d["sugerido"] is None, -abs((d["sugerido"] or 0) - d["actual"])))
         return jsonify({"ok": True, "ofertas": out,
                         "config": {k: _num(v) for k, v in cfg.items()}})
@@ -465,6 +502,44 @@ def api_cotizacion_gestionar():
         _gestionar_cotizacion(conn, cid, accion, data.get("dias", 7))
         conn.commit()
         return jsonify({"ok": True})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.post("/api/farmacia/imagen-producto")
+def api_imagen_producto():
+    """Port V1 guardar: pega imagen del portapapeles al producto (archivo, no base64)."""
+    from ..db import get_db_connection
+    if not _es_admin():
+        return jsonify({"ok": False, "error": "solo administradores"}), 403
+    data = request.get_json() or {}
+    try:
+        pid = int(data.get("producto_id", 0))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "parametros invalidos"}), 400
+    ext, raw = _parse_data_url(data.get("imagen_base64") or "")
+    if not pid or not raw:
+        return jsonify({"ok": False, "error": "parametros invalidos"}), 400
+    conn = get_db_connection()
+    try:
+        p = conn.execute("SELECT nombre FROM productos WHERE id = %s AND negocio_id = 178",
+                         (pid,)).fetchone()
+        if not p:
+            return jsonify({"ok": False, "error": "producto no es de drogueria"}), 400
+        seguro = re.sub(r'[\\/:"*?<>|]+', "_", p["nombre"]).strip()
+        fname = "%s.%s" % (seguro, ext)
+        try:
+            os.makedirs(UPLOADS, exist_ok=True)
+            with open(os.path.join(UPLOADS, fname), "wb") as f:
+                f.write(raw)
+        except Exception as e:
+            return jsonify({"ok": False, "error": "No se pudo guardar: %s" % e}), 500
+        conn.execute("UPDATE productos SET imagen = %s WHERE id = %s", (fname, pid))
+        conn.commit()
+        return jsonify({"ok": True, "imagen": fname, "imagen_url": _url_imagen(fname)})
     finally:
         try:
             conn.close()

@@ -4382,12 +4382,13 @@ def api_tienda_producto_foto(slug, producto_id):
     from .marketplace import _servir_imagen
     conn = get_db_connection()
     try:
-        fila = conn.execute(
-            """SELECT p.imagen AS imagen FROM productos p
-               JOIN tiendas t ON t.tercero_id = p.negocio_id
-               WHERE t.slug = %s AND p.id = %s""",
-            (slug, producto_id)
-        ).fetchone()
+        negocio = _obtener_negocio_por_slug(conn, slug)
+        fila = None
+        if negocio:
+            fila = conn.execute(
+                "SELECT imagen FROM productos WHERE negocio_id = %s AND id = %s",
+                (negocio['tercero_id'], producto_id)
+            ).fetchone()
     finally:
         conn.close()
     return _servir_imagen(fila)

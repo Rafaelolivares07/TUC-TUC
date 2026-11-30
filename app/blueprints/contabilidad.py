@@ -647,20 +647,19 @@ def _calcular_proximo(frecuencia, dia_semana, dia_mes, hora_val, desde=None):
         if p <= base:
             p += _td(weeks=1)
     else:  # mensual y multiplos (bimestral, trimestral, semestral, anual)
-        dia = int(dia_mes or 1)
+        import calendar
+        dia = min(max(int(dia_mes or 1), 1), 31)
         salto = {'mensual': 1, 'bimestral': 2, 'trimestral': 3, 'semestral': 6, 'anual': 12}.get(frecuencia, 1)
-        try:
-            p = base.replace(day=dia, hour=h, minute=m, second=0, microsecond=0)
-        except ValueError:
-            p = base.replace(day=28, hour=h, minute=m, second=0, microsecond=0)
+        # Dia corrido al ultimo dia real del mes que lo cause (fin de mes:
+        # feb 28, 29 en bisiesto; abr/jun/sep/nov 30). El dia configurado
+        # se conserva para los meses siguientes (no adherente).
+        _fin = lambda a, m: calendar.monthrange(a, m)[1]
+        p = base.replace(day=min(dia, _fin(base.year, base.month)), hour=h, minute=m, second=0, microsecond=0)
         if p <= base:
             mes, ano = base.month + salto, base.year
             while mes > 12:
                 mes, ano = mes - 12, ano + 1
-            try:
-                p = p.replace(year=ano, month=mes)
-            except ValueError:
-                p = p.replace(year=ano, month=mes, day=28)
+            p = p.replace(year=ano, month=mes, day=min(dia, _fin(ano, mes)))
     return p
 
 
@@ -4920,7 +4919,10 @@ def api_suscripciones_gastos(negocio_id):
             concepto = (data.get('concepto') or '').strip().upper()
             monto = float(data.get('monto') or 0.0)
             frecuencia = data.get('frecuencia') or 'mensual'
-            dia_mes = int(data.get('dia_mes') or 5)
+            try:
+                dia_mes = int(data.get('dia_mes') or 5)
+            except (TypeError, ValueError):
+                dia_mes = 0
             tercero_id = data.get('tercero_id')
             centro_utilidad_id = data.get('centro_utilidad_id') or 1
             nota = (data.get('nota') or '').strip()
@@ -4935,6 +4937,9 @@ def api_suscripciones_gastos(negocio_id):
             if not tercero_id:
                 conn.close()
                 return jsonify({'ok': False, 'error': 'Debe seleccionar un proveedor / beneficiario'}), 400
+            if dia_mes < 1 or dia_mes > 31:
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Día del mes inválido (1-31)'}), 400
 
             # Sanitizar y validar distribución de centros si se especificó
             clean_dist = []

@@ -443,7 +443,7 @@
   </div>
 
   <!-- Modal Crear Nuevo Rubro / Desembolso en Lenguaje Natural -->
-  <div id="modal-nuevo-gasto" class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs hidden items-center justify-center p-4">
+  <div id="modal-nuevo-gasto" class="fixed inset-0 z-[60] bg-black/40 backdrop-blur-xs hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl border border-gray-150 shadow-2xl p-6 max-w-md w-full animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-center justify-between mb-4">
         <div class="flex items-center gap-2.5 text-gray-800">
@@ -711,14 +711,39 @@
             <label class="block text-xs font-semibold text-gray-600 uppercase mb-1">Día del mes programado <span class="text-rose-500">*</span></label>
             <select id="modal-suscripcion-dia-mes" onchange="actualizarSuscripcionInicio()"
                     class="border border-gray-200 bg-white rounded-xl px-3 py-2 text-xs font-bold w-full focus:ring-2 focus:ring-indigo-500 outline-none text-gray-800 h-[38px]">
-              <option value="1">Día 1 de cada mes</option>
-              <option value="5" selected>Día 5 de cada mes</option>
-              <option value="10">Día 10 de cada mes</option>
-              <option value="15">Día 15 de cada mes</option>
-              <option value="20">Día 20 de cada mes</option>
-              <option value="25">Día 25 de cada mes</option>
-              <option value="28">Día 28 (Fin de mes)</option>
+              <option value="1">Día 1</option>
+              <option value="2">Día 2</option>
+              <option value="3">Día 3</option>
+              <option value="4">Día 4</option>
+              <option value="5" selected>Día 5</option>
+              <option value="6">Día 6</option>
+              <option value="7">Día 7</option>
+              <option value="8">Día 8</option>
+              <option value="9">Día 9</option>
+              <option value="10">Día 10</option>
+              <option value="11">Día 11</option>
+              <option value="12">Día 12</option>
+              <option value="13">Día 13</option>
+              <option value="14">Día 14</option>
+              <option value="15">Día 15</option>
+              <option value="16">Día 16</option>
+              <option value="17">Día 17</option>
+              <option value="18">Día 18</option>
+              <option value="19">Día 19</option>
+              <option value="20">Día 20</option>
+              <option value="21">Día 21</option>
+              <option value="22">Día 22</option>
+              <option value="23">Día 23</option>
+              <option value="24">Día 24</option>
+              <option value="25">Día 25</option>
+              <option value="26">Día 26</option>
+              <option value="27">Día 27</option>
+              <option value="28">Día 28</option>
+              <option value="29">Día 29</option>
+              <option value="30">Día 30</option>
+              <option value="31">Día 31</option>
             </select>
+            <p class="text-[10px] text-gray-400 mt-1">Si el mes no trae ese día, se causa el último día del mes (feb 28, 29 en bisiesto). Cada fecha se ve en la vista previa.</p>
           </div>
         </div>
 
@@ -4578,6 +4603,7 @@
       recalcularDistCentros();
       renderSuscripcionCentrosDist();
     }
+    actualizarSuscripcionInicio();
   }
 
   function cambiarModoDistCentros(modo) {
@@ -4784,13 +4810,15 @@
     const el = document.getElementById('modal-suscripcion-arranca');
     if (!el) return;
     const frec = document.getElementById('modal-suscripcion-frecuencia').value;
-    const dia = Math.min(parseInt(document.getElementById('modal-suscripcion-dia-mes').value || 5), 28);
+    const dia = Math.min(Math.max(parseInt(document.getElementById('modal-suscripcion-dia-mes').value || 5, 10) || 5, 1), 31);
     const iniVal = document.getElementById('modal-suscripcion-inicio').value;
     const salto = {mensual: 1, bimestral: 2, trimestral: 3, semestral: 6, anual: 12}[frec] || 1;
     const ritmo = {mensual: 'cada mes', bimestral: 'cada 2 meses', trimestral: 'cada 3 meses', semestral: 'cada 6 meses', anual: 'cada año'}[frec] || 'cada mes';
     const base = iniVal ? new Date(iniVal + 'T00:00:00') : new Date();
-    const avanzar = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, dia, 8, 0, 0);
-    const cand = new Date(base.getFullYear(), base.getMonth(), dia, 8, 0, 0);
+    const finMes = (y, m) => new Date(y, m + 1, 0).getDate();
+    const conDia = (y, m) => new Date(y, m, Math.min(dia, finMes(y, m)), 8, 0, 0);
+    const avanzar = (d, n) => { const t = new Date(d.getFullYear(), d.getMonth() + n, 1); return conDia(t.getFullYear(), t.getMonth()); };
+    const cand = conDia(base.getFullYear(), base.getMonth());
     const p = cand > base ? cand : avanzar(cand, salto);
     const fmtC = d => d.toLocaleDateString('es-CO', {day: 'numeric', month: 'short', year: 'numeric'});
     const fmtS = d => d.toLocaleDateString('es-CO', {day: 'numeric', month: 'short'});
@@ -4801,10 +4829,14 @@
     let w = atras.length > 0 ? new Date(v) : avanzar(p, salto);
     const prox3 = [];
     for (let i = 0; i < 3; i++) { prox3.push(fmtS(w)); w = avanzar(w, salto); }
-    let html = `<div>Se causa <b>${ritmo}</b>, el día <b>${dia}</b> a las <b>8:00 a. m.</b></div>`;
+    let html = `<div>Se causa <b>${ritmo}</b>, el día <b>${dia}</b>${dia > 28 ? ' (o fin de mes)' : ''} a las <b>8:00 a. m.</b></div>`;
+    const montoRaw = (document.getElementById('modal-suscripcion-monto').value || '').replace(/[^0-9.]/g, '');
+    const montoV = parseFloat(montoRaw || 0);
+    const fmtM = v => '$' + v.toLocaleString('es-CO', {minimumFractionDigits: 0, maximumFractionDigits: 2});
     if (atras.length > 0) {
-      const rango = atras.length === 1 ? fmtC(atras[0]) : `${fmtS(atras[0])} ... ${fmtC(atras[atras.length - 1])}`;
-      html += `<div class="mt-1">Trae <b>${atras.length} cuota${atras.length > 1 ? 's atrasadas' : ' atrasada'}</b> (${rango}). Al guardar, se crean todas en los próximos minutos, cada una con su fecha. Después sigue normal: ${prox3.join(' · ')}.</div>`;
+      const filas = atras.map(f => `<li>${fmtC(f)}${montoV > 0 ? ` — <b>${fmtM(montoV)}</b>` : ''}</li>`).join('');
+      const masPend = v <= hoy ? `<li class="italic">…y las restantes se generan solas después.</li>` : '';
+      html += `<div class="mt-1">Trae <b>${atras.length} cuota${atras.length > 1 ? 's atrasadas' : ' atrasada'}</b>. Al guardar, se crean todas en los próximos minutos, cada una con su fecha:</div><ul id="modal-suscripcion-atras-lista" class="mt-1 ml-4 list-disc max-h-32 overflow-y-auto">${filas}${masPend}</ul><div class="mt-1">Después sigue normal: ${prox3.join(' · ')}.</div>`;
     } else if (iniVal) {
       const b0 = new Date(base); b0.setHours(0, 0, 0, 0);
       const h0 = new Date(); h0.setHours(0, 0, 0, 0);

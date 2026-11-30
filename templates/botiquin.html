@@ -147,6 +147,7 @@ function pintar() {
       '<button class="bg-green-700 text-white rounded px-3 py-1" data-acc="tomar" data-id="' + m.id + '">Ya tomé</button>' +
       '<button class="bg-stone-600 text-white rounded px-3 py-1" data-acc="sumar" data-id="' + m.id + '">+ Sumar</button>' +
       '<button class="bg-amber-600 text-white rounded px-3 py-1" data-acc="rec" data-id="' + m.id + '">' + (m.recordatorio_activo ? "⏰ Off" : "⏰ On") + '</button>' +
+      '<button class="bg-red-700 text-white rounded px-3 py-1" data-acc="del" data-id="' + m.id + '" title="Borrar">🗑️</button>' +
       '</div>' +
       '<div class="mt-2 hidden" id="cfg-' + m.id + '">' +
       '<div class="flex gap-2">' +
@@ -176,6 +177,11 @@ document.getElementById("lista").addEventListener("click", function (e) {
     api("/api/pastillero/" + id + "/sumar", { method: "POST", body: JSON.stringify({ cantidad: n }) }).then(function (d) {
       msg(d.ok ? "Ahora quedan " + d.quedan : d.error);
       cargarLista();
+    });
+  } else if (acc === "del") {
+    api("/api/pastillero/" + id + "/eliminar", { method: "POST", body: "{}" }).then(function (d) {
+      msg(d.ok ? "Borrado: " + d.nombre : d.error);
+      cargarTodo();
     });
   } else if (acc === "rec") {
     var box = document.getElementById("cfg-" + id);

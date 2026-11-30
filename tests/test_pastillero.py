@@ -94,11 +94,12 @@ esperadas = {
     ("/api/pastillero/confirmar/<token>", ("GET",)),
     ("/api/pastillero/vincular-telegram", ("POST",)),
     ("/api/pastillero/<int:mid>/sumar", ("POST",)),
+    ("/api/pastillero/<int:mid>/eliminar", ("POST",)),
     ("/api/medicamentos/buscar", ("GET",)),
     ("/botiquin", ("GET",)),
     ("/pastillero", ("GET",)),
 }
-check("19 rutas pastillero", reglas == esperadas)
+check("20 rutas pastillero", reglas == esperadas)
 
 with open(os.path.join(ROOT, "app", "asegurar.py"), encoding="utf-8") as f:
     check("precalentar incluye pastillero", "('pastillero', '_asegurar_tablas')" in f.read())
@@ -244,6 +245,7 @@ check("tpl divs balanceados", tpl.count("<div") == tpl.count("</div>"))
 check("tpl sin anidado a-a", tpl.count("<a ") <= 1)
 check("tpl autocomplete", 'id="f-sug"' in tpl and "ac-item" in tpl and "280" in tpl
       and "ArrowDown" in tpl and "Escape" in tpl and 'id="f-medid"' in tpl)
+check("tpl borrar un toque", 'data-acc="del"' in tpl and "/eliminar" in tpl)
 
 with open(os.path.join(ROOT, "app", "scheduler.py"), encoding="utf-8") as f:
     sch = f.read()

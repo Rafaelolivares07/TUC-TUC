@@ -628,6 +628,29 @@ def api_pastillero_sumar(mid):
             pass
 
 
+@bp.post("/api/pastillero/<int:mid>/eliminar")
+def api_pastillero_eliminar(mid):
+    """Borra el medicamento del botiquín de un toque (orden Rafa)."""
+    from ..db import get_db_connection
+    conn = get_db_connection()
+    try:
+        tid = _tercero_sesion(conn)
+        if not tid:
+            return jsonify({"ok": False, "error": "No autenticado"}), 401
+        pid = _pastillero_activo(conn, tid)
+        med = _med_del_activo(conn, tid, pid, mid) if pid else None
+        if not med:
+            return jsonify({"ok": False, "error": "no encontrado"}), 404
+        conn.execute("DELETE FROM pastillero_usuarios WHERE id = %s", (mid,))
+        conn.commit()
+        return jsonify({"ok": True, "nombre": med["nombre"]})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 @bp.post("/api/pastillero/<int:mid>/tomar")
 def api_pastillero_tomar(mid):
     from ..db import get_db_connection

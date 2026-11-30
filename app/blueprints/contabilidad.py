@@ -7233,10 +7233,12 @@ def api_tesoreria_detalle(negocio_id):
             docs_rows = conn.execute("""
                 SELECT s.id, td.nombre as tipo_doc_nombre, s.numero_documento, 
                        s.monto_original, s.saldo, s.fecha_hora,
-                       c.id as cuenta_id, c.codigo as cuenta_codigo, c.nombre as cuenta_nombre
+                       c.id as cuenta_id, c.codigo as cuenta_codigo, c.nombre as cuenta_nombre,
+                       s.tercero_id as doc_tercero_id, t.nombre as tercero_nombre
                 FROM saldo_por_documentos s
                 JOIN cuentas_puc c ON c.id = s.cuenta_id
                 JOIN tipos_documento_negocio td ON td.id = s.tipo_documento_id
+                LEFT JOIN terceros t ON t.id = s.tercero_id
                 WHERE s.negocio_id = %s AND s.tercero_id = %s AND s.saldo > 0
                 ORDER BY s.fecha_hora ASC
             """, (negocio_id, origen_id)).fetchall()
@@ -7255,7 +7257,9 @@ def api_tesoreria_detalle(negocio_id):
                     'fecha': str(d['fecha_hora'])[:10] if d['fecha_hora'] else '',
                     'cuenta_id': d['cuenta_id'],
                     'cuenta_codigo': d['cuenta_codigo'],
-                    'cuenta_nombre': d['cuenta_nombre']
+                    'cuenta_nombre': d['cuenta_nombre'],
+                    'tercero_id': d['doc_tercero_id'],
+                    'tercero_nombre': d['tercero_nombre'] or 'Sin Tercero Asignado'
                 })
                 
             # 2. Cuentas directas de pasivo en movimientos_contables para este tercero
@@ -7301,10 +7305,12 @@ def api_tesoreria_detalle(negocio_id):
             docs_rows = conn.execute("""
                 SELECT s.id, td.nombre as tipo_doc_nombre, s.numero_documento, 
                        s.monto_original, s.saldo, s.fecha_hora,
-                       c.id as cuenta_id, c.codigo as cuenta_codigo, c.nombre as cuenta_nombre
+                       c.id as cuenta_id, c.codigo as cuenta_codigo, c.nombre as cuenta_nombre,
+                       s.tercero_id as doc_tercero_id, t.nombre as tercero_nombre
                 FROM saldo_por_documentos s
                 JOIN cuentas_puc c ON c.id = s.cuenta_id
                 JOIN tipos_documento_negocio td ON td.id = s.tipo_documento_id
+                LEFT JOIN terceros t ON t.id = s.tercero_id
                 WHERE s.negocio_id = %s AND s.cuenta_id = %s AND s.saldo > 0
                 ORDER BY s.fecha_hora ASC
             """, (negocio_id, origen_id)).fetchall()
@@ -7322,7 +7328,9 @@ def api_tesoreria_detalle(negocio_id):
                     'fecha': str(d['fecha_hora'])[:10] if d['fecha_hora'] else '',
                     'cuenta_id': d['cuenta_id'],
                     'cuenta_codigo': d['cuenta_codigo'],
-                    'cuenta_nombre': d['cuenta_nombre']
+                    'cuenta_nombre': d['cuenta_nombre'],
+                    'tercero_id': d['doc_tercero_id'],
+                    'tercero_nombre': d['tercero_nombre'] or 'Sin Tercero Asignado'
                 })
                 
             # 2. Saldo total en libros en movimientos_contables
@@ -7390,9 +7398,87 @@ def api_tesoreria_detalle(negocio_id):
             'terceros_sub': terceros_sub,
             'total_pasivo': round(total_pasivo, 2)
         })
+
+
     except Exception as e:
         try: conn.close()
         except: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@bp.route('/api/tesoreria/<int:negocio_id>/cxp-global', methods=['GET'])
+def api_tesoreria_cxp_global(negocio_id):
+    """Vista global CxP: todos los documentos con saldo + remanentes por (cuenta, tercero)."""
+    if not session.get('usuario_id'):
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    from ..db import get_db_connection
+    try:
+        conn = get_db_connection()
+        docs_rows = conn.execute("""
+            SELECT s.id, td.nombre as tipo_doc_nombre, s.numero_documento,
+                   s.monto_original, s.saldo, s.fecha_hora,
+                   c.id as cuenta_id, c.codigo as cuenta_codigo, c.nombre as cuenta_nombre,
+                   s.tercero_id as doc_tercero_id, t.nombre as tercero_nombre
+            FROM saldo_por_documentos s
+            JOIN cuentas_puc c ON c.id = s.cuenta_id
+            JOIN tipos_documento_negocio td ON td.id = s.tipo_documento_id
+            LEFT JOIN terceros t ON t.id = s.tercero_id
+            WHERE s.negocio_id = %s AND s.saldo > 0 AND c.codigo LIKE '2%%'
+            ORDER BY s.fecha_hora ASC
+        """, (negocio_id,)).fetchall()
+        documentos = []
+        docs_por_clave = {}
+        total = 0.0
+        for d in docs_rows:
+            s_val = float(d['saldo'])
+            total += s_val
+            clave = (d['cuenta_id'], d['doc_tercero_id'])
+            docs_por_clave[clave] = docs_por_clave.get(clave, 0.0) + s_val
+            documentos.append({
+                'id': d['id'],
+                'tipo_doc_nombre': d['tipo_doc_nombre'],
+                'numero_documento': d['numero_documento'],
+                'monto_original': float(d['monto_original']),
+                'saldo': s_val,
+                'fecha': str(d['fecha_hora'])[:10] if d['fecha_hora'] else '',
+                'cuenta_id': d['cuenta_id'],
+                'cuenta_codigo': d['cuenta_codigo'],
+                'cuenta_nombre': d['cuenta_nombre'],
+                'tercero_id': d['doc_tercero_id'],
+                'tercero_nombre': d['tercero_nombre'] or 'Sin Tercero Asignado'
+            })
+        lib_rows = conn.execute("""
+            SELECT c.id as cuenta_id, c.codigo as cuenta_codigo, c.nombre as cuenta_nombre,
+                   m.tercero_id, COALESCE(t.nombre, 'Sin Tercero Asignado') as tercero_nombre,
+                   SUM(CASE WHEN m.tipo IN ('credito','C') THEN m.monto ELSE -m.monto END) as saldo_libros
+            FROM movimientos_contables m
+            JOIN cuentas_puc c ON c.id = m.cuenta_id
+            LEFT JOIN terceros t ON t.id = m.tercero_id
+            WHERE m.negocio_id = %s AND c.codigo LIKE '2%%'
+            GROUP BY c.id, c.codigo, c.nombre, m.tercero_id, t.nombre
+            HAVING SUM(CASE WHEN m.tipo IN ('credito','C') THEN m.monto ELSE -m.monto END) > 0.01
+            ORDER BY c.codigo ASC, tercero_nombre ASC
+        """, (negocio_id,)).fetchall()
+        cuentas = []
+        for c in lib_rows:
+            rem = max(0.0, float(c['saldo_libros']) - docs_por_clave.get((c['cuenta_id'], c['tercero_id']), 0.0))
+            if rem > 0.01:
+                total += rem
+                cuentas.append({
+                    'cuenta_id': c['cuenta_id'],
+                    'cuenta_codigo': c['cuenta_codigo'],
+                    'cuenta_nombre': c['cuenta_nombre'],
+                    'tercero_id': c['tercero_id'],
+                    'tercero_nombre': c['tercero_nombre'],
+                    'saldo': round(rem, 2)
+                })
+        conn.close()
+        return jsonify({'ok': True, 'documentos': documentos, 'cuentas': cuentas,
+                        'total_pasivo': round(total, 2),
+                        'cant_docs': len(documentos), 'cant_cuentas': len(cuentas)})
+    except Exception as e:
+        try: conn.close()
+        except Exception: pass
         return jsonify({'ok': False, 'error': str(e)}), 500
 
 

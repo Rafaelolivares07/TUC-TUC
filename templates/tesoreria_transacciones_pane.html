@@ -77,7 +77,10 @@
   <div class="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-xs relative">
     <label class="block text-xs font-bold text-gray-700 uppercase mb-1.5 flex items-center justify-between">
       <span>🔍 Buscador Unificado de Terceros y Cuentas Contables</span>
-      <span class="text-[10px] font-normal text-gray-400">Escriba nombre de proveedor, entidad, EPS, DIAN o código contable</span>
+      <span class="flex items-center gap-2">
+        <span class="text-[10px] font-normal text-gray-400 hidden sm:inline">Escriba nombre de proveedor, entidad, EPS, DIAN o código contable</span>
+        <button type="button" id="tes-btn-global" onclick="tes_cargarGlobalCxP()" class="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-[11px] rounded-lg border border-indigo-200 transition">🌐 Ver todo</button>
+      </span>
     </label>
     
     <div class="relative">
@@ -144,6 +147,7 @@
                 <input type="checkbox" id="tes-master-check-docs" onchange="tes_masterCheckDocs(this.checked)" class="rounded text-indigo-600">
               </th>
               <th class="px-3 py-2.5">Documento / Tipo</th>
+              <th class="px-3 py-2.5">Tercero / Beneficiario</th>
               <th class="px-3 py-2.5">Cuenta Contable</th>
               <th class="px-3 py-2.5 text-center">Fecha Emisión</th>
               <th class="px-3 py-2.5 text-right">Monto Original</th>
@@ -295,6 +299,9 @@ function cambiarModoTesoreria(modo) {
   if (secTr) secTr.classList.remove('hidden');
 
   TesoreriaState.modoActual = modo;
+
+  const btnGlobal = document.getElementById('tes-btn-global');
+  if (btnGlobal) btnGlobal.classList.toggle('hidden', modo !== 'cxp');
 
   if (modo === 'cxp') {
     if (btnCxp) btnCxp.className = "px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition-all duration-200 flex items-center gap-2 bg-white text-rose-800 shadow-sm border border-rose-200";
@@ -485,6 +492,31 @@ async function tes_seleccionarResultado(tipo, id) {
   }
 }
 
+async function tes_cargarGlobalCxP() {
+  tes_limpiarBusqueda();
+  try {
+    const res = await fetch(`/api/tesoreria/${TesoreriaState.negocioId}/cxp-global`);
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error);
+
+    TesoreriaState.enteActivo = {tipo: 'global', nombre: 'Varios (vista global)'};
+    TesoreriaState.documentosActivos = data.documentos || [];
+    TesoreriaState.cuentasActivas = [];
+    TesoreriaState.tercerosSubActivos = data.cuentas || [];
+
+    document.getElementById('tes-banner-ente').classList.remove('hidden');
+    document.getElementById('tes-ente-nombre').textContent = `Vista global: ${data.cant_docs} docs + ${data.cant_cuentas} cuentas`;
+    document.getElementById('tes-ente-badge-icon').textContent = '🌐';
+    document.getElementById('tes-ente-tipo-tag').textContent = 'Todas las CxP';
+    document.getElementById('tes-ente-saldo-total').textContent = `$${Number(data.total_pasivo).toLocaleString('es-CO', {minimumFractionDigits: 2})}`;
+
+    tes_renderizarArbol();
+
+  } catch (err) {
+    console.error("Error al cargar global CxP:", err);
+  }
+}
+
 function tes_deseleccionarEnte() {
   TesoreriaState.enteActivo = null;
   TesoreriaState.documentosActivos = [];
@@ -521,6 +553,7 @@ function tes_renderizarArbol() {
           <td class="px-3 py-2.5">
             <strong class="text-gray-900 block font-bold">${d.tipo_doc_nombre} No. ${d.numero_documento}</strong>
           </td>
+          <td class="px-3 py-2.5 text-gray-700 font-semibold">${d.tercero_nombre || ''}</td>
           <td class="px-3 py-2.5 text-gray-500 font-mono text-[11px]">${d.cuenta_codigo} - ${d.cuenta_nombre}</td>
           <td class="px-3 py-2.5 text-center text-gray-500 font-mono text-[11px]">${d.fecha || '--'}</td>
           <td class="px-3 py-2.5 text-right font-mono text-gray-400">$${Number(d.monto_original).toLocaleString('es-CO', {minimumFractionDigits: 2})}</td>

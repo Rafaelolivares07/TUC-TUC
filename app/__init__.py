@@ -64,6 +64,7 @@ def create_app():
     from .blueprints.reportes_bp import bp as reportes_bp
     from .blueprints.facturacion_mensual import bp as facturacion_mensual_bp
     from .blueprints.farmacia import bp as farmacia_bp
+    from .blueprints.pastillero import bp as pastillero_bp
 
     app.register_blueprint(core_bp)
     app.register_blueprint(auth_bp)
@@ -88,6 +89,7 @@ def create_app():
     app.register_blueprint(reportes_bp)
     app.register_blueprint(facturacion_mensual_bp)
     app.register_blueprint(farmacia_bp)
+    app.register_blueprint(pastillero_bp)
 
     # Crear tabla config_negocio al arrancar (fuera de request handlers)
     try:

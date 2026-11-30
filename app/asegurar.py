@@ -134,6 +134,7 @@ PRECALENTAR = [
     ('inventarios', '_asegurar_acceso_centros'),
     ('negocios', '_asegurar_domicilio_restaurante'),
     ('negocios', '_asegurar_pagos_restaurante'),
+    ('pastillero', '_asegurar_tablas'),
     ('pautas', '_crear_tablas'),
     ('restaurantes', '_crear_tablas'),
     ('restaurantes', '_asegurar_pagos_restaurante'),

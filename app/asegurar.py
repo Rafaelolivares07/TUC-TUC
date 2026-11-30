@@ -130,6 +130,7 @@ PRECALENTAR = [
     ('crm', '_asegurar_tabla_apuntes'),
     ('facturacion_mensual', '_asegurar_columnas'),
     ('facturacion_mensual', '_asegurar_datos'),
+    ('clinico', '_asegurar_tablas'),
     ('farmacia', '_asegurar_tablas'),
     ('inventarios', '_crear_tablas'),
     ('inventarios', '_asegurar_acceso_centros'),

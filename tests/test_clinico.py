@@ -91,12 +91,34 @@ esperadas = {
     ("/api/clinico/componentes", ("GET",)),
     ("/api/clinico/medicamento/<int:mid>/es-componente", ("GET",)),
     ("/api/clinico/buscar-sintomas", ("GET",)),
+    ("/api/clinico/detectar-sintomas", ("POST",)),
     ("/api/clinico/sintomas/crear", ("POST",)),
     ("/api/clinico/sintomas/<int:sid>/actualizar", ("POST",)),
     ("/api/clinico/indicaciones/rechazar", ("POST",)),
     ("/api/clinico/medicamento/<int:mid>/imagen", ("POST",)),
 }
-check("18 reglas clinico", reglas == esperadas)
+check("19 reglas clinico", reglas == esperadas)
+
+check("ddl cse cols", any("google_cse_key" in s for s in cl.DDL_CLINICO)
+      and any("google_cse_cx" in s for s in cl.DDL_CLINICO))
+
+
+class _FakeCfg:
+    def __init__(self, row):
+        self._row = row
+
+    def execute(self, sql, params=None):
+        row = self._row
+
+        class _C:
+            def fetchone(self):
+                return row
+
+        return _C()
+
+
+check("cse config", cl._cse_config(_FakeCfg({"google_cse_key": "K", "google_cse_cx": "X"})) == ("K", "X"))
+check("cse default", cl._cse_config(_FakeCfg(None)) == (cl.GOOGLE_CSE_KEY, cl.GOOGLE_CSE_CX))
 
 with open(os.path.join(ROOT, "templates", "editor_clinico.html"), encoding="utf-8") as f:
     tpl = f.read()
@@ -107,6 +129,8 @@ check("tpl sintomas", "lista-sint" in tpl and "btn-online" in tpl and "data-crea
       and "data-descartar" in tpl and "Copiar s" in tpl)
 check("tpl diagnosticos", "lista-diag" in tpl and "btn-guardar-diag" in tpl)
 check("tpl imagen", "zona-pegar" in tpl and "f-imagen" in tpl)
+check("tpl pegar google", "btn-google-sint" in tpl and "txt-google" in tpl
+      and "detectar-sintomas" in tpl and "clipboard" in tpl)
 check("tpl escapa", "function esc(" in tpl)
 check("tpl divs balanceados", tpl.count("<div") == tpl.count("</div>"))
 
@@ -115,6 +139,12 @@ with open(os.path.join(ROOT, "app", "__init__.py"), encoding="utf-8") as f:
 with open(os.path.join(ROOT, "app", "buscador_motor.py"), encoding="utf-8") as f:
     cat = f.read()
 check("desk editor clinico", "'editor_clinico', 'Editor cl" in cat and "'/admin/medicamento'" in cat)
+with open(os.path.join(ROOT, "app", "asegurar.py"), encoding="utf-8") as f:
+    check("precalentar clinico", "('clinico', '_asegurar_tablas')" in f.read())
+with open(os.path.join(ROOT, "app", "blueprints", "core.py"), encoding="utf-8") as f:
+    core = f.read()
+check("iconos menu", "'clinico': 'bi-clipboard-pulse'" in core
+      and "'farmacia': 'bi-cash-coin'" in core)
 
 print(f"== {total[0] - len(fails)}/{total[0]} OK ==")
 sys.exit(1 if fails else 0)

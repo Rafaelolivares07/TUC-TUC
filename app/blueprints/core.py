@@ -2167,6 +2167,8 @@ _ICONOS_MENU = {
     'crm': 'bi-people',
     'agenda': 'bi-calendar-check',
     'pastillero': 'bi-capsule',
+    'clinico': 'bi-clipboard-pulse',
+    'farmacia': 'bi-cash-coin',
     'core': 'bi-grid',
     'auth': 'bi-key',
     'admin_agent_bp': 'bi-clipboard-data',

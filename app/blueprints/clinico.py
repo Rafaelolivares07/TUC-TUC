@@ -27,6 +27,35 @@ PATRONES_SINTOMAS = [
 ]
 
 
+DDL_CLINICO = [
+    'ALTER TABLE "CONFIGURACION_SISTEMA" ADD COLUMN IF NOT EXISTS google_cse_key TEXT',
+    'ALTER TABLE "CONFIGURACION_SISTEMA" ADD COLUMN IF NOT EXISTS google_cse_cx TEXT',
+]
+
+
+def _asegurar_tablas(conn):
+    for sql in DDL_CLINICO:
+        try:
+            conn.execute(sql)
+            conn.commit()
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
+
+def _cse_config(conn):
+    try:
+        r = conn.execute(
+            'SELECT google_cse_key, google_cse_cx FROM "CONFIGURACION_SISTEMA" LIMIT 1').fetchone()
+    except Exception:
+        return GOOGLE_CSE_KEY, GOOGLE_CSE_CX
+    if not r:
+        return GOOGLE_CSE_KEY, GOOGLE_CSE_CX
+    return r["google_cse_key"] or GOOGLE_CSE_KEY, r["google_cse_cx"] or GOOGLE_CSE_CX
+
+
 def _es_admin():
     return session.get("rol") == "Administrador"
 
@@ -127,11 +156,11 @@ def _detectar_en_texto(texto, sintomas_bd, rechazadas):
     return existentes, [s for s in nuevos if s["descripcion_sugerida"].lower() not in rech]
 
 
-def _texto_google(nombre, componente=None):
+def _texto_google(nombre, componente=None, key=None, cx=None):
     txt = ""
     for q in ([nombre] + ([componente] if componente else [])):
         url = ("https://www.googleapis.com/customsearch/v1?key=%s&cx=%s&q=%s&num=10"
-               % (GOOGLE_CSE_KEY, GOOGLE_CSE_CX,
+               % (key or GOOGLE_CSE_KEY, cx or GOOGLE_CSE_CX,
                   urllib.parse.quote("%s para que sirve indicaciones sintomas trata alivia" % q)))
         try:
             with urllib.request.urlopen(url, timeout=10) as r:
@@ -426,7 +455,8 @@ def api_buscar_sintomas():
                 (mid,)).fetchone()
             if r and r["nombre"]:
                 comp_nombre = r["nombre"].split()[0]
-        texto = _texto_google(nombre, comp_nombre)
+        _key, _cx = _cse_config(conn)
+        texto = _texto_google(nombre, comp_nombre, _key, _cx)
         if not texto.strip():
             return jsonify({"ok": True, "sintomas_encontrados": [],
                             "sintomas_nuevos_sugeridos": [], "total": 0})
@@ -438,6 +468,28 @@ def api_buscar_sintomas():
         return jsonify({"ok": True, "medicamento": nombre, "sintomas_encontrados": ex,
                         "sintomas_nuevos_sugeridos": nuevos, "total": len(ex) + len(nuevos),
                         "fuente": "Google Custom Search API"})
+    finally:
+        _close(conn)
+
+
+@bp.post("/api/clinico/detectar-sintomas")
+def api_detectar_sintomas():
+    if not _es_admin():
+        return jsonify({"ok": False, "error": "solo administradores"}), 403
+    data = request.get_json() or {}
+    texto = (data.get("texto") or "").strip()
+    if not texto:
+        return jsonify({"ok": False, "error": "texto vacio"}), 400
+    conn = _db()
+    try:
+        bd = conn.execute('SELECT id, nombre, descripcion_lower FROM "SINTOMAS"').fetchall()
+        rej = conn.execute("SELECT indicacion_nombre FROM indicaciones_rechazadas").fetchall()
+        ex, nuevos = _detectar_en_texto(
+            texto, [(s["id"], s["nombre"], s["descripcion_lower"]) for s in bd],
+            [r["indicacion_nombre"] for r in rej])
+        return jsonify({"ok": True, "sintomas_encontrados": ex,
+                        "sintomas_nuevos_sugeridos": nuevos, "total": len(ex) + len(nuevos),
+                        "fuente": "texto pegado"})
     finally:
         _close(conn)
 

@@ -63,6 +63,11 @@
     <div class="flex gap-2 flex-wrap">
       <button id="btn-guardar-sint" class="bg-green-800 text-white rounded px-3 py-2 text-sm">Guardar síntomas</button>
       <button id="btn-online" class="bg-purple-700 text-white rounded px-3 py-2 text-sm">Buscar síntomas en línea</button>
+      <button id="btn-google-sint" class="bg-teal-700 text-white rounded px-3 py-2 text-sm">Google + pegar texto</button>
+    </div>
+    <div id="pegar-google" class="hidden flex-col gap-1 bg-teal-50 border border-teal-200 rounded p-2">
+      <textarea id="txt-google" rows="4" class="border rounded p-2 text-sm" placeholder="Pegue aquí el texto copiado de Google…"></textarea>
+      <button id="btn-detectar" class="bg-teal-700 text-white rounded px-2 py-1 text-sm self-start">Detectar síntomas</button>
     </div>
     <div id="sugeridos" class="hidden flex-col gap-1 bg-purple-50 border border-purple-200 rounded p-2"></div>
     <div id="hermanos" class="flex flex-col gap-1"></div>
@@ -232,25 +237,42 @@ if (MED_ID) {
       body: JSON.stringify({ sintomas: Object.keys(selSint).map(Number) }) })
       .then(function (d) { msg(d.ok ? d.mensaje : ("Error: " + d.error)); });
   });
+  function pintarSugeridos(box, d) {
+    var h = "";
+    (d.sintomas_encontrados || []).forEach(function (s) {
+      h += "<div class='flex gap-2 items-center text-sm'><span class='flex-1'>" + esc(s.nombre) +
+        " <span class='text-stone-400'>(" + esc(s.confianza) + ")</span></span>" +
+        "<button class='bg-green-700 text-white rounded px-2 py-1' data-addsint='" + s.id + "'>Añadir</button></div>";
+    });
+    (d.sintomas_nuevos_sugeridos || []).forEach(function (s) {
+      h += "<div class='flex gap-2 items-center text-sm'><span class='flex-1'>Nuevo: " + esc(s.nombre_sugerido) + "</span>" +
+        "<button class='bg-green-700 text-white rounded px-2 py-1' data-crearsint='" + esc(s.nombre_sugerido) +
+        "' data-descsint='" + esc(s.descripcion_sugerida) + "'>Crear</button>" +
+        "<button class='bg-red-700 text-white rounded px-2 py-1' data-descartar='" + esc(s.descripcion_sugerida) + "'>Descartar</button></div>";
+    });
+    box.innerHTML = h || "Sin sugerencias.";
+  }
   document.getElementById("btn-online").addEventListener("click", function () {
     var box = document.getElementById("sugeridos");
     box.classList.remove("hidden"); box.innerHTML = "Buscando en línea…";
     api("/api/clinico/buscar-sintomas?nombre=" + encodeURIComponent(MED_NOMBRE) + "&medicamento_id=" + MED_ID)
-      .then(function (d) {
-        var h = "";
-        (d.sintomas_encontrados || []).forEach(function (s) {
-          h += "<div class='flex gap-2 items-center text-sm'><span class='flex-1'>" + esc(s.nombre) +
-            " <span class='text-stone-400'>(" + esc(s.confianza) + ")</span></span>" +
-            "<button class='bg-green-700 text-white rounded px-2 py-1' data-addsint='" + s.id + "'>Añadir</button></div>";
-        });
-        (d.sintomas_nuevos_sugeridos || []).forEach(function (s) {
-          h += "<div class='flex gap-2 items-center text-sm'><span class='flex-1'>Nuevo: " + esc(s.nombre_sugerido) + "</span>" +
-            "<button class='bg-green-700 text-white rounded px-2 py-1' data-crearsint='" + esc(s.nombre_sugerido) +
-            "' data-descsint='" + esc(s.descripcion_sugerida) + "'>Crear</button>" +
-            "<button class='bg-red-700 text-white rounded px-2 py-1' data-descartar='" + esc(s.descripcion_sugerida) + "'>Descartar</button></div>";
-        });
-        box.innerHTML = h || "Sin sugerencias.";
-      }).catch(function () { box.innerHTML = "Error buscando."; });
+      .then(function (d) { pintarSugeridos(box, d); })
+      .catch(function () { box.innerHTML = "Error buscando."; });
+  });
+  document.getElementById("btn-google-sint").addEventListener("click", function () {
+    var q = MED_NOMBRE + " para que sirve indicaciones sintomas trata alivia";
+    if (navigator.clipboard) navigator.clipboard.writeText(q).catch(function () {});
+    window.open("https://www.google.com/search?q=" + encodeURIComponent(q), "_blank");
+    document.getElementById("pegar-google").classList.remove("hidden");
+  });
+  document.getElementById("btn-detectar").addEventListener("click", function () {
+    var t = document.getElementById("txt-google").value;
+    if (!t.trim()) { msg("Pegue primero el texto de Google"); return; }
+    var box = document.getElementById("sugeridos");
+    box.classList.remove("hidden"); box.innerHTML = "Detectando…";
+    api("/api/clinico/detectar-sintomas", { method: "POST", body: JSON.stringify({ texto: t }) })
+      .then(function (d) { pintarSugeridos(box, d); })
+      .catch(function () { box.innerHTML = "Error detectando."; });
   });
   document.getElementById("sugeridos").addEventListener("click", function (e) {
     var a = e.target.closest("button[data-addsint]");

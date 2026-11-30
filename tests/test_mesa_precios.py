@@ -45,6 +45,40 @@ check("motor 3cot piso ganancia", fm._precio_politica([100000, 110000, 115000], 
 check("motor desordena solo", fm._precio_politica([36050, 31838], CFG) == 39000)
 check("motor sin redondeo", fm._precio_politica([10000], dict(CFG, redondeo_superior=0)) == 11500)
 
+import datetime
+from decimal import Decimal
+
+
+class _FakeCur:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeConn:
+    def __init__(self, rows):
+        self._rows = rows
+        self.sql = ""
+
+    def execute(self, sql, params=None):
+        self.sql = sql
+        return _FakeCur(self._rows)
+
+
+fc = _FakeConn([{"precio": Decimal("31838.0"), "competidor": "Farmatodo",
+                 "fecha": datetime.datetime(2025, 11, 27, 0, 14),
+                 "url": "https://www.farmatodo.com.co/producto/1"}])
+cots = fm._cots_oferta(fc, 7, 6)
+check("cots detalle", len(cots) == 1 and cots[0]["competidor"] == "Farmatodo"
+      and isinstance(cots[0]["precio"], float) and cots[0]["fecha"] == "27/11/25"
+      and cots[0]["url"].endswith("/producto/1"))
+check("cots join terceros", "terceros" in fc.sql and "COALESCE(pc.activo, TRUE)" in fc.sql)
+fc2 = _FakeConn([{"precio": 10000, "competidor": None, "fecha": None, "url": None}])
+c2 = fm._cots_oferta(fc2, 1, 1)[0]
+check("cots nulos seguros", c2["competidor"] == "s/n" and c2["fecha"] == "" and c2["url"] is None)
+
 check("ddl columna fab", any("fabricante_id" in s and "ADD COLUMN" in s for s in fm.DDL_MESA))
 check("ddl backfill labs", any("FABRICANTES" in s and "substring(p.nombre" in s for s in fm.DDL_MESA))
 check("ddl inactivo timestamp", any("inactivo_hasta TYPE TIMESTAMP" in s for s in fm.DDL_MESA))
@@ -74,6 +108,10 @@ check("tpl aplica", "aplicar-precio" in tpl and "Aplicar" in tpl)
 check("tpl config", "config-precios" in tpl)
 check("tpl escapa", "function esc(" in tpl)
 check("tpl divs balanceados", tpl.count("<div") == tpl.count("</div>"))
+check("tpl col lab", ">Lab</th>" in tpl and "o.fab" in tpl)
+check("tpl comp detalle", "c.competidor" in tpl and "c.fecha" in tpl
+      and "_blank" in tpl and "noopener" in tpl)
+check("tpl comps vacio", 'comps || "—"' in tpl)
 
 with open(os.path.join(ROOT, "app", "asegurar.py"), encoding="utf-8") as f:
     check("precalentar farmacia", "('farmacia', '_asegurar_tablas')" in f.read())

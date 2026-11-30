@@ -173,10 +173,20 @@ def _config_precios(conn):
 
 
 def _cots_oferta(conn, med, fab):
-    return [float(r["precio"]) for r in conn.execute(
-        """SELECT precio FROM precios_competencia
-           WHERE medicamento_id = %s AND fabricante_id = %s ORDER BY precio ASC""",
-        (med, fab)).fetchall()]
+    """Cotizaciones con detalle (V1 comparativa): precio + farmacia + fecha + url."""
+    out = []
+    for r in conn.execute(
+            """SELECT pc.precio, t.nombre AS competidor, pc.fecha_actualizacion AS fecha,
+                      COALESCE(pc.url, pc.fuente_url) AS url
+               FROM precios_competencia pc LEFT JOIN terceros t ON t.id = pc.competidor_id
+               WHERE pc.medicamento_id = %s AND pc.fabricante_id = %s
+                 AND COALESCE(pc.activo, TRUE) ORDER BY pc.precio ASC""",
+            (med, fab)).fetchall():
+        f = r["fecha"]
+        out.append({"precio": float(r["precio"]), "competidor": r["competidor"] or "s/n",
+                    "fecha": f.strftime("%d/%m/%y") if hasattr(f, "strftime") else (f or ""),
+                    "url": r["url"]})
+    return out
 
 
 @bp.get("/api/farmacia/precio-sugerido")
@@ -192,7 +202,8 @@ def api_precio_sugerido():
         return jsonify({"precio_calculado": None, "error": "parametros faltantes"}), 400
     conn = get_db_connection()
     try:
-        precio = _precio_politica(_cots_oferta(conn, med, fab), _config_precios(conn))
+        cots = _cots_oferta(conn, med, fab)
+        precio = _precio_politica([c["precio"] for c in cots], _config_precios(conn))
         return jsonify({"precio_calculado": precio})
     finally:
         try:
@@ -221,7 +232,7 @@ def api_mesa_data():
         out = []
         for o in ofertas:
             cots = _cots_oferta(conn, o["medicamento_id"], o["fabricante_id"]) if o["fabricante_id"] else []
-            sug = _precio_politica(cots, cfg) if cots else None
+            sug = _precio_politica([c["precio"] for c in cots], cfg) if cots else None
             out.append({"producto_id": o["producto_id"], "nombre": o["nombre"],
                         "actual": float(o["actual"] or 0), "sugerido": sug,
                         "num_cot": len(cots), "cotizaciones": cots, "fab": o["fab"]})

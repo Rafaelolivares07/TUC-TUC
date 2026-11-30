@@ -24,7 +24,7 @@
   <div class="overflow-x-auto bg-white rounded border">
     <table class="w-full text-sm">
       <thead><tr class="bg-stone-200 text-left">
-        <th class="p-2">Producto</th><th class="p-2 text-right">Actual</th>
+        <th class="p-2">Producto</th><th class="p-2">Lab</th><th class="p-2 text-right">Actual</th>
         <th class="p-2 text-right">Sugerido</th><th class="p-2 text-right">Δ</th>
         <th class="p-2">Comps</th><th class="p-2"></th>
       </tr></thead>
@@ -87,16 +87,23 @@ function pintar() {
     if (q && String(o.nombre || "").toLowerCase().indexOf(q) < 0) return;
     var d = cambio == null ? "—" : (cambio > 0 ? "+" : "") + fmt(cambio);
     var cls = cambio == null ? "" : (cambio > 0 ? "text-green-700" : (cambio < 0 ? "text-red-700" : ""));
+    var comps = (o.cotizaciones || []).map(function (c) {
+      var base = esc(c.competidor || "?") + " " + fmt(c.precio) +
+        (c.fecha ? " <span class='text-stone-400'>" + esc(c.fecha) + "</span>" : "");
+      return c.url ? "<a class='text-blue-700 underline' target='_blank' rel='noopener' href='" +
+        esc(c.url) + "'>" + base + "</a>" : base;
+    }).join("<br>");
     html += "<tr class='border-t'>" +
       "<td class='p-2'>" + esc(o.nombre) + "</td>" +
+      "<td class='p-2 text-xs'>" + esc(o.fab || "—") + "</td>" +
       "<td class='p-2 text-right'>" + fmt(o.actual) + "</td>" +
       "<td class='p-2 text-right font-bold'>" + (o.sugerido == null ? "—" : fmt(o.sugerido)) + "</td>" +
       "<td class='p-2 text-right " + cls + "'>" + d + "</td>" +
-      "<td class='p-2 text-xs'>" + esc((o.cotizaciones || []).map(fmt).join(" / ")) + "</td>" +
+      "<td class='p-2 text-xs'>" + (comps || "—") + "</td>" +
       "<td class='p-2'>" + (o.sugerido == null || Math.round(cambio) === 0 ? "" :
         "<button class='bg-green-800 text-white rounded px-2 py-1' data-id='" + o.producto_id + "' data-p='" + o.sugerido + "'>Aplicar</button>") + "</td></tr>";
   });
-  document.getElementById("cuerpo").innerHTML = html || "<tr><td class='p-2' colspan='6'>Sin filas.</td></tr>";
+  document.getElementById("cuerpo").innerHTML = html || "<tr><td class='p-2' colspan='7'>Sin filas.</td></tr>";
 }
 
 document.getElementById("cuerpo").addEventListener("click", function (e) {

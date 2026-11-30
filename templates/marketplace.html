@@ -115,7 +115,7 @@ for (const button of plans) {
 .mp-cart-panel{background:#fff;border-radius:16px;max-width:520px;width:100%;max-height:88vh;overflow:auto;padding:20px;display:grid;gap:12px}
 .mp-cart-head{display:flex;justify-content:space-between;align-items:center;font-size:1.1rem}
 .mp-cart-head button{border:0;background:#eef3ea;border-radius:50%;width:34px;height:34px;font-size:1.2rem}
-.mp-line{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:.92rem}
+.mp-line{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:.92rem}.mp-thumb{width:44px;height:44px;object-fit:cover;border-radius:8px;flex:none;background:#f1efe9}.mp-line>span:first-of-type{flex:1;min-width:0}
 .mp-qty{display:flex;align-items:center;gap:8px}
 .mp-qty button{border:1px solid #c6d1c6;background:#fff;border-radius:8px;width:30px;height:30px}
 .mp-cart-contact,.mp-group{display:grid;gap:8px}
@@ -145,14 +145,14 @@ for (const button of plans) {
 <div class="mp-cart" id="mp-cart" hidden>
 <div class="mp-cart-panel" role="dialog" aria-label="Carrito del Marketplace">
 <div class="mp-cart-head"><strong>Tu carrito</strong><button id="mp-cart-close" type="button" aria-label="Cerrar">x</button></div>
-<div id="mp-cart-lines"></div>
-<p><strong>Subtotal de productos <span id="mp-cart-subtotal">$0</span></strong></p>
-<p class="mp-cart-envio">Los precios de los productos excluyen el envío urbano y entre ciudades. El envío se cotiza por separado.</p>
 <div class="mp-cart-contact">
 <label>Tu nombre<input id="mp-nombre" autocomplete="name"></label>
 <label>Celular<input id="mp-tel" inputmode="tel" autocomplete="tel"></label>
 <div class="mp-pinrow"><input id="mp-pin" inputmode="numeric" maxlength="4" placeholder="PIN (4 dígitos)" autocomplete="off"><button id="mp-pin-go" type="button">Entrar con PIN</button></div>
 </div>
+<div id="mp-cart-lines"></div>
+<p><strong>Subtotal de productos <span id="mp-cart-subtotal">$0</span></strong></p>
+<p class="mp-cart-envio">Los precios de los productos excluyen el envío urbano y entre ciudades. El envío se cotiza por separado.</p>
 <div id="mp-cart-groups"></div>
 <p class="mp-cart-err" id="mp-cart-err" hidden></p>
 <button class="btn lime" id="mp-cart-confirm" type="button">Confirmar pedido</button>
@@ -174,12 +174,14 @@ function mpMoney(n) { return '$' + Number(n || 0).toLocaleString('es-CO', {maxim
 document.querySelectorAll('.mp-add').forEach(btn => {
   btn.addEventListener('click', () => {
     const pre = parseFloat(btn.dataset.precio);
+    const tarjeta = btn.closest('article');
+    const foto = tarjeta ? tarjeta.querySelector('.card-photo img') : null;
     const linea = {t: btn.dataset.tipo === 'platos' ? 'plato' : 'producto',
       id: parseInt(btn.dataset.id, 10), slug: btn.dataset.slug,
       neg: btn.dataset.negocio, nom: btn.dataset.nombre,
-      pre: isNaN(pre) ? 0 : pre, cantidad: 1};
+      pre: isNaN(pre) ? 0 : pre, cantidad: 1, img: foto ? foto.src : ''};
     const misma = mpCart.find(l => l.t === linea.t && l.id === linea.id);
-    if (misma) misma.cantidad = Math.min(99, misma.cantidad + 1);
+    if (misma) { misma.cantidad = Math.min(99, misma.cantidad + 1); if (!misma.img) misma.img = linea.img; }
     else mpCart.push(linea);
     mpSave(); mpBadge();
     const viejo = btn.textContent;
@@ -192,14 +194,15 @@ window.mpSugerenciaAlCarrito = function (d) {
   const linea = {t: d.tipo === 'platos' ? 'plato' : 'producto',
     id: parseInt(d.oferta_id, 10), slug: d.negocio_slug,
     neg: d.negocio, nom: d.nombre,
-    pre: isNaN(pre) ? 0 : pre, cantidad: 1};
+    pre: isNaN(pre) ? 0 : pre, cantidad: 1, img: d.imagen || ''};
   if (!linea.id || !linea.slug || !(linea.pre > 0)) return false;
   const misma = mpCart.find(l => l.t === linea.t && l.id === linea.id);
-  if (misma) misma.cantidad = Math.min(99, misma.cantidad + 1);
+  if (misma) { misma.cantidad = Math.min(99, misma.cantidad + 1); if (!misma.img) misma.img = linea.img; }
   else mpCart.push(linea);
   mpSave(); mpBadge(); mpRender();
   document.getElementById('mp-cart-pay').hidden = true;
   document.getElementById('mp-cart').hidden = false;
+  mpScrollInicial();
   return true;
 };
 function mpGrupos() {
@@ -216,6 +219,11 @@ function mpRender() {
   for (const l of mpCart) {
     const row = document.createElement('div');
     row.className = 'mp-line';
+    if (l.img) {
+      const foto = document.createElement('img');
+      foto.className = 'mp-thumb'; foto.src = l.img; foto.alt = ''; foto.loading = 'lazy';
+      row.append(foto);
+    }
     const info = document.createElement('span');
     info.textContent = l.nom + ' · ' + l.neg;
     const qty = document.createElement('span');
@@ -268,7 +276,7 @@ document.getElementById('mp-cart-confirm').addEventListener('click', async () =>
   err.hidden = true;
   const nombre = document.getElementById('mp-nombre').value.trim();
   const telefono = document.getElementById('mp-tel').value.trim();
-  if (!nombre || !telefono) { err.textContent = 'Escribe tu nombre y tu celular.'; err.hidden = false; return; }
+  if (!nombre || !telefono) { err.textContent = 'Escribe tu nombre y tu celular.'; err.hidden = false; const f = document.getElementById(!nombre ? 'mp-nombre' : 'mp-tel'); f.scrollIntoView({block: 'center'}); f.focus({preventScroll: true}); return; }
   if (!mpCart.length) { err.textContent = 'Tu carrito está vacío.'; err.hidden = false; return; }
   const btn = document.getElementById('mp-cart-confirm');
   btn.disabled = true;
@@ -320,6 +328,12 @@ document.getElementById('mp-cart-confirm').addEventListener('click', async () =>
   }
   btn.disabled = false;
 });
+function mpScrollInicial() {
+  const panel = document.querySelector('.mp-cart-panel');
+  const lleno = document.getElementById('mp-nombre').value.trim() && document.getElementById('mp-tel').value.trim();
+  if (lleno) document.getElementById('mp-cart-confirm').scrollIntoView({block: 'end'});
+  else if (panel) panel.scrollTop = 0;
+}
 (function mpInit() {
   try {
     const c = JSON.parse(localStorage.getItem(MP_CONTACT_KEY) || 'null');
@@ -333,7 +347,7 @@ document.getElementById('mp-cart-confirm').addEventListener('click', async () =>
     document.getElementById('mp-tel').value = MP_INVITADO.telefono || '';
   }
   mpBadge();
-  document.getElementById('mp-cart-open').addEventListener('click', () => { mpRender(); document.getElementById('mp-cart-pay').hidden = true; if (MP_USUARIO && MP_USUARIO.direccion) document.querySelectorAll('.mp-dir').forEach(d => { if (!d.value) d.value = MP_USUARIO.direccion; }); document.getElementById('mp-cart').hidden = false; });
+  document.getElementById('mp-cart-open').addEventListener('click', () => { mpRender(); document.getElementById('mp-cart-pay').hidden = true; if (MP_USUARIO && MP_USUARIO.direccion) document.querySelectorAll('.mp-dir').forEach(d => { if (!d.value) d.value = MP_USUARIO.direccion; }); document.getElementById('mp-cart').hidden = false; mpScrollInicial(); });
   document.getElementById('mp-cart-close').addEventListener('click', () => { document.getElementById('mp-cart').hidden = true; });
 document.getElementById('mp-pin-go').addEventListener('click', async () => {
   const err = document.getElementById('mp-cart-err');

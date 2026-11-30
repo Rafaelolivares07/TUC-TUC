@@ -543,6 +543,7 @@ class CompraMarketplaceTest(unittest.TestCase):
         self.assertNotIn("mp-visit", html)
         self.assertIn('<a class="mp-negocio"', html)
         self.assertIn("Publicar es fácil!", html)
+        self.assertLess(html.index('class="mp-cart-contact"'), html.index('id="mp-cart-lines"'))
         self.assertEqual(html.count("https://andrea-rendon.tuc-tuc.co/?producto=368"), 1)
         self.assertIn("mp-cart-open", html)
         self.assertIn("mp-cart-confirm", html)
@@ -766,6 +767,15 @@ class CompraMarketplaceTest(unittest.TestCase):
         self.assertIn("_blank", js)
         self.assertIn("mpSugerenciaAlCarrito", js)
         self.assertIn("comprable", js)
+
+    def test_carrito_fotos_datos_arriba_y_scroll(self):
+        with open("../templates/marketplace.html", encoding="utf-8") as f:
+            tpl = f.read()
+        self.assertIn("mp-thumb", tpl)
+        self.assertIn("mpScrollInicial", tpl)
+        self.assertIn(".card-photo img", tpl)
+        self.assertIn("d.imagen", tpl)
+        self.assertLess(tpl.index('class="mp-cart-contact"'), tpl.index('id="mp-cart-lines"'))
 
     def test_volver_url_usa_subdominio(self):
         with open("../app/blueprints/negocios.py", encoding="utf-8") as f:

@@ -527,7 +527,7 @@ class CompraMarketplaceTest(unittest.TestCase):
         self.assertFalse(cat["externa"])
         self.assertFalse(cat["comprable"])
 
-    def test_portada_con_comprar_visitar_y_carrito(self):
+    def test_portada_con_comprar_nombre_y_carrito(self):
         filas = [self._fila("productos"),
                  self._fila("publicaciones", id=95, slug=None, negocio="Particular")]
         with patch.object(marketplace, "_conexion_publicaciones", return_value=OfertasFalsas(filas)):
@@ -539,7 +539,11 @@ class CompraMarketplaceTest(unittest.TestCase):
         self.assertIn("mp-add", html)
         self.assertIn('data-precio="10000.0"', html)
         self.assertIn(">Comprar<", html)
-        self.assertIn("Visitar tienda", html)
+        self.assertNotIn("Visitar tienda", html)
+        self.assertNotIn("mp-visit", html)
+        self.assertIn('<a class="mp-negocio"', html)
+        self.assertIn("Publicar es fácil!", html)
+        self.assertEqual(html.count("https://andrea-rendon.tuc-tuc.co/?producto=368"), 1)
         self.assertIn("mp-cart-open", html)
         self.assertIn("mp-cart-confirm", html)
         self.assertIn("/api/marketplace/comprador", html)
@@ -746,6 +750,7 @@ class CompraMarketplaceTest(unittest.TestCase):
         self.assertIn('data-id="19"', html)
         self.assertIn("Comprar</button>", html)
         self.assertNotIn("Visitar tienda", html)
+        self.assertNotIn('<a class="mp-negocio"', html)
         self.assertIn("no-store", pagina.headers["Cache-Control"])
         cookie = self.client.get_cookie(comercial.COOKIE_CAMPANA, domain="tuc-tuc.co")
         self.assertTrue(cookie.http_only)
@@ -759,6 +764,8 @@ class CompraMarketplaceTest(unittest.TestCase):
             js = f.read()
         self.assertIn("item.externa", js)
         self.assertIn("_blank", js)
+        self.assertIn("mpSugerenciaAlCarrito", js)
+        self.assertIn("comprable", js)
 
     def test_volver_url_usa_subdominio(self):
         with open("../app/blueprints/negocios.py", encoding="utf-8") as f:

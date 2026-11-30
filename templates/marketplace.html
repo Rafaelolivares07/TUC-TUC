@@ -14,7 +14,7 @@
 <header class="head"><div class="head-inner wrap">
 {% include 'marketplace_logo.html' %}
 <nav aria-label="Navegación principal"><a href="#explorar">Explorar</a><a href="#negocios">Para negocios</a><a href="#reparto">Reparto</a></nav>
-<span class="mp-userpill"><a class="btn dark publish" href="{{ url_for('marketplace.publicar') }}">Publicar gratis</a>{% if usuario %}<span class="mp-hello">Hola, {{ usuario.nombre|e }}</span>{% else %}<a class="mp-login" href="/entrar">Entrar</a>{% endif %}<button class="btn clear mp-cart-btn" id="mp-cart-open" type="button">Carrito <b id="mp-cart-count">0</b></button></span>{% if usuario %}{% if usuario.negocios %}<span class="mp-sell">Vendes:{% for n in usuario.negocios %} <a href="https://{{ n.slug }}.tuc-tuc.co/" target="_blank" rel="noopener">{{ n.nombre|e }}</a>{% endfor %}</span>{% endif %}{% endif %}
+<span class="mp-userpill"><a class="btn dark publish" href="{{ url_for('marketplace.publicar') }}">Publicar es fácil!</a>{% if usuario %}<span class="mp-hello">Hola, {{ usuario.nombre|e }}</span>{% else %}<a class="mp-login" href="/entrar">Entrar</a>{% endif %}<button class="btn clear mp-cart-btn" id="mp-cart-open" type="button">Carrito <b id="mp-cart-count">0</b></button></span>{% if usuario %}{% if usuario.negocios %}<span class="mp-sell">Vendes:{% for n in usuario.negocios %} <a href="https://{{ n.slug }}.tuc-tuc.co/" target="_blank" rel="noopener">{{ n.nombre|e }}</a>{% endfor %}</span>{% endif %}{% endif %}
 </div></header>
 <main id="inicio">
 {% if aviso %}<p class="wrap notice" role="status">Recibimos tu solicitud. Tu oferta aparecerá cuando quede confirmada.</p>{% endif %}
@@ -65,7 +65,7 @@
 {% else %}<div class="section-head"><h1 id="browse-title">{{ campana.nombre }}</h1></div>{% endif %}
 <div class="cards">
 {% for oferta in ofertas %}
-<article class="card">{% if campana %}<div>{% else %}<a href="{{ oferta.enlace }}"{% if oferta.externa %} target="_blank" rel="noopener"{% endif %}>{% endif %}<span class="card-photo">{% if oferta.imagen %}<img src="{{ oferta.imagen }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="fallback">{{ oferta.categoria or oferta.negocio or 'Categoría' }}</span>{% endif %}</span><span class="card-info"><small>{% if oferta.es_servicio %}Servicio · {% endif %}{{ oferta.negocio if oferta.tipo in ('productos','platos','publicaciones') else (oferta.categoria or 'Categoría') }}</small><strong>{{ oferta.nombre }}</strong><span class="price">{{ oferta.precio or ('Ver categoría' if oferta.tipo == 'categorias' else 'Ver tienda' if oferta.tipo == 'tiendas' else 'Ver publicación' if oferta.tipo == 'publicaciones' else 'Ver carta') }}</span></span>{% if campana %}</div>{% else %}</a>{% endif %}{% if oferta.comprable and oferta.precio_num is not none %}<div class="mp-buyrow"><button class="btn lime mp-add" type="button" data-tipo="{{ oferta.tipo }}" data-id="{{ oferta.oferta_id }}" data-slug="{{ oferta.negocio_slug }}" data-negocio="{{ oferta.negocio|e }}" data-nombre="{{ oferta.nombre|e }}" data-precio="{{ oferta.precio_num }}">Comprar</button>{% if not campana %}<a class="mp-visit" href="{{ oferta.enlace }}"{% if oferta.externa %} target="_blank" rel="noopener"{% endif %}>Visitar {{ 'tienda' if oferta.tipo == 'productos' else 'carta' }}</a>{% endif %}</div>{% endif %}</article>
+<article class="card">{% set directo = oferta.comprable and oferta.precio_num is not none %}{% if campana or directo %}<div>{% else %}<a href="{{ oferta.enlace }}"{% if oferta.externa %} target="_blank" rel="noopener"{% endif %}>{% endif %}<span class="card-photo">{% if oferta.imagen %}<img src="{{ oferta.imagen }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="fallback">{{ oferta.categoria or oferta.negocio or 'Categoría' }}</span>{% endif %}</span><span class="card-info"><small>{% if oferta.es_servicio %}Servicio · {% endif %}{% if directo and not campana and oferta.tipo in ('productos','platos') %}<a class="mp-negocio" href="{{ oferta.enlace }}"{% if oferta.externa %} target="_blank" rel="noopener"{% endif %}>{{ oferta.negocio }}</a>{% else %}{{ oferta.negocio if oferta.tipo in ('productos','platos','publicaciones') else (oferta.categoria or 'Categoría') }}{% endif %}</small><strong>{{ oferta.nombre }}</strong><span class="price">{{ oferta.precio or ('Ver categoría' if oferta.tipo == 'categorias' else 'Ver tienda' if oferta.tipo == 'tiendas' else 'Ver publicación' if oferta.tipo == 'publicaciones' else 'Ver carta') }}</span></span>{% if campana or directo %}</div>{% else %}</a>{% endif %}{% if directo %}<div class="mp-buyrow"><button class="btn lime mp-add" type="button" data-tipo="{{ oferta.tipo }}" data-id="{{ oferta.oferta_id }}" data-slug="{{ oferta.negocio_slug }}" data-negocio="{{ oferta.negocio|e }}" data-nombre="{{ oferta.nombre|e }}" data-precio="{{ oferta.precio_num }}">Comprar</button></div>{% endif %}</article>
 {% else %}
 <p class="empty">No encontramos ofertas para esta búsqueda.</p>
 {% endfor %}
@@ -107,8 +107,8 @@ for (const button of plans) {
 .card>a{height:auto}
 .mp-buyrow{display:grid;gap:8px;padding:0 16px 16px}
 .mp-add{width:100%}
-.mp-visit{display:block;text-align:center;font-size:.85rem;font-weight:700;color:var(--muted);padding:4px}
-.mp-visit:hover{text-decoration:underline}
+.mp-negocio{font-weight:700;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.mp-negocio:hover{color:var(--ink)}
 .mp-cart-btn b{background:var(--lime);color:#162e20;border-radius:99px;min-width:24px;height:24px;display:inline-grid;place-items:center;font-size:.85rem}
 .mp-cart{position:fixed;inset:0;z-index:50;background:rgba(20,35,25,.55);display:grid;place-items:center;padding:16px}
 .mp-cart[hidden]{display:none}
@@ -187,6 +187,21 @@ document.querySelectorAll('.mp-add').forEach(btn => {
     setTimeout(() => { btn.textContent = viejo; btn.disabled = false; }, 1100);
   });
 });
+window.mpSugerenciaAlCarrito = function (d) {
+  const pre = parseFloat(d.precio_num);
+  const linea = {t: d.tipo === 'platos' ? 'plato' : 'producto',
+    id: parseInt(d.oferta_id, 10), slug: d.negocio_slug,
+    neg: d.negocio, nom: d.nombre,
+    pre: isNaN(pre) ? 0 : pre, cantidad: 1};
+  if (!linea.id || !linea.slug || !(linea.pre > 0)) return false;
+  const misma = mpCart.find(l => l.t === linea.t && l.id === linea.id);
+  if (misma) misma.cantidad = Math.min(99, misma.cantidad + 1);
+  else mpCart.push(linea);
+  mpSave(); mpBadge(); mpRender();
+  document.getElementById('mp-cart-pay').hidden = true;
+  document.getElementById('mp-cart').hidden = false;
+  return true;
+};
 function mpGrupos() {
   const g = {};
   for (const l of mpCart) {

@@ -31,9 +31,18 @@
   }
 
   function option(item, group, index) {
-    const enlace = document.createElement('a');
-    enlace.href = item.enlace;
-    if (item.externa) { enlace.target = '_blank'; enlace.rel = 'noopener'; }
+    const compra = !!item.comprable && item.precio_num !== null && item.precio_num !== undefined;
+    const enlace = document.createElement(compra ? 'button' : 'a');
+    if (compra) {
+      enlace.type = 'button';
+      enlace.addEventListener('click', () => {
+        if (window.mpSugerenciaAlCarrito) window.mpSugerenciaAlCarrito(item);
+        close();
+      });
+    } else {
+      enlace.href = item.enlace;
+      if (item.externa) { enlace.target = '_blank'; enlace.rel = 'noopener'; }
+    }
     enlace.className = 'market-option';
     enlace.id = 'market-opcion-' + index;
     enlace.setAttribute('role', 'option');

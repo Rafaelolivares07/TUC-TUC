@@ -2,7 +2,7 @@
 <html lang="es-CO">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Publicar gratis · Tuc-Tuc</title>
+<title>Publicar es fácil! · Tuc-Tuc</title>
 <meta name="description" content="Publica gratis tus productos o servicios en el Marketplace de Tuc-Tuc.">
 {% include 'marketplace_estilos.html' %}
 <style>
@@ -34,7 +34,7 @@
 <body>
 <header class="head"><div class="head-inner wrap">{% include 'marketplace_logo.html' %}</div></header>
 <main class="wrap"><section class="publication">
-<h1>{{ 'Editar publicación' if datos.get('id') else 'Publicar gratis' }}</h1>
+<h1>{{ 'Editar publicación' if datos.get('id') else 'Publicar es fácil!' }}</h1>
 {% if aviso %}<p class="notice" role="status">Guardamos tu publicación. Puedes volver desde Mis publicaciones.</p>{% endif %}
 {% if solicitudes %}
 <h2>Mis publicaciones</h2>

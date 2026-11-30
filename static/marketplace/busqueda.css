@@ -17,3 +17,4 @@
 /* Resultados: foto completa sin recorte en alto (meds y todo producto vertical). Sin blur: fondo blanco. */
 .card-photo{background:#fff}
 .card-photo img{object-fit:contain}
+button.market-option{background:none;border:0;font:inherit;color:inherit;text-align:left;cursor:pointer;width:100%}

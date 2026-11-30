@@ -1460,13 +1460,13 @@ function filaPUCHtml(c) {
       </td>
       <td class="px-3 py-2 text-center">
         <input type="checkbox" ${c.maneja_terceros?'checked':''} 
-               class="w-4 h-4 accent-blue-600 rounded"
-               onchange="patchCuentaPUC(${c.id}, {maneja_terceros: this.checked})">
+               class="w-4 h-4 accent-blue-600 rounded" data-flag="terc"
+               onchange="toggleTercPUC(${c.id}, this)">
       </td>
       <td class="px-3 py-2 text-center">
         <input type="checkbox" ${c.maneja_documentos?'checked':''} 
-               class="w-4 h-4 accent-blue-600 rounded"
-               onchange="patchCuentaPUC(${c.id}, {maneja_documentos: this.checked})">
+               class="w-4 h-4 accent-blue-600 rounded" data-flag="docs"
+               onchange="toggleDocsPUC(${c.id}, this)">
       </td>
       <td class="px-3 py-2 text-center">
         <button type="button" onclick="eliminarCuentaPUC(${c.id}, '${c.codigo}', '${escapeHtml(c.nombre)}')" 
@@ -1507,6 +1507,27 @@ function insertarCuentaEnPUC(c) {
   setTimeout(() => {
     nuevaFila.classList.remove('bg-blue-100');
   }, 2200);
+}
+
+function toggleTercPUC(id, el) {
+  const docsBox = el.closest('tr')?.querySelector('[data-flag="docs"]');
+  if (!el.checked && docsBox && docsBox.checked) {
+    el.checked = true;
+    toast('No se puede quitar: la cuenta maneja documentos y el documento cruce exige tercero. Quite documentos primero.', false);
+    return;
+  }
+  patchCuentaPUC(id, {maneja_terceros: el.checked});
+}
+
+async function toggleDocsPUC(id, el) {
+  const tercBox = el.closest('tr')?.querySelector('[data-flag="terc"]');
+  if (el.checked && tercBox && !tercBox.checked) {
+    tercBox.checked = true;
+    await patchCuentaPUC(id, {maneja_terceros: true, maneja_documentos: true});
+    toast('Maneja terceros se activó solo: una cuenta con documentos cruce necesita tercero para cruzar cada documento.');
+  } else {
+    patchCuentaPUC(id, {maneja_documentos: el.checked});
+  }
 }
 
 async function patchCuentaPUC(id, payload) {

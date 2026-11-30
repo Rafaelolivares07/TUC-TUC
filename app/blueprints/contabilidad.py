@@ -2419,6 +2419,22 @@ def api_puc_editar(cuenta_id):
         if 'maneja_documentos' in data:
             fields.append("maneja_documentos = %s")
             params.append(bool(data['maneja_documentos']))
+        # Documento cruce exige tercero: resolver estado final y blindarlo
+        _auto_terc = False
+        _qdocs = 'maneja_documentos' in data
+        _qterc = 'maneja_terceros' in data
+        if _qdocs or _qterc:
+            _est = conn.execute("SELECT COALESCE(maneja_terceros, false) AS t, COALESCE(maneja_documentos, false) AS d FROM cuentas_puc WHERE id = %s", (cuenta_id,)).fetchone()
+            _t = bool(data['maneja_terceros']) if _qterc else (bool(_est['t']) if _est else False)
+            _dd = bool(data['maneja_documentos']) if _qdocs else (bool(_est['d']) if _est else False)
+            if _dd and not _t:
+                if _qdocs and bool(data['maneja_documentos']):
+                    fields.append("maneja_terceros = %s")
+                    params.append(True)
+                    _auto_terc = True
+                else:
+                    conn.close()
+                    return jsonify({'ok': False, 'error': 'La cuenta maneja documentos: no puede quitar terceros sin quitar documentos primero.'}), 400
         if 'activo' in data:
             fields.append("activo = %s")
             params.append(bool(data['activo']))
@@ -2431,7 +2447,7 @@ def api_puc_editar(cuenta_id):
         conn.execute(f"UPDATE cuentas_puc SET {', '.join(fields)} WHERE id = %s", params)
         conn.commit()
         conn.close()
-        return jsonify({'ok': True})
+        return jsonify({'ok': True, 'auto_terceros': _auto_terc})
     except Exception as e:
         try: conn.close()
         except Exception: pass
@@ -2664,6 +2680,8 @@ def api_puc_nueva():
     acepta_movimiento = bool(data.get('acepta_movimiento', True))
     maneja_terceros   = bool(data.get('maneja_terceros', False))
     maneja_documentos = bool(data.get('maneja_documentos', False))
+    if maneja_documentos:
+        maneja_terceros = True  # documento cruce exige tercero
 
     if not codigo or not nombre or not nivel:
         return jsonify({'ok': False, 'error': 'Código, nombre y nivel son requeridos'}), 400

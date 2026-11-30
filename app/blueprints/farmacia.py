@@ -176,17 +176,41 @@ def _cots_oferta(conn, med, fab):
     """Cotizaciones con detalle (V1 comparativa): precio + farmacia + fecha + url."""
     out = []
     for r in conn.execute(
-            """SELECT pc.precio, t.nombre AS competidor, pc.fecha_actualizacion AS fecha,
-                      COALESCE(pc.url, pc.fuente_url) AS url
+            """SELECT pc.id AS cot_id, pc.precio, pc.competidor_id, t.nombre AS competidor,
+                      pc.fecha_actualizacion AS fecha, COALESCE(pc.url, pc.fuente_url) AS url
                FROM precios_competencia pc LEFT JOIN terceros t ON t.id = pc.competidor_id
                WHERE pc.medicamento_id = %s AND pc.fabricante_id = %s
                  AND COALESCE(pc.activo, TRUE) ORDER BY pc.precio ASC""",
             (med, fab)).fetchall():
         f = r["fecha"]
-        out.append({"precio": float(r["precio"]), "competidor": r["competidor"] or "s/n",
+        out.append({"id": r["cot_id"], "precio": float(r["precio"]),
+                    "competidor_id": r["competidor_id"],
+                    "competidor": r["competidor"] or "s/n",
                     "fecha": f.strftime("%d/%m/%y") if hasattr(f, "strftime") else (f or ""),
                     "url": r["url"]})
     return out
+
+
+def _guardar_cotizacion(conn, med, fab, comp, precio, url):
+    """Upsert cotizacion V2 (id sin secuencia: max+1). -> (id, accion)."""
+    f = conn.execute(
+        """SELECT id FROM precios_competencia WHERE medicamento_id = %s
+           AND fabricante_id IS NOT DISTINCT FROM %s AND competidor_id = %s""",
+        (med, fab, comp)).fetchone()
+    if f:
+        conn.execute(
+            """UPDATE precios_competencia SET precio = %s, url = %s,
+               fecha_actualizacion = NOW(), activo = TRUE WHERE id = %s""",
+            (precio, url or None, f["id"]))
+        return f["id"], "actualizada"
+    nid = conn.execute(
+        "SELECT COALESCE(MAX(id), 0) + 1 AS nid FROM precios_competencia").fetchone()["nid"]
+    conn.execute(
+        """INSERT INTO precios_competencia (id, medicamento_id, competidor_id, precio,
+           fecha_actualizacion, fabricante_id, url, activo)
+           VALUES (%s, %s, %s, %s, NOW(), %s, %s, TRUE)""",
+        (nid, med, comp, precio, fab, url or None))
+    return nid, "creada"
 
 
 @bp.get("/api/farmacia/precio-sugerido")
@@ -303,6 +327,84 @@ def api_config_precios_guardar():
     conn = get_db_connection()
     try:
         conn.execute('UPDATE "CONFIGURACION_PRECIOS" SET %s %%s' % campo, (valor,))
+        conn.commit()
+        return jsonify({"ok": True})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.get("/api/farmacia/competidores")
+def api_competidores():
+    from ..db import get_db_connection
+    if not _es_admin():
+        return jsonify({"ok": False, "error": "solo administradores"}), 403
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            """SELECT DISTINCT t.id, t.nombre FROM precios_competencia pc
+               JOIN terceros t ON t.id = pc.competidor_id ORDER BY t.nombre""").fetchall()
+        return jsonify({"ok": True, "competidores": [dict(r) for r in rows]})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.post("/api/farmacia/cotizacion")
+def api_cotizacion_guardar():
+    from ..db import get_db_connection
+    if not _es_admin():
+        return jsonify({"ok": False, "error": "solo administradores"}), 403
+    data = request.get_json() or {}
+    try:
+        pid = int(data.get("producto_id", 0))
+        comp = int(data.get("competidor_id", 0))
+        precio = float(data.get("precio", 0))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "parametros invalidos"}), 400
+    url = (data.get("url") or "").strip() or None
+    if not pid or not comp or precio <= 0:
+        return jsonify({"ok": False, "error": "parametros invalidos"}), 400
+    conn = get_db_connection()
+    try:
+        p = conn.execute(
+            "SELECT medicamento_id, fabricante_id FROM productos WHERE id = %s AND negocio_id = 178",
+            (pid,)).fetchone()
+        if not p or not p["medicamento_id"]:
+            return jsonify({"ok": False, "error": "producto sin medicamento"}), 400
+        t = conn.execute("SELECT id FROM terceros WHERE id = %s", (comp,)).fetchone()
+        if not t:
+            return jsonify({"ok": False, "error": "competidor no existe"}), 400
+        cid, accion = _guardar_cotizacion(conn, p["medicamento_id"], p["fabricante_id"],
+                                          comp, precio, url)
+        conn.commit()
+        return jsonify({"ok": True, "id": cid, "accion": accion})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.post("/api/farmacia/cotizacion/eliminar")
+def api_cotizacion_eliminar():
+    from ..db import get_db_connection
+    if not _es_admin():
+        return jsonify({"ok": False, "error": "solo administradores"}), 403
+    data = request.get_json() or {}
+    try:
+        cid = int(data.get("id", 0))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "parametros invalidos"}), 400
+    if not cid:
+        return jsonify({"ok": False, "error": "parametros invalidos"}), 400
+    conn = get_db_connection()
+    try:
+        conn.execute("DELETE FROM precios_competencia WHERE id = %s", (cid,))
         conn.commit()
         return jsonify({"ok": True})
     finally:

@@ -16,7 +16,7 @@
   <div id="resumen" class="text-sm text-stone-600"></div>
 
   <div class="flex gap-2 items-center flex-wrap">
-    <label class="text-sm"><input id="f-cambios" type="checkbox" checked> Solo cambios</label>
+    <label class="text-sm"><input id="f-cambios" type="checkbox"> Solo cambios</label>
     <input id="f-q" class="border rounded p-2 flex-1" placeholder="Filtrar producto…" autocomplete="off">
     <button id="btn-recargar" class="bg-stone-700 text-white rounded px-3 py-2">Recalcular</button>
   </div>
@@ -42,7 +42,7 @@
 
 <script>
 "use strict";
-var datos = [], config = {};
+var datos = [], config = {}, farmacias = [];
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -65,6 +65,8 @@ function api(url, opt) {
 
 function cargar() {
   msg("Calculando…");
+  api("/api/farmacia/competidores").then(function (f) { farmacias = f.competidores || []; })
+    .catch(function () { farmacias = []; });
   api("/api/farmacia/mesa-data").then(function (d) {
     datos = d.ofertas || []; config = d.config || {};
     var cambios = datos.filter(function (o) { return o.sugerido != null && Math.round(o.sugerido) !== Math.round(o.actual); }).length;
@@ -93,25 +95,101 @@ function pintar() {
       return c.url ? "<a class='text-blue-700 underline' target='_blank' rel='noopener' href='" +
         esc(c.url) + "'>" + base + "</a>" : base;
     }).join("<br>");
-    html += "<tr class='border-t'>" +
+    html += "<tr class='border-t' data-pid='" + o.producto_id + "'>" +
       "<td class='p-2'>" + esc(o.nombre) + "</td>" +
       "<td class='p-2 text-xs'>" + esc(o.fab || "—") + "</td>" +
       "<td class='p-2 text-right'>" + fmt(o.actual) + "</td>" +
       "<td class='p-2 text-right font-bold'>" + (o.sugerido == null ? "—" : fmt(o.sugerido)) + "</td>" +
       "<td class='p-2 text-right " + cls + "'>" + d + "</td>" +
       "<td class='p-2 text-xs'>" + (comps || "—") + "</td>" +
-      "<td class='p-2'>" + (o.sugerido == null || Math.round(cambio) === 0 ? "" :
+      "<td class='p-2 whitespace-nowrap'>" +
+      "<button class='bg-blue-800 text-white rounded px-2 py-1 mr-1' data-cots='" + o.producto_id + "'>Cots</button>" +
+      (o.sugerido == null || Math.round(cambio) === 0 ? "" :
         "<button class='bg-green-800 text-white rounded px-2 py-1' data-id='" + o.producto_id + "' data-p='" + o.sugerido + "'>Aplicar</button>") + "</td></tr>";
   });
   document.getElementById("cuerpo").innerHTML = html || "<tr><td class='p-2' colspan='7'>Sin filas.</td></tr>";
 }
 
+function oferta(pid) {
+  for (var i = 0; i < datos.length; i++) if (datos[i].producto_id === pid) return datos[i];
+  return null;
+}
+
+function editorHTML(pid) {
+  var o = oferta(pid);
+  if (!o) return "";
+  var h = "<td colspan='7' class='p-2 bg-amber-50'>";
+  h += "<div class='font-bold text-sm mb-1'>Cotizaciones V2 — " + esc(o.nombre) + "</div>";
+  (o.cotizaciones || []).forEach(function (c) {
+    h += "<div class='flex gap-1 items-center mb-1' data-fila='" + c.id + "'>" +
+      "<span class='text-sm w-32 truncate'>" + esc(c.competidor) + "</span>" +
+      "<input data-f='precio' type='number' min='1' step='any' value='" + c.precio + "' class='border rounded p-1 w-28 text-right'>" +
+      "<input data-f='url' value=\"" + esc(c.url || "") + "\" placeholder='url…' class='border rounded p-1 flex-1 text-xs'>" +
+      "<button class='bg-stone-600 text-white rounded px-2 py-1' data-save='" + pid + "' data-comp='" + c.competidor_id + "'>Guardar</button>" +
+      "<button class='bg-red-700 text-white rounded px-2 py-1' data-del='" + c.id + "'>X</button></div>";
+  });
+  h += "<div class='flex gap-1 items-center' data-nueva='" + pid + "'>" +
+    "<select data-f='comp' class='border rounded p-1 max-w-[8rem]'>" +
+    farmacias.map(function (f) { return "<option value='" + f.id + "'>" + esc(f.nombre) + "</option>"; }).join("") +
+    "</select>" +
+    "<input data-f='precio' type='number' min='1' step='any' placeholder='precio' class='border rounded p-1 w-28 text-right'>" +
+    "<input data-f='url' placeholder='url…' class='border rounded p-1 flex-1 text-xs'>" +
+    "<button class='bg-green-800 text-white rounded px-2 py-1' data-add='" + pid + "'>Agregar</button></div>";
+  return h + "</td>";
+}
+
+function guardarCot(pid, comp, box) {
+  var precio = parseFloat(box.querySelector("input[data-f='precio']").value);
+  var url = box.querySelector("input[data-f='url']").value.trim();
+  if (!(precio > 0)) { msg("Precio inválido"); return; }
+  msg("Guardando…");
+  api("/api/farmacia/cotizacion", { method: "POST", body: JSON.stringify({
+    producto_id: pid, competidor_id: comp, precio: precio, url: url }) })
+    .then(function (d) { msg(d.ok ? ("Cotización " + d.accion) : ("Error: " + d.error)); if (d.ok) cargar(); });
+}
+
 document.getElementById("cuerpo").addEventListener("click", function (e) {
   var b = e.target.closest("button[data-id]");
-  if (!b) return;
-  api("/api/farmacia/aplicar-precio", { method: "POST", body: JSON.stringify({
-    producto_id: parseInt(b.getAttribute("data-id"), 10), precio: parseFloat(b.getAttribute("data-p"))
-  })}).then(function (d) { msg(d.ok ? "Aplicado" : d.error); if (d.ok) cargar(); });
+  if (b) {
+    api("/api/farmacia/aplicar-precio", { method: "POST", body: JSON.stringify({
+      producto_id: parseInt(b.getAttribute("data-id"), 10), precio: parseFloat(b.getAttribute("data-p"))
+    })}).then(function (d) { msg(d.ok ? "Aplicado" : d.error); if (d.ok) cargar(); });
+    return;
+  }
+  var ct = e.target.closest("button[data-cots]");
+  if (ct) {
+    var pid = parseInt(ct.getAttribute("data-cots"), 10);
+    var tr = ct.closest("tr");
+    var nx = tr.nextSibling;
+    if (nx && nx.getAttribute && nx.getAttribute("data-editor") === String(pid)) { nx.remove(); return; }
+    document.querySelectorAll("tr[data-editor]").forEach(function (x) { x.remove(); });
+    var ed = document.createElement("tr");
+    ed.setAttribute("data-editor", pid);
+    ed.innerHTML = editorHTML(pid);
+    tr.after(ed);
+    return;
+  }
+  var sv = e.target.closest("button[data-save]");
+  if (sv) {
+    guardarCot(parseInt(sv.getAttribute("data-save"), 10),
+      parseInt(sv.getAttribute("data-comp"), 10), sv.closest("div[data-fila]"));
+    return;
+  }
+  var ad = e.target.closest("button[data-add]");
+  if (ad) {
+    var box = ad.closest("div[data-nueva]");
+    guardarCot(parseInt(ad.getAttribute("data-add"), 10),
+      parseInt(box.querySelector("select[data-f='comp']").value, 10), box);
+    return;
+  }
+  var dl = e.target.closest("button[data-del]");
+  if (dl) {
+    if (!confirm("¿Borrar esta cotización?")) return;
+    msg("Borrando…");
+    api("/api/farmacia/cotizacion/eliminar", { method: "POST",
+      body: JSON.stringify({ id: parseInt(dl.getAttribute("data-del"), 10) }) })
+      .then(function (d) { msg(d.ok ? "Cotización borrada" : ("Error: " + d.error)); if (d.ok) cargar(); });
+  }
 });
 
 function pintarConfig() {

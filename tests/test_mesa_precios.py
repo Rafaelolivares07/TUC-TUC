@@ -67,17 +67,49 @@ class _FakeConn:
         return _FakeCur(self._rows)
 
 
-fc = _FakeConn([{"precio": Decimal("31838.0"), "competidor": "Farmatodo",
-                 "fecha": datetime.datetime(2025, 11, 27, 0, 14),
+fc = _FakeConn([{"cot_id": 270, "precio": Decimal("31838.0"), "competidor_id": 12,
+                 "competidor": "Farmatodo", "fecha": datetime.datetime(2025, 11, 27, 0, 14),
                  "url": "https://www.farmatodo.com.co/producto/1"}])
 cots = fm._cots_oferta(fc, 7, 6)
 check("cots detalle", len(cots) == 1 and cots[0]["competidor"] == "Farmatodo"
       and isinstance(cots[0]["precio"], float) and cots[0]["fecha"] == "27/11/25"
-      and cots[0]["url"].endswith("/producto/1"))
+      and cots[0]["url"].endswith("/producto/1")
+      and cots[0]["id"] == 270 and cots[0]["competidor_id"] == 12)
 check("cots join terceros", "terceros" in fc.sql and "COALESCE(pc.activo, TRUE)" in fc.sql)
-fc2 = _FakeConn([{"precio": 10000, "competidor": None, "fecha": None, "url": None}])
+fc2 = _FakeConn([{"cot_id": None, "precio": 10000, "competidor_id": None,
+                  "competidor": None, "fecha": None, "url": None}])
 c2 = fm._cots_oferta(fc2, 1, 1)[0]
 check("cots nulos seguros", c2["competidor"] == "s/n" and c2["fecha"] == "" and c2["url"] is None)
+
+
+class _FakeConn2:
+    def __init__(self, one=None, nid=1009):
+        self._one = one
+        self._nid = nid
+        self.ops = []
+
+    def execute(self, sql, params=None):
+        conn = self
+
+        class _C:
+            def fetchone(self):
+                if "MAX(id)" in sql:
+                    return {"nid": conn._nid}
+                return conn._one
+
+            def fetchall(self):
+                return []
+
+        conn.ops.append(sql)
+        return _C()
+
+
+cid, acc = fm._guardar_cotizacion(_FakeConn2(one={"id": 5}), 7, 6, 12, 31000, "http://x")
+check("cot update", (cid, acc) == (5, "actualizada"))
+g2 = _FakeConn2(one=None)
+cid2, acc2 = fm._guardar_cotizacion(g2, 7, 6, 12, 31000, "")
+check("cot insert", (cid2, acc2) == (1009, "creada")
+      and any("MAX(id)" in s for s in g2.ops))
 
 check("ddl columna fab", any("fabricante_id" in s and "ADD COLUMN" in s for s in fm.DDL_MESA))
 check("ddl backfill labs", any("FABRICANTES" in s and "substring(p.nombre" in s for s in fm.DDL_MESA))
@@ -97,9 +129,12 @@ esperadas = {
     ("/api/farmacia/aplicar-precio", ("POST",)),
     ("/api/farmacia/config-precios", ("GET",)),
     ("/api/farmacia/config-precios", ("POST",)),
+    ("/api/farmacia/competidores", ("GET",)),
+    ("/api/farmacia/cotizacion", ("POST",)),
+    ("/api/farmacia/cotizacion/eliminar", ("POST",)),
     ("/admin/precios-dinamicos", ("GET",)),
 }
-check("7 reglas mesa", reglas == esperadas)
+check("10 reglas mesa", reglas == esperadas)
 
 with open(os.path.join(ROOT, "templates", "mesa_precios.html"), encoding="utf-8") as f:
     tpl = f.read()
@@ -112,6 +147,9 @@ check("tpl col lab", ">Lab</th>" in tpl and "o.fab" in tpl)
 check("tpl comp detalle", "c.competidor" in tpl and "c.fecha" in tpl
       and "_blank" in tpl and "noopener" in tpl)
 check("tpl comps vacio", 'comps || "—"' in tpl)
+check("tpl muestra todo", 'id="f-cambios" type="checkbox">' in tpl)
+check("tpl editor cots", "data-cots" in tpl and "editorHTML" in tpl
+      and "/api/farmacia/cotizacion" in tpl and "data-del" in tpl)
 
 with open(os.path.join(ROOT, "app", "asegurar.py"), encoding="utf-8") as f:
     check("precalentar farmacia", "('farmacia', '_asegurar_tablas')" in f.read())

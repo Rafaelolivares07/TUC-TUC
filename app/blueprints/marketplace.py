@@ -489,12 +489,14 @@ def portada():
     ofertas = [_oferta(fila, categoria) for fila in filas[:LIMITE]]
     if sugerencias:
         return jsonify(sugerencias=ofertas)
-    return render_template(
+    respuesta = make_response(render_template(
         "marketplace.html", ofertas=ofertas, busqueda=busqueda, categoria=categoria, categorias=CATEGORIAS,
         rubro=rubro, pagina=pagina, siguiente=len(filas) > LIMITE, comprador=datos_comprador(),
         usuario=usuario_sesion(),
         aviso=request.args.get("publicacion") == "recibida",
-    )
+    ))
+    respuesta.headers["Cache-Control"] = "private, no-store"
+    return respuesta
 
 
 def _ficha_campana(conn, producto_id):

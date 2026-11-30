@@ -617,8 +617,10 @@ class CompraMarketplaceTest(unittest.TestCase):
         self.assertIn('href="/entrar"', html)
         self.assertNotIn('<span class="mp-hello">', html)
         self.assertIn("const MP_USUARIO = null;", html)
-        self.assertIn("mp-pinrow", html)
-        self.assertIn("/api/marketplace/identificar", html)
+        self.assertNotIn("mp-pinrow", html)
+        self.assertNotIn("mp-pin-go", html)
+        self.assertIn('class="mp-datos"', html)
+        self.assertEqual(pagina.headers.get("Cache-Control"), "private, no-store")
 
     def test_usuario_sesion_trae_negocios_donde_vende(self):
         from flask import session as fsession
@@ -775,6 +777,10 @@ class CompraMarketplaceTest(unittest.TestCase):
         self.assertIn("mpScrollInicial", tpl)
         self.assertIn(".card-photo img", tpl)
         self.assertIn("d.imagen", tpl)
+        self.assertIn("mp-datos", tpl)
+        self.assertIn("scrollHeight", tpl)
+        self.assertIn("/static/marketplace/fotos/", tpl)
+        self.assertNotIn("mp-pin-go", tpl)
         self.assertLess(tpl.index('class="mp-cart-contact"'), tpl.index('id="mp-cart-lines"'))
 
     def test_volver_url_usa_subdominio(self):

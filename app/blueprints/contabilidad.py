@@ -337,6 +337,7 @@ def _asegurar_tablas_impl(conn):
         "ALTER TABLE movimientos_inventario ADD COLUMN IF NOT EXISTS tipo_documento_id INTEGER REFERENCES tipos_documento_negocio(id)",
         "ALTER TABLE comprobantes_contables  ADD COLUMN IF NOT EXISTS tipo_documento_id INTEGER REFERENCES tipos_documento_negocio(id)",
         "ALTER TABLE saldo_por_documentos    ADD COLUMN IF NOT EXISTS tipo_documento_id INTEGER REFERENCES tipos_documento_negocio(id)",
+        "ALTER TABLE saldo_por_documentos ALTER COLUMN tercero_id DROP NOT NULL",
         "ALTER TABLE movimientos_contables ADD COLUMN IF NOT EXISTS tipo_documento_id INTEGER REFERENCES tipos_documento_negocio(id)",
         "ALTER TABLE movimientos_contables ADD COLUMN IF NOT EXISTS numero_documento VARCHAR(50)",
         "ALTER TABLE movimientos_contables ADD COLUMN IF NOT EXISTS fecha DATE DEFAULT CURRENT_DATE",
@@ -895,9 +896,9 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
     cod_cred = vars_dict.get('cuenta_credito') or '233525'
     es_banco = str(cod_cred).startswith(('1110', '1120'))
     
-    cta_deb = conn.execute("SELECT id FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) AND acepta_movimiento IS TRUE AND activo IS TRUE LIMIT 1", (cod_deb, negocio_id)).fetchone()
+    cta_deb = conn.execute("SELECT id, COALESCE(maneja_terceros, false) AS mt FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) AND acepta_movimiento IS TRUE AND activo IS TRUE LIMIT 1", (cod_deb, negocio_id)).fetchone()
         
-    cta_cred = conn.execute("SELECT id, maneja_documentos FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) AND acepta_movimiento IS TRUE AND activo IS TRUE LIMIT 1", (cod_cred, negocio_id)).fetchone()
+    cta_cred = conn.execute("SELECT id, maneja_documentos, COALESCE(maneja_terceros, false) AS mt FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) AND acepta_movimiento IS TRUE AND activo IS TRUE LIMIT 1", (cod_cred, negocio_id)).fetchone()
 
     if not cta_deb or not cta_cred:
         return None
@@ -923,6 +924,9 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
     tercero_id = vars_dict.get('tercero_id')
     if tercero_id and not _validar_tercero_id(conn, tercero_id):
         return None
+    # Tercero por lado segun banderas: cada cuenta solo lleva lo que maneja
+    tercero_deb = tercero_id if (cta_deb and cta_deb['mt']) else None
+    tercero_cred = tercero_id if (cta_cred and cta_cred['mt']) else None
     centro_utilidad_id = vars_dict.get('centro_utilidad_id') or 1
     desc_gen = f"{'Débito automático programado' if es_banco else 'Causación periódica'}: {concepto}"
 
@@ -946,7 +950,7 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
                      tipo_documento_id, numero_documento, fecha, tipo_documento, descripcion_general, origen_tipo, centro_utilidad_id)
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             """, (negocio_id, new_comp_id, cta_deb['id'], cod_deb, desc_cu, 'debito',
-                  monto_dc, 1, tercero_id, td_row['id'] if td_row else None, numero_documento_str, hoy, tipo_doc_codigo,
+                  monto_dc, 1, tercero_deb, td_row['id'] if td_row else None, numero_documento_str, hoy, tipo_doc_codigo,
                   desc_gen, 'causacion_recurrente', cu_id))
     else:
         # Asiento Débito estándar (100% a un solo centro)
@@ -956,7 +960,7 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
                  tipo_documento_id, numero_documento, fecha, tipo_documento, descripcion_general, origen_tipo, centro_utilidad_id)
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
         """, (negocio_id, new_comp_id, cta_deb['id'], cod_deb, f"Gasto - {concepto}", 'debito',
-              monto, 1, tercero_id, td_row['id'] if td_row else None, numero_documento_str, hoy, tipo_doc_codigo,
+              monto, 1, tercero_deb, td_row['id'] if td_row else None, numero_documento_str, hoy, tipo_doc_codigo,
               desc_gen, 'causacion_recurrente', centro_utilidad_id))
 
     # Asiento Crédito (Cuenta por Pagar)
@@ -966,12 +970,12 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
              tipo_documento_id, numero_documento, fecha, tipo_documento, descripcion_general, origen_tipo, centro_utilidad_id)
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
     """, (negocio_id, new_comp_id, cta_cred['id'], cod_cred, (f"Débito automático - {concepto}" if es_banco else f"CxP - {concepto}"), 'credito',
-          monto, 1, tercero_id, td_row['id'] if td_row else None, numero_documento_str, hoy, tipo_doc_codigo,
+          monto, 1, tercero_cred, td_row['id'] if td_row else None, numero_documento_str, hoy, tipo_doc_codigo,
           desc_gen, 'causacion_recurrente', centro_utilidad_id))
 
     # Registrar en saldo_por_documentos si la cuenta o el tercero aplican
     # fecha_hora = vencimiento de la cuota (record dias corridos), no el hoy
-    if tercero_id and cta_cred and not es_banco:
+    if cta_cred and not es_banco:
         _fh_gf = _datetime.datetime(hoy.year, hoy.month, hoy.day, 8, 0, 0)
         conn.execute("""
             INSERT INTO saldo_por_documentos
@@ -980,7 +984,7 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (negocio_id, tercero_id, cuenta_id, tipo_documento, numero_documento)
             DO UPDATE SET saldo = saldo_por_documentos.saldo + EXCLUDED.saldo, updated_at = NOW()
-        """, (negocio_id, tercero_id, cta_cred['id'], tipo_doc_codigo, str(num_doc),
+        """, (negocio_id, tercero_cred, cta_cred['id'], tipo_doc_codigo, str(num_doc),
               monto, monto, 1, _fh_gf, td_row['id'] if td_row else None, concepto))
 
     return new_comp_id
@@ -5040,6 +5044,10 @@ def api_suscripciones_gastos(negocio_id):
             if _piden_terc and not tercero_id:
                 conn.close()
                 return jsonify({'ok': False, 'error': 'Proveedor obligatorio: %s %s.' % (' y '.join(_piden_terc), 'exigen tercero' if len(_piden_terc) > 1 else 'exige tercero')}), 400
+            _tercero_omitido = False
+            if not _piden_terc and tercero_id:
+                tercero_id = None
+                _tercero_omitido = True
             # Resolver tipo_doc_id (egreso si debito bancario, causacion si CxP)
             _es_banco_td = str(cta_cred_cod).startswith(('1110', '1120'))
             _orden_td = ['COMP_EGRESO', 'CAU', 'CXP', 'GAS'] if _es_banco_td else ['CAU', 'CXP', 'GAS']
@@ -5090,7 +5098,7 @@ def api_suscripciones_gastos(negocio_id):
 
             conn.commit()
             conn.close()
-            return jsonify({'ok': True, 'id': row['id'], 'mensaje': 'Suscripción o gasto fijo programado con éxito.', 'proximo_ejecutado': proximo.isoformat()})
+            return jsonify({'ok': True, 'id': row['id'], 'mensaje': 'Suscripción o gasto fijo programado con éxito.', 'proximo_ejecutado': proximo.isoformat(), 'tercero_omitido': _tercero_omitido})
 
     except Exception as e:
         try: conn.rollback(); conn.close()
@@ -7096,21 +7104,31 @@ def api_tesoreria_buscar(negocio_id):
                   AND m.tercero_id IS NOT NULL
                 GROUP BY m.tercero_id
                 HAVING SUM(CASE WHEN m.tipo IN ('credito','C') THEN m.monto ELSE -m.monto END) > 0.01
+            ),
+            docs_nodocs AS (
+                SELECT s.tercero_id, SUM(s.saldo) as saldo_docs_nodocs
+                FROM saldo_por_documentos s
+                JOIN cuentas_puc c ON c.id = s.cuenta_id
+                WHERE s.negocio_id = %s AND s.saldo > 0
+                  AND (c.maneja_documentos IS NOT TRUE)
+                GROUP BY s.tercero_id
             )
             SELECT 
                 t.id, t.nombre, 'tercero' as tipo,
                 COALESCE(sd.saldo_docs, 0) as saldo_docs,
                 COALESCE(sd.cant_docs, 0) as cant_docs,
-                COALESCE(sc.saldo_cuentas, 0) as saldo_cuentas,
-                (COALESCE(sd.saldo_docs, 0) + COALESCE(sc.saldo_cuentas, 0)) as saldo_total
+                GREATEST(COALESCE(sc.saldo_cuentas, 0) - COALESCE(sdn.saldo_docs_nodocs, 0), 0) as saldo_cuentas,
+                GREATEST(COALESCE(sc.saldo_cuentas, 0) - COALESCE(sdn.saldo_docs_nodocs, 0), 0) as saldo_remanente,
+                (COALESCE(sd.saldo_docs, 0) + GREATEST(COALESCE(sc.saldo_cuentas, 0) - COALESCE(sdn.saldo_docs_nodocs, 0), 0)) as saldo_total
             FROM terceros t
             LEFT JOIN saldos_docs sd ON sd.tercero_id = t.id
             LEFT JOIN saldos_cuentas sc ON sc.tercero_id = t.id
+            LEFT JOIN docs_nodocs sdn ON sdn.tercero_id = t.id
             WHERE (sd.saldo_docs > 0 OR sc.saldo_cuentas > 0)
               AND t.nombre ILIKE %s
             ORDER BY saldo_total DESC
             LIMIT 10
-        """, (negocio_id, negocio_id, like_q)).fetchall()
+        """, (negocio_id, negocio_id, negocio_id, like_q)).fetchall()
         
         # 2. Cuentas PUC de Pasivo (Clase 2) que tengan saldo en libros O en documentos
         rows_cuentas = conn.execute("""
@@ -7151,7 +7169,7 @@ def api_tesoreria_buscar(negocio_id):
             s_docs = float(r['saldo_docs'])
             c_docs = int(r['cant_docs'])
             s_cuen = float(r['saldo_cuentas'])
-            sub = f"{c_docs} facturas (${s_docs:,.2f}) + cuentas (${s_cuen:,.2f})" if c_docs > 0 and s_cuen > 0 else (f"{c_docs} facturas por pagar" if c_docs > 0 else "Cuentas por pagar directas")
+            sub = f"{c_docs} facturas (${s_docs:,.2f}) + directo (${s_cuen:,.2f})" if c_docs > 0 and s_cuen > 0 else (f"{c_docs} facturas por pagar" if c_docs > 0 else "Cuentas por pagar directas")
             resultados.append({
                 'tipo': 'tercero',
                 'id': r['id'],
@@ -7236,7 +7254,8 @@ def api_tesoreria_detalle(negocio_id):
                 SELECT s.id, td.nombre as tipo_doc_nombre, s.numero_documento, 
                        s.monto_original, s.saldo, s.fecha_hora,
                        c.id as cuenta_id, c.codigo as cuenta_codigo, c.nombre as cuenta_nombre,
-                       s.tercero_id as doc_tercero_id, t.nombre as tercero_nombre
+                       s.tercero_id as doc_tercero_id, t.nombre as tercero_nombre,
+                       s.tipo_documento_id as td_id
                 FROM saldo_por_documentos s
                 JOIN cuentas_puc c ON c.id = s.cuenta_id
                 JOIN tipos_documento_negocio td ON td.id = s.tipo_documento_id
@@ -7261,7 +7280,8 @@ def api_tesoreria_detalle(negocio_id):
                     'cuenta_codigo': d['cuenta_codigo'],
                     'cuenta_nombre': d['cuenta_nombre'],
                     'tercero_id': d['doc_tercero_id'],
-                    'tercero_nombre': d['tercero_nombre'] or 'Sin Tercero Asignado'
+                    'tercero_nombre': d['tercero_nombre'] or 'Sin Tercero Asignado',
+                    'tipo_documento_id': d['td_id']
                 })
                 
             # 2. Cuentas directas de pasivo en movimientos_contables para este tercero
@@ -7308,7 +7328,8 @@ def api_tesoreria_detalle(negocio_id):
                 SELECT s.id, td.nombre as tipo_doc_nombre, s.numero_documento, 
                        s.monto_original, s.saldo, s.fecha_hora,
                        c.id as cuenta_id, c.codigo as cuenta_codigo, c.nombre as cuenta_nombre,
-                       s.tercero_id as doc_tercero_id, t.nombre as tercero_nombre
+                       s.tercero_id as doc_tercero_id, t.nombre as tercero_nombre,
+                       s.tipo_documento_id as td_id
                 FROM saldo_por_documentos s
                 JOIN cuentas_puc c ON c.id = s.cuenta_id
                 JOIN tipos_documento_negocio td ON td.id = s.tipo_documento_id
@@ -7332,7 +7353,8 @@ def api_tesoreria_detalle(negocio_id):
                     'cuenta_codigo': d['cuenta_codigo'],
                     'cuenta_nombre': d['cuenta_nombre'],
                     'tercero_id': d['doc_tercero_id'],
-                    'tercero_nombre': d['tercero_nombre'] or 'Sin Tercero Asignado'
+                    'tercero_nombre': d['tercero_nombre'] or 'Sin Tercero Asignado',
+                    'tipo_documento_id': d['td_id']
                 })
                 
             # 2. Saldo total en libros en movimientos_contables
@@ -7420,7 +7442,8 @@ def api_tesoreria_cxp_global(negocio_id):
             SELECT s.id, td.nombre as tipo_doc_nombre, s.numero_documento,
                    s.monto_original, s.saldo, s.fecha_hora,
                    c.id as cuenta_id, c.codigo as cuenta_codigo, c.nombre as cuenta_nombre,
-                   s.tercero_id as doc_tercero_id, t.nombre as tercero_nombre
+                   s.tercero_id as doc_tercero_id, t.nombre as tercero_nombre,
+                   s.tipo_documento_id as td_id
             FROM saldo_por_documentos s
             JOIN cuentas_puc c ON c.id = s.cuenta_id
             JOIN tipos_documento_negocio td ON td.id = s.tipo_documento_id
@@ -7447,7 +7470,8 @@ def api_tesoreria_cxp_global(negocio_id):
                 'cuenta_codigo': d['cuenta_codigo'],
                 'cuenta_nombre': d['cuenta_nombre'],
                 'tercero_id': d['doc_tercero_id'],
-                'tercero_nombre': d['tercero_nombre'] or 'Sin Tercero Asignado'
+                'tercero_nombre': d['tercero_nombre'] or 'Sin Tercero Asignado',
+                'tipo_documento_id': d['td_id']
             })
         lib_rows = conn.execute("""
             SELECT c.id as cuenta_id, c.codigo as cuenta_codigo, c.nombre as cuenta_nombre,

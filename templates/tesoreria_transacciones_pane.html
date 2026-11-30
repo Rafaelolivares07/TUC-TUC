@@ -135,6 +135,7 @@
           <span class="text-base">📄</span>
           <h4 class="text-xs sm:text-sm font-extrabold text-gray-800 uppercase tracking-wide">Documentos y Facturas con Control Individual</h4>
           <span id="tes-badge-cant-docs" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200">0 docs</span>
+          <span id="tes-subtotal-docs" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">$0</span>
         </div>
         <button type="button" onclick="tes_toggleDocs(this)" class="text-xs text-indigo-600 hover:underline font-bold">Seleccionar todos</button>
       </div>
@@ -170,6 +171,7 @@
           <span class="text-base">💳</span>
           <h4 class="text-xs sm:text-sm font-extrabold text-gray-800 uppercase tracking-wide">Cuentas Contables sin Control de Documentos (Pasivos Directos)</h4>
           <span id="tes-badge-cant-cuentas" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-50 text-purple-700 border border-purple-200">0 cuentas</span>
+            <span id="tes-subtotal-cuentas" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">$0</span>
         </div>
         <button type="button" onclick="tes_toggleCuentas(this)" class="text-xs text-indigo-600 hover:underline font-bold">Seleccionar todas</button>
       </div>
@@ -544,6 +546,7 @@ function tes_renderizarArbol() {
   if (TesoreriaState.documentosActivos.length > 0) {
     secDocs.classList.remove('hidden');
     badgeDocs.textContent = `${TesoreriaState.documentosActivos.length} doc${TesoreriaState.documentosActivos.length > 1 ? 's' : ''}`;
+    document.getElementById('tes-subtotal-docs').textContent = `Total docs: $${TesoreriaState.documentosActivos.reduce((a, d) => a + Number(d.saldo || 0), 0).toLocaleString('es-CO', {minimumFractionDigits: 2})}`;
     tbodyDocs.innerHTML = TesoreriaState.documentosActivos.map((d, idx) => {
       return `
         <tr class="hover:bg-gray-50/60 transition">
@@ -564,9 +567,12 @@ function tes_renderizarArbol() {
                    class="w-full text-right border border-gray-300 rounded-xl px-2.5 py-1.5 font-mono font-bold text-gray-800 text-xs outline-none focus:ring-2 focus:ring-indigo-500">
           </td>
           <td class="px-2 py-2.5 text-center">
-            <button type="button" onclick="tes_abono100Doc(${d.id})" class="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold text-[10px] rounded-lg border border-indigo-200 shadow-2xs">
-              100%
-            </button>
+            <div class="flex flex-col gap-1 items-center">
+              <button type="button" onclick="tes_abono100Doc(${d.id})" class="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold text-[10px] rounded-lg border border-indigo-200 shadow-2xs">
+                100%
+              </button>
+              <a href="/auditor-documentos/${TesoreriaState.negocioId}?tipo_documento=${d.tipo_documento_id}&documento_numero=${encodeURIComponent(d.numero_documento)}${d.tercero_id ? `&tercero_id=${d.tercero_id}` : ''}" target="_blank" class="text-[10px] font-bold text-sky-600 hover:underline">Auditar</a>
+            </div>
           </td>
         </tr>
       `;
@@ -586,6 +592,7 @@ function tes_renderizarArbol() {
   if (listaCuentasMostrar.length > 0) {
     secCuentas.classList.remove('hidden');
     badgeCuentas.textContent = `${listaCuentasMostrar.length} rubro${listaCuentasMostrar.length > 1 ? 's' : ''}`;
+    document.getElementById('tes-subtotal-cuentas').textContent = `Total cuentas: $${listaCuentasMostrar.reduce((a, c) => a + Number(c.saldo || 0), 0).toLocaleString('es-CO', {minimumFractionDigits: 2})}`;
     tbodyCuentas.innerHTML = listaCuentasMostrar.map((c, idx) => {
       const itemId = `cta_${c.cuenta_id}_${c.tercero_id || 0}`;
       const terceroNombre = c.tercero_nombre || (TesoreriaState.enteActivo.tipo === 'tercero' ? TesoreriaState.enteActivo.nombre : 'Saldo General');
@@ -605,9 +612,12 @@ function tes_renderizarArbol() {
                    class="w-full text-right border border-gray-300 rounded-xl px-2.5 py-1.5 font-mono font-bold text-gray-800 text-xs outline-none focus:ring-2 focus:ring-purple-500">
           </td>
           <td class="px-2 py-2.5 text-center">
-            <button type="button" onclick="tes_abono100Cuenta('${itemId}')" class="px-2 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 font-extrabold text-[10px] rounded-lg border border-purple-200 shadow-2xs">
-              100%
-            </button>
+            <div class="flex flex-col gap-1 items-center">
+              <button type="button" onclick="tes_abono100Cuenta('${itemId}')" class="px-2 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 font-extrabold text-[10px] rounded-lg border border-purple-200 shadow-2xs">
+                100%
+              </button>
+              <a href="${c.tercero_id ? `/auditor-documentos/${TesoreriaState.negocioId}?tercero_id=${c.tercero_id}` : `/auditor-documentos/${TesoreriaState.negocioId}`}" target="_blank" class="text-[10px] font-bold text-sky-600 hover:underline">Auditar</a>
+            </div>
           </td>
         </tr>
       `;

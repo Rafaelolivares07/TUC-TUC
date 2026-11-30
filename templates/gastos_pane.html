@@ -5053,6 +5053,7 @@
           }
         } catch(_e) {}
         toast(_msgSave);
+        if (data.tercero_omitido) toast('Proveedor omitido: ninguna cuenta maneja terceros.');
         cerrarModalNuevaSuscripcion();
         if (!_suscripcionesAbierta) {
           toggleSeccionSuscripciones();

@@ -316,6 +316,22 @@ def _servir_imagen(fila, max_age=300):
     imagen = fila["imagen"] if fila else None
     if not imagen or len(imagen) > _LIMITE_FOTO:
         abort(404)
+    if not imagen.startswith("data:"):
+        # Nombre de archivo, ruta estatica o URL (catalogos V1): delega con redireccion.
+        nombre = imagen.strip()
+        if nombre.startswith(("http://", "https://")):
+            try:
+                partes = urlsplit(nombre)
+            except ValueError:
+                abort(404)
+            if partes.scheme != "https" or not partes.hostname or partes.username or partes.password:
+                abort(404)
+            return redirect(nombre, code=302)
+        if nombre.startswith(("/static/", "/uploads/")) and "\\" not in nombre:
+            return redirect(nombre, code=302)
+        if "/" in nombre or "\\" in nombre or ":" in nombre or nombre in (".", ".."):
+            abort(404)
+        return redirect("/static/uploads/" + quote(nombre), code=302)
     encabezado, separador, contenido = imagen.partition(",")
     formato = _FORMATOS_FOTO.get(encabezado.lower())
     if not separador or not formato:

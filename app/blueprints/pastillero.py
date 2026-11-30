@@ -1,15 +1,21 @@
 # -*- coding: utf-8 -*-
 """Pastillero V2: botiquin por tercero. Port fiel de V1 (1_medicamentos.py).
 
-Fase 1 (este archivo): tablas + CRUD + tomar + alertas + config de recordatorio.
-Fase 2 (pendiente): tick en app/scheduler.py + envio Telegram (bot por definir).
+Fase 1: tablas + CRUD + tomar + alertas + config de recordatorio.
+Fase 2: tick + envio Telegram (mismo bot, links SI/NO firmados, vincular A1).
 Identidad: usuario_id = terceros.id (validado); pastillero activo en sesion.
-Solo stdlib+flask.
+Toque doble descuenta doble (paridad V1, sin single-use).
+Solo stdlib+flask (+itsdangerous, dependencia de flask).
 """
+import json
+import os
+import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta
 from decimal import Decimal
 
 from flask import Blueprint, jsonify, request, session
+from itsdangerous import BadData, URLSafeTimedSerializer
 
 bp = Blueprint("pastillero", __name__)
 
@@ -207,6 +213,218 @@ def _med_del_activo(conn, tid, pid, mid):
                          WHERE rp.pastillero_id = p.pastillero_id AND rp.usuario_id = %s
                            AND rp.tipo IN ('propietario', 'miembro'))""",
         (mid, pid, tid)).fetchone()
+
+
+# ── Fase 2: recordatorios por Telegram (mismo bot, links SI/NO, A1) ──
+
+VIGENCIA_TOMA_SEG = 2 * 86400
+
+
+def _base_links():
+    return os.environ.get("PASTILLERO_BASE_URL", "https://tuc-tuc.co").rstrip("/")
+
+
+def _token_bot(conn):
+    """Token del bot unico: CONFIGURACION_SISTEMA (ambas cajas) o env."""
+    for tabla in ('"CONFIGURACION_SISTEMA"', "configuracion_sistema"):
+        try:
+            f = conn.execute(
+                "SELECT telegram_token FROM %s WHERE id = 1" % tabla).fetchone()
+            if f:
+                try:
+                    tok = f["telegram_token"]
+                except Exception:
+                    tok = f[0]
+                if tok:
+                    return tok
+        except Exception:
+            pass
+    return os.environ.get("TELEGRAM_BOT_TOKEN", "")
+
+
+def _enviar_telegram(token, chat_id, texto):
+    """stdlib: POST sendMessage HTML. True si Telegram dijo ok."""
+    try:
+        payload = json.dumps({"chat_id": str(chat_id), "text": texto,
+                              "parse_mode": "HTML",
+                              "disable_web_page_preview": True}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.telegram.org/bot%s/sendMessage" % token,
+            data=payload, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.load(resp).get("ok", False)
+    except Exception as e:
+        print("[pastillero telegram] envio fallido: %s" % e)
+        return False
+
+
+def _firma_toma():
+    """Firmador de links SI/NO. Sin contexto Flask: solo env (el job no tiene)."""
+    clave = os.environ.get("MARKETPLACE_SIGNING_KEY")
+    if not clave:
+        try:
+            from flask import current_app, has_app_context
+            if has_app_context():
+                clave = current_app.secret_key
+        except Exception:
+            pass
+    if not clave or clave == "dev-secret-key":
+        raise RuntimeError("sin clave de firma (MARKETPLACE_SIGNING_KEY)")
+    return URLSafeTimedSerializer(clave, salt="tuctuc-pastillero-toma")
+
+
+def _link_toma(mid, accion):
+    token = _firma_toma().dumps({"mid": int(mid), "accion": accion})
+    return "%s/api/pastillero/confirmar/%s" % (_base_links(), token)
+
+
+def _leer_toma(token):
+    try:
+        d = _firma_toma().loads(token, max_age=VIGENCIA_TOMA_SEG)
+    except BadData:
+        return None
+    try:
+        if d["accion"] not in ("si", "no"):
+            return None
+        return {"mid": int(d["mid"]), "accion": d["accion"]}
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
+def _texto_recordatorio(nombre, quedan, unidad, horas, link_si, link_no):
+    return (
+        "⏰ <b>Recordatorio de medicamento</b>\n\n"
+        "Es hora de tomar:\n<b>%s</b>\n\n"
+        "Quedan: <b>%s %s</b>\nFrecuencia: cada %s horas\n\n"
+        '<a href="%s">✓ SÍ, ya tomé</a>    <a href="%s">✗ NO, cancelar hoy</a>'
+    ) % (nombre, quedan, unidad, horas, link_si, link_no)
+
+
+def _vencidos(conn):
+    return conn.execute(
+        """SELECT p.id, p.nombre, p.cantidad, p.unidad, p.horas_entre_tomas,
+                  t.telegram_chat_id
+           FROM pastillero_usuarios p
+           JOIN terceros t ON t.id = p.usuario_id
+          WHERE p.recordatorio_activo IS TRUE AND p.proxima_toma <= NOW()
+            AND t.telegram_chat_id IS NOT NULL AND t.telegram_chat_id <> ''"""
+    ).fetchall()
+
+
+def _procesar_vencidos(conn, enviar=_enviar_telegram):
+    """Nucleo testeable: envia recordatorios y avanza proxima toma (regla V1:
+    avanza al ENVIAR, no al confirmar). Retorna (enviados, fallos)."""
+    token = _token_bot(conn)
+    if not token:
+        print("[pastillero] sin token de bot; no se envia")
+        return 0, 0
+    enviados, fallos = 0, 0
+    for v in _vencidos(conn):
+        try:
+            link_si = _link_toma(v["id"], "si")
+            link_no = _link_toma(v["id"], "no")
+        except RuntimeError as e:
+            print("[pastillero] %s; %s sale sin links" % (e, v["id"]))
+            link_si = link_no = _base_links() + "/pastillero"
+        texto = _texto_recordatorio(v["nombre"], float(v["cantidad"] or 0),
+                                    v["unidad"] or "pastillas",
+                                    v["horas_entre_tomas"], link_si, link_no)
+        ok = enviar(token, v["telegram_chat_id"], texto)
+        try:
+            conn.execute(
+                """UPDATE pastillero_usuarios
+                   SET proxima_toma = NOW() + (horas_entre_tomas || ' hours')::interval
+                   WHERE id = %s""", (v["id"],))
+            conn.commit()
+        except Exception as e:
+            print("[pastillero] no avanza proxima_toma %s: %s" % (v["id"], e))
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        if ok:
+            enviados += 1
+        else:
+            fallos += 1
+    return enviados, fallos
+
+
+def job_verificar_recordatorios_pastillero():
+    """Tick APScheduler (lider): envia recordatorios vencidos. Sin contexto Flask."""
+    from ..db import get_db_connection
+    conn = get_db_connection()
+    try:
+        enviados, fallos = _procesar_vencidos(conn)
+        if enviados or fallos:
+            print("[pastillero] recordatorios enviados=%d fallos=%d" % (enviados, fallos))
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.get("/api/pastillero/confirmar/<token>")
+def api_pastillero_confirmar(token):
+    """Link SI/NO del recordatorio: pagina minima de confirmacion (el token
+    firmado ES la credencial; vale 2 dias)."""
+    from ..db import get_db_connection
+    d = _leer_toma(token)
+    if not d:
+        return ("<html><body><h3>Enlace inválido o vencido</h3>"
+                "<p>Pide un nuevo recordatorio o abre tu pastillero.</p></body></html>"), 400
+    conn = get_db_connection()
+    try:
+        med = conn.execute(
+            "SELECT * FROM pastillero_usuarios WHERE id = %s", (d["mid"],)).fetchone()
+        if not med:
+            return "<html><body><h3>Medicamento no encontrado</h3></body></html>", 404
+        if d["accion"] == "no":
+            return ("<html><body><h3>❌ Toma cancelada por hoy</h3>"
+                    "<p>Te recordaré en la próxima toma programada.</p></body></html>")
+        quedan, tomas, alerta = _tras_toma(
+            float(med["cantidad"] or 0), med["tomas_completadas"],
+            med["nivel_minimo_alerta"] if med["alerta_reposicion"] else None)
+        conn.execute(
+            """UPDATE pastillero_usuarios SET cantidad = %s, tomas_completadas = %s,
+               fecha_actualizado = NOW() WHERE id = %s""", (quedan, tomas, d["mid"]))
+        conn.commit()
+        extra = ""
+        if alerta:
+            extra = ("<p>⚠️ ¡Te quedan solo %s %s! "
+                     '<a href="%s">Pedir en la tienda</a></p>'
+                     % (quedan, med["unidad"], _base_links()))
+        return ("<html><body><h3>✅ Confirmado</h3><p><b>%s</b></p>"
+                "<p>Quedan: %s %s</p>%s</body></html>"
+                % (med["nombre"], quedan, med["unidad"], extra))
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.post("/api/pastillero/vincular-telegram")
+def api_pastillero_vincular():
+    """A1: el usuario pega su chat_id (de @userinfobot) en la web."""
+    from ..db import get_db_connection
+    data = request.get_json() or {}
+    chat = "".join(c for c in str(data.get("chat_id") or "") if c.isdigit())
+    if len(chat) < 5:
+        return jsonify({"ok": False, "error": "chat_id invalido"}), 400
+    conn = get_db_connection()
+    try:
+        tid = _tercero_sesion(conn)
+        if not tid:
+            return jsonify({"ok": False, "error": "No autenticado"}), 401
+        conn.execute("UPDATE terceros SET telegram_chat_id = %s WHERE id = %s", (chat, tid))
+        conn.commit()
+        return jsonify({"ok": True})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
 
 
 @bp.get("/api/pastillero")

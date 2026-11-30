@@ -51,6 +51,17 @@ def init_scheduler(app):
             print(f'[SCHEDULER] error registrando crm_recordatorios: {e}')
 
         try:
+            from .blueprints.pastillero import job_verificar_recordatorios_pastillero
+            _scheduler.add_job(
+                _solo_lider(job_verificar_recordatorios_pastillero),
+                'interval', minutes=5,
+                id='pastillero_recordatorios',
+                replace_existing=True
+            )
+        except Exception as e:
+            print(f'[SCHEDULER] error registrando pastillero_recordatorios: {e}')
+
+        try:
             from .blueprints.contabilidad import job_verificar_programaciones
             _scheduler.add_job(
                 _solo_lider(job_verificar_programaciones),

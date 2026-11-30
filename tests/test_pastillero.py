@@ -83,14 +83,96 @@ esperadas = {
     ("/api/pastilleros/cambiar-activo", ("POST",)),
     ("/api/pastilleros/compartir", ("POST",)),
     ("/api/pastilleros/responder-invitacion", ("POST",)),
+    ("/api/pastillero/confirmar/<token>", ("GET",)),
+    ("/api/pastillero/vincular-telegram", ("POST",)),
 }
-check("13 rutas pastillero", reglas == esperadas)
+check("15 rutas pastillero", reglas == esperadas)
 
 with open(os.path.join(ROOT, "app", "asegurar.py"), encoding="utf-8") as f:
     check("precalentar incluye pastillero", "('pastillero', '_asegurar_tablas')" in f.read())
 with open(os.path.join(ROOT, "app", "__init__.py"), encoding="utf-8") as f:
     init = f.read()
 check("blueprint registrado", "pastillero_bp" in init and init.count("pastillero_bp") >= 2)
+
+os.environ.pop("MARKETPLACE_SIGNING_KEY", None)
+try:
+    pt._firma_toma()
+    sin_clave = False
+except RuntimeError:
+    sin_clave = True
+check("sin clave revienta", sin_clave)
+os.environ["MARKETPLACE_SIGNING_KEY"] = "clave-test-pin"
+tok = pt._firma_toma().dumps({"mid": 7, "accion": "si"})
+check("firma roundtrip", pt._leer_toma(tok) == {"mid": 7, "accion": "si"})
+check("firma adulterada fuera", pt._leer_toma(tok + "x") is None)
+check("firma accion mala fuera",
+      pt._leer_toma(pt._firma_toma().dumps({"mid": 7, "accion": "otro"})) is None)
+link = pt._link_toma(7, "si")
+check("link forma", link.startswith("https://tuc-tuc.co/api/pastillero/confirmar/")
+      and pt._leer_toma(link.rsplit("/", 1)[1]) == {"mid": 7, "accion": "si"})
+os.environ["PASTILLERO_BASE_URL"] = "https://x.test/"
+check("base env", pt._base_links() == "https://x.test")
+del os.environ["PASTILLERO_BASE_URL"]
+check("base default", pt._base_links() == "https://tuc-tuc.co")
+txt = pt._texto_recordatorio("Losartán", 5, "pastillas", 8, "L1", "L2")
+check("texto recordatorio", "Losartán" in txt and "5 pastillas" in txt
+      and "8 horas" in txt and 'href="L1"' in txt and 'href="L2"' in txt)
+
+
+class _FakeCur:
+    def __init__(self, filas):
+        self.filas = filas
+
+    def fetchone(self):
+        return self.filas[0] if self.filas else None
+
+    def fetchall(self):
+        return self.filas
+
+
+class _FakeConn:
+    def __init__(self, vencidos, token="TOK"):
+        self.vencidos = vencidos
+        self.token = token
+        self.updates = 0
+        self.commits = 0
+
+    def execute(self, sql, params=None):
+        if "telegram_token" in sql:
+            return _FakeCur([{"telegram_token": self.token}])
+        if "proxima_toma <=" in sql:
+            return _FakeCur(self.vencidos)
+        if sql.strip().upper().startswith("UPDATE"):
+            self.updates += 1
+            return _FakeCur([])
+        raise AssertionError("SQL inesperado: " + sql[:60])
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        pass
+
+
+enviados = []
+venc = [{"id": 3, "nombre": "M", "cantidad": 4, "unidad": "pastillas",
+         "horas_entre_tomas": 8, "telegram_chat_id": "999"}]
+fc = _FakeConn(venc)
+res = pt._procesar_vencidos(fc, enviar=lambda t, c, x: enviados.append((t, c, x)) or True)
+check("procesar 1/0", res == (1, 0))
+check("envio con token+chat+links", enviados and enviados[0][0] == "TOK"
+      and enviados[0][1] == "999" and "confirmar" in enviados[0][2]
+      and "SÍ, ya tomé" in enviados[0][2])
+check("avanza toma", fc.updates == 1 and fc.commits == 1)
+fc2 = _FakeConn([], token="")
+check("sin token no envia", pt._procesar_vencidos(fc2, enviar=lambda *a: True) == (0, 0))
+fc3 = _FakeConn(venc)
+check("fallo envio cuenta", pt._procesar_vencidos(fc3, enviar=lambda *a: False) == (0, 1))
+
+with open(os.path.join(ROOT, "app", "scheduler.py"), encoding="utf-8") as f:
+    sch = f.read()
+check("scheduler registra job", "pastillero_recordatorios" in sch
+      and "job_verificar_recordatorios_pastillero" in sch)
 
 print(f"== {total[0] - len(fails)}/{total[0]} OK ==")
 sys.exit(1 if fails else 0)

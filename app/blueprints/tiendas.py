@@ -1411,7 +1411,6 @@ def api_tienda_dias_pagados(slug):
 
 # ── API productos ──────────────────────────────────────────────────────────────
 
-@bp.route('/api/caja/<slug>/productos')
 def _asegurar_imagenes_categorias(conn, tienda_id, tercero_id):
     """Rellena tienda_categorias.imagen vacias con las URLs V1 (tabla categorias).
     Idempotente; respeta puestas a mano; no falla si V1 ya no existe."""
@@ -1448,6 +1447,7 @@ def _foto_producto_tienda(imagen, slug, producto_id):
         return url_for("tiendas.api_tienda_producto_foto", slug=slug, producto_id=producto_id)
     return _foto_publica(cruda)
 
+@bp.route('/api/caja/<slug>/productos')
 @bp.route('/api/tienda/<slug>/productos')
 def api_tienda_productos(slug):
     conn = get_db_connection()

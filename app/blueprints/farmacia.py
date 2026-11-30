@@ -1,7 +1,7 @@
 """Buscador clinico de la drogueria: sintoma/diagnostico -> medicamentos -> ofertas. Publico, stdlib+flask."""
 from decimal import Decimal
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, abort, jsonify, render_template, request, session
 
 bp = Blueprint("farmacia", __name__)
 NEGOCIO_DROGUERIA = 178
@@ -83,3 +83,225 @@ def api_farmacia_buscar():
             pass
     data.update({"ok": True, "q": q})
     return jsonify(data)
+
+# --- Mesa de precios V1 (F6): motor fiel + APIs + pagina ---
+
+DDL_MESA = [
+    "ALTER TABLE productos ADD COLUMN IF NOT EXISTS fabricante_id INTEGER",
+    "CREATE INDEX IF NOT EXISTS idx_productos_fabricante ON productos(fabricante_id)",
+    """UPDATE productos p SET fabricante_id = m.id FROM (
+        SELECT DISTINCT ON (lower(f.nombre)) f.id, lower(f.nombre) AS n FROM "FABRICANTES" f
+    ) m WHERE p.fabricante_id IS NULL AND p.medicamento_id IS NOT NULL
+      AND m.n = lower(substring(p.nombre from '\\(([^()]*)\\)\\s*$'))""",
+]
+
+
+def _asegurar_tablas(conn):
+    for sql in DDL_MESA:
+        try:
+            conn.execute(sql)
+            conn.commit()
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
+
+def _es_admin():
+    return session.get("rol") == "Administrador"
+
+
+CFG_PRECIOS_CAMPOS = ["descuento_competencia", "recargo_escaso", "redondeo_superior",
+                      "ganancia_min_escaso", "ganancia_max_escaso", "base_escaso",
+                      "usar_precio", "permitir_publicar_sin_cotizaciones",
+                      "recargo_1_cotizacion", "pedido_min_domicilio_gratis",
+                      "umbral_brecha_2cot_baja", "umbral_brecha_2cot_alta",
+                      "costo_operario_domicilio", "precio_domicilio"]
+
+
+def _num(v):
+    return float(v) if isinstance(v, Decimal) else v
+
+
+def _precio_politica(cots, cfg):
+    """Port fiel de calcular_precio_segun_politica V1. cots asc; -> int|None."""
+    import math
+    pres = sorted(float(c) for c in (cots or []))
+    if not pres:
+        return None
+    cfg = cfg or {}
+    r1 = float(cfg.get("recargo_1_cotizacion", 11))
+    re_ = float(cfg.get("recargo_escaso", 8))
+    gmin = float(cfg.get("ganancia_min_escaso", 1500))
+    gmax = float(cfg.get("ganancia_max_escaso", 50000))
+    desc = float(cfg.get("descuento_competencia", 200))
+    pdom = float(cfg.get("precio_domicilio", 5000))
+    cop = float(cfg.get("costo_operario_domicilio", 3333))
+    pmin = float(cfg.get("pedido_min_domicilio_gratis", 50000))
+    red = float(cfg.get("redondeo_superior", 0))
+    if len(pres) == 1:
+        base = pres[0]
+        nuevo = base + max(base * r1 / 100, gmin)
+        nuevo = min(nuevo, base + gmax)
+    elif len(pres) == 2:
+        base = pres[1]
+        nuevo = base + max(base * re_ / 100, gmin)
+        nuevo = min(nuevo, base + gmax)
+    else:
+        c2, c3 = pres[1], pres[2]
+        brecha = c3 - c2
+        if brecha < desc:
+            base = c2
+            nuevo = c2 + brecha / 2
+        else:
+            pcalc = c3 - desc
+            ing = pdom if pcalc < pmin else 0
+            dif = pcalc - c2 + ing - cop
+            nuevo = pcalc if dif > gmin else pcalc + (gmin - dif)
+            base = c3
+        nuevo = min(nuevo, base + gmax)
+    if red > 0:
+        nuevo = math.ceil(nuevo / red) * red
+    return round(nuevo)
+
+
+def _config_precios(conn):
+    f = conn.execute('SELECT * FROM "CONFIGURACION_PRECIOS" LIMIT 1').fetchone()
+    return dict(f.items()) if f and hasattr(f, "items") else (dict(f) if f else {})
+
+
+def _cots_oferta(conn, med, fab):
+    return [float(r["precio"]) for r in conn.execute(
+        """SELECT precio FROM precios_competencia
+           WHERE medicamento_id = %s AND fabricante_id = %s ORDER BY precio ASC""",
+        (med, fab)).fetchall()]
+
+
+@bp.get("/api/farmacia/precio-sugerido")
+def api_precio_sugerido():
+    """V1 calcular-precio-producto: solo {precio_calculado}, abierto."""
+    from ..db import get_db_connection
+    try:
+        med = int(request.args.get("medicamento_id", 0))
+        fab = int(request.args.get("fabricante_id", 0))
+    except (TypeError, ValueError):
+        return jsonify({"precio_calculado": None, "error": "parametros invalidos"}), 400
+    if not med or not fab:
+        return jsonify({"precio_calculado": None, "error": "parametros faltantes"}), 400
+    conn = get_db_connection()
+    try:
+        precio = _precio_politica(_cots_oferta(conn, med, fab), _config_precios(conn))
+        return jsonify({"precio_calculado": precio})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.get("/api/farmacia/mesa-data")
+def api_mesa_data():
+    from ..db import get_db_connection
+    if not _es_admin():
+        return jsonify({"ok": False, "error": "solo administradores"}), 403
+    conn = get_db_connection()
+    try:
+        conn.execute("""UPDATE precios_competencia SET inactivo_hasta = NULL, activo = TRUE
+                        WHERE inactivo_hasta IS NOT NULL AND inactivo_hasta < NOW()""")
+        conn.commit()
+        cfg = _config_precios(conn)
+        ofertas = conn.execute(
+            """SELECT p.id AS producto_id, p.nombre, p.precio AS actual,
+                      p.medicamento_id, p.fabricante_id, f.nombre AS fab
+               FROM productos p LEFT JOIN "FABRICANTES" f ON f.id = p.fabricante_id
+               WHERE p.negocio_id = 178 AND COALESCE(p.precio, 0) > 0
+                 AND p.medicamento_id IS NOT NULL ORDER BY p.id""").fetchall()
+        out = []
+        for o in ofertas:
+            cots = _cots_oferta(conn, o["medicamento_id"], o["fabricante_id"]) if o["fabricante_id"] else []
+            sug = _precio_politica(cots, cfg) if cots else None
+            out.append({"producto_id": o["producto_id"], "nombre": o["nombre"],
+                        "actual": float(o["actual"] or 0), "sugerido": sug,
+                        "num_cot": len(cots), "cotizaciones": cots, "fab": o["fab"]})
+        out.sort(key=lambda d: (d["sugerido"] is None, -abs((d["sugerido"] or 0) - d["actual"])))
+        return jsonify({"ok": True, "ofertas": out,
+                        "config": {k: _num(v) for k, v in cfg.items()}})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.post("/api/farmacia/aplicar-precio")
+def api_aplicar_precio():
+    from ..db import get_db_connection
+    if not _es_admin():
+        return jsonify({"ok": False, "error": "solo administradores"}), 403
+    data = request.get_json() or {}
+    try:
+        pid = int(data.get("producto_id", 0))
+        precio = float(data.get("precio", 0))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "parametros invalidos"}), 400
+    if not pid or precio <= 0:
+        return jsonify({"ok": False, "error": "parametros invalidos"}), 400
+    conn = get_db_connection()
+    try:
+        f = conn.execute(
+            "SELECT id FROM productos WHERE id = %s AND negocio_id = 178", (pid,)).fetchone()
+        if not f:
+            return jsonify({"ok": False, "error": "producto no es de drogueria"}), 400
+        conn.execute("UPDATE productos SET precio = %s WHERE id = %s", (precio, pid))
+        conn.commit()
+        return jsonify({"ok": True})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.get("/api/farmacia/config-precios")
+def api_config_precios_ver():
+    from ..db import get_db_connection
+    if not _es_admin():
+        return jsonify({"ok": False, "error": "solo administradores"}), 403
+    conn = get_db_connection()
+    try:
+        cfg = _config_precios(conn)
+        return jsonify({"ok": True, "config": {k: _num(v) for k, v in cfg.items()}})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.post("/api/farmacia/config-precios")
+def api_config_precios_guardar():
+    from ..db import get_db_connection
+    if not _es_admin():
+        return jsonify({"ok": False, "error": "solo administradores"}), 403
+    data = request.get_json() or {}
+    campo, valor = data.get("campo"), data.get("valor")
+    if campo not in CFG_PRECIOS_CAMPOS:
+        return jsonify({"ok": False, "error": "campo no valido"}), 400
+    conn = get_db_connection()
+    try:
+        conn.execute('UPDATE "CONFIGURACION_PRECIOS" SET %s %%s' % campo, (valor,))
+        conn.commit()
+        return jsonify({"ok": True})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.get("/admin/precios-dinamicos")
+def mesa_precios_page():
+    if not _es_admin():
+        abort(403)
+    return render_template("mesa_precios.html")

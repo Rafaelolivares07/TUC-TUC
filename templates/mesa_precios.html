@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesa de precios — TucTuc</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-stone-100 text-stone-900">
+<div class="max-w-4xl mx-auto p-3 flex flex-col gap-3">
+
+  <h1 class="text-2xl font-extrabold">💰 Mesa de precios (Droguería)</h1>
+  <div id="aviso-admin" class="hidden bg-red-100 border border-red-400 rounded p-3">
+    Solo administradores.
+  </div>
+  <div id="resumen" class="text-sm text-stone-600"></div>
+
+  <div class="flex gap-2 items-center flex-wrap">
+    <label class="text-sm"><input id="f-cambios" type="checkbox" checked> Solo cambios</label>
+    <input id="f-q" class="border rounded p-2 flex-1" placeholder="Filtrar producto…" autocomplete="off">
+    <button id="btn-recargar" class="bg-stone-700 text-white rounded px-3 py-2">Recalcular</button>
+  </div>
+
+  <div class="overflow-x-auto bg-white rounded border">
+    <table class="w-full text-sm">
+      <thead><tr class="bg-stone-200 text-left">
+        <th class="p-2">Producto</th><th class="p-2 text-right">Actual</th>
+        <th class="p-2 text-right">Sugerido</th><th class="p-2 text-right">Δ</th>
+        <th class="p-2">Comps</th><th class="p-2"></th>
+      </tr></thead>
+      <tbody id="cuerpo"></tbody>
+    </table>
+  </div>
+
+  <details class="bg-white rounded border p-3">
+    <summary class="font-bold cursor-pointer">⚙️ Política (configuración)</summary>
+    <div id="config" class="flex flex-col gap-2 mt-2"></div>
+  </details>
+
+  <div id="estado" class="text-sm text-stone-600 min-h-[1.5rem]"></div>
+</div>
+
+<script>
+"use strict";
+var datos = [], config = {};
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function fmt(n) { return Number(n || 0).toLocaleString("es-CO"); }
+function msg(t) { document.getElementById("estado").textContent = t || ""; }
+function api(url, opt) {
+  opt = opt || {};
+  opt.headers = { "Content-Type": "application/json" };
+  return fetch(url, opt).then(function (r) {
+    if (r.status === 403) {
+      document.getElementById("aviso-admin").classList.remove("hidden");
+      throw new Error("admin");
+    }
+    return r.json();
+  });
+}
+
+function cargar() {
+  msg("Calculando…");
+  api("/api/farmacia/mesa-data").then(function (d) {
+    datos = d.ofertas || []; config = d.config || {};
+    var cambios = datos.filter(function (o) { return o.sugerido != null && Math.round(o.sugerido) !== Math.round(o.actual); }).length;
+    var sinfab = datos.filter(function (o) { return !o.fab; }).length;
+    var sincomps = datos.filter(function (o) { return o.sugerido == null; }).length;
+    document.getElementById("resumen").textContent =
+      datos.length + " ofertas · " + cambios + " con cambio · " + sinfab + " sin laboratorio · " + sincomps + " sin cotizaciones";
+    pintar(); pintarConfig();
+    msg("");
+  }).catch(function (e) { if (e.message !== "admin") msg("Error: " + e.message); });
+}
+
+function pintar() {
+  var solo = document.getElementById("f-cambios").checked;
+  var q = document.getElementById("f-q").value.toLowerCase();
+  var html = "";
+  datos.forEach(function (o) {
+    var cambio = o.sugerido != null ? o.sugerido - o.actual : null;
+    if (solo && (cambio == null || Math.round(cambio) === 0)) return;
+    if (q && String(o.nombre || "").toLowerCase().indexOf(q) < 0) return;
+    var d = cambio == null ? "—" : (cambio > 0 ? "+" : "") + fmt(cambio);
+    var cls = cambio == null ? "" : (cambio > 0 ? "text-green-700" : (cambio < 0 ? "text-red-700" : ""));
+    html += "<tr class='border-t'>" +
+      "<td class='p-2'>" + esc(o.nombre) + "</td>" +
+      "<td class='p-2 text-right'>" + fmt(o.actual) + "</td>" +
+      "<td class='p-2 text-right font-bold'>" + (o.sugerido == null ? "—" : fmt(o.sugerido)) + "</td>" +
+      "<td class='p-2 text-right " + cls + "'>" + d + "</td>" +
+      "<td class='p-2 text-xs'>" + esc((o.cotizaciones || []).map(fmt).join(" / ")) + "</td>" +
+      "<td class='p-2'>" + (o.sugerido == null || Math.round(cambio) === 0 ? "" :
+        "<button class='bg-green-800 text-white rounded px-2 py-1' data-id='" + o.producto_id + "' data-p='" + o.sugerido + "'>Aplicar</button>") + "</td></tr>";
+  });
+  document.getElementById("cuerpo").innerHTML = html || "<tr><td class='p-2' colspan='6'>Sin filas.</td></tr>";
+}
+
+document.getElementById("cuerpo").addEventListener("click", function (e) {
+  var b = e.target.closest("button[data-id]");
+  if (!b) return;
+  api("/api/farmacia/aplicar-precio", { method: "POST", body: JSON.stringify({
+    producto_id: parseInt(b.getAttribute("data-id"), 10), precio: parseFloat(b.getAttribute("data-p"))
+  })}).then(function (d) { msg(d.ok ? "Aplicado" : d.error); if (d.ok) cargar(); });
+});
+
+function pintarConfig() {
+  var html = "";
+  Object.keys(config).sort().forEach(function (k) {
+    if (k === "id") return;
+    html += "<div class='flex gap-2 items-center'><span class='text-sm flex-1'>" + esc(k) + "</span>" +
+      "<input data-k='" + esc(k) + "' value='" + esc(config[k]) + "' class='border rounded p-1 w-32 text-right'>" +
+      "<button class='bg-stone-600 text-white rounded px-2 py-1' data-ck='" + esc(k) + "'>Guardar</button></div>";
+  });
+  document.getElementById("config").innerHTML = html;
+}
+
+document.getElementById("config").addEventListener("click", function (e) {
+  var b = e.target.closest("button[data-ck]");
+  if (!b) return;
+  var k = b.getAttribute("data-ck");
+  var v = document.querySelector("input[data-k='" + k + "']").value;
+  var num = Number(v);
+  api("/api/farmacia/config-precios", { method: "POST",
+    body: JSON.stringify({ campo: k, valor: (typeof config[k] === "number" ? num : v) })
+  }).then(function (d) { msg(d.ok ? k + " guardado" : d.error); if (d.ok) cargar(); });
+});
+
+document.getElementById("f-cambios").addEventListener("change", pintar);
+document.getElementById("f-q").addEventListener("input", pintar);
+document.getElementById("btn-recargar").addEventListener("click", cargar);
+
+cargar();
+</script>
+</body>
+</html>

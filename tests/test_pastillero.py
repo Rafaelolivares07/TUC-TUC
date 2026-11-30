@@ -259,6 +259,8 @@ check("desk catalogo botiquin", "'botiquin', 'Mi Botiquín', 'pastillero.pagina_
 with open(os.path.join(ROOT, "app", "blueprints", "core.py"), encoding="utf-8") as f:
     core = f.read()
 check("desk icono", "'pastillero': 'bi-capsule'" in core)
+check("guardian exceptua botiquin", "'pastillero.pagina_botiquin'" in core
+      and "inventarios.admin_inventario', 'core.core_ver_manual'" in core)
 
 print(f"== {total[0] - len(fails)}/{total[0]} OK ==")
 sys.exit(1 if fails else 0)

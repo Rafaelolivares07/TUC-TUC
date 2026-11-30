@@ -1966,7 +1966,9 @@ def check_dynamic_permissions():
 
         # Excepción temporal: Inventario permanece accesible mientras se define su autorización.
         # Visor de manuales: se auto-chequea por slug (anonimo = publico, como antes).
-        if endpoint in ('inventarios.admin_inventario', 'core.core_ver_manual'):
+        # Botiquin: personal por tercero (sin negocio); sus APIs ya se auto-chequean por sesion.
+        if endpoint in ('inventarios.admin_inventario', 'core.core_ver_manual',
+                        'pastillero.pagina_botiquin'):
             return
 
         # 1. Superadmin bypass completo

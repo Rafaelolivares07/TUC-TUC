@@ -47,6 +47,7 @@ check("motor sin redondeo", fm._precio_politica([10000], dict(CFG, redondeo_supe
 
 check("ddl columna fab", any("fabricante_id" in s and "ADD COLUMN" in s for s in fm.DDL_MESA))
 check("ddl backfill labs", any("FABRICANTES" in s and "substring(p.nombre" in s for s in fm.DDL_MESA))
+check("ddl inactivo timestamp", any("inactivo_hasta TYPE TIMESTAMP" in s for s in fm.DDL_MESA))
 check("whitelist 14", len(fm.CFG_PRECIOS_CAMPOS) == 14
       and "recargo_1_cotizacion" in fm.CFG_PRECIOS_CAMPOS)
 

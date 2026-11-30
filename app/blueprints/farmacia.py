@@ -93,6 +93,7 @@ DDL_MESA = [
         SELECT DISTINCT ON (lower(f.nombre)) f.id, lower(f.nombre) AS n FROM "FABRICANTES" f
     ) m WHERE p.fabricante_id IS NULL AND p.medicamento_id IS NOT NULL
       AND m.n = lower(substring(p.nombre from '\\(([^()]*)\\)\\s*$'))""",
+    "DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='precios_competencia' AND column_name='inactivo_hasta' AND data_type='text') THEN ALTER TABLE precios_competencia ALTER COLUMN inactivo_hasta TYPE TIMESTAMP USING NULLIF(inactivo_hasta,'')::timestamp; END IF; END $$",
 ]
 
 

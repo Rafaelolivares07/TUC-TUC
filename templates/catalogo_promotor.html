@@ -56,7 +56,7 @@
 <div class="row">
 <button class="btn clear js-copiar" type="button">Copiar</button>
 <a class="btn clear js-wa" href="{% if o.mi_enlace %}https://wa.me/?text=Mira%20esta%20oferta%3A%20{{ o.mi_enlace|urlencode }}{% endif %}" target="_blank" rel="noopener">WhatsApp</a>
-<a class="btn clear js-comprar" href="{{ o.mi_enlace }}">Comprar para mí</a>
+<a class="btn clear js-comprar" href="{{ o.mi_enlace }}" target="_blank" rel="noopener">Comprar para mí</a>
 </div>
 </div>
 {% else %}

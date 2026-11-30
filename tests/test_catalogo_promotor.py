@@ -232,6 +232,16 @@ class CatalogoTest(unittest.TestCase):
         self.assertIn("Quiero vender", html)
         self.assertNotIn("Mi enlace", html)
 
+    def test_comprar_para_mi_abre_pestana_nueva(self):
+        conn = Registro()
+        conn.ofertas = [_oferta_row()]
+        conn.codigo = "N" * 24
+        with patch.object(marketplace, "get_db_connection", return_value=conn):
+            r = self.client.get("/catalogo", headers=self._headers())
+        html = r.get_data(as_text=True)
+        self.assertIn('js-comprar" href="https://tuc-tuc.co/marketplace?campana='
+                      + "N" * 24 + '" target="_blank" rel="noopener"', html)
+
     def test_mis_ventas_redirige_anonimo(self):
         r = self.client.get("/catalogo/mis-ventas")
         self.assertEqual(r.status_code, 302)

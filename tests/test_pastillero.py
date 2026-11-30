@@ -76,7 +76,7 @@ from flask import Flask
 app = Flask(__name__)
 app.register_blueprint(pt.bp)
 reglas = {(r.rule, tuple(sorted(r.methods - {"HEAD", "OPTIONS"}))) for r in app.url_map.iter_rules()
-          if r.rule.startswith("/api/pastiller") or r.rule in ("/botiquin", "/pastillero")}
+          if r.rule.startswith("/api/pastiller") or r.rule in ("/botiquin", "/pastillero", "/api/medicamentos/buscar")}
 esperadas = {
     ("/api/pastillero", ("GET",)),
     ("/api/pastillero/agregar", ("POST",)),
@@ -94,10 +94,11 @@ esperadas = {
     ("/api/pastillero/confirmar/<token>", ("GET",)),
     ("/api/pastillero/vincular-telegram", ("POST",)),
     ("/api/pastillero/<int:mid>/sumar", ("POST",)),
+    ("/api/medicamentos/buscar", ("GET",)),
     ("/botiquin", ("GET",)),
     ("/pastillero", ("GET",)),
 }
-check("18 rutas pastillero", reglas == esperadas)
+check("19 rutas pastillero", reglas == esperadas)
 
 with open(os.path.join(ROOT, "app", "asegurar.py"), encoding="utf-8") as f:
     check("precalentar incluye pastillero", "('pastillero', '_asegurar_tablas')" in f.read())
@@ -192,11 +193,21 @@ check("tpl vincular", "vincular-telegram" in tpl and "userinfobot" in tpl)
 check("tpl escapa html", "function esc(" in tpl)
 check("tpl divs balanceados", tpl.count("<div") == tpl.count("</div>"))
 check("tpl sin anidado a-a", tpl.count("<a ") <= 1)
+check("tpl autocomplete", 'id="f-sug"' in tpl and "ac-item" in tpl and "280" in tpl
+      and "ArrowDown" in tpl and "Escape" in tpl and 'id="f-medid"' in tpl)
 
 with open(os.path.join(ROOT, "app", "scheduler.py"), encoding="utf-8") as f:
     sch = f.read()
 check("scheduler registra job", "pastillero_recordatorios" in sch
       and "job_verificar_recordatorios_pastillero" in sch)
+
+with open(os.path.join(ROOT, "app", "buscador_motor.py"), encoding="utf-8") as f:
+    cat = f.read()
+check("desk catalogo botiquin", "'botiquin', 'Mi Botiquín', 'pastillero.pagina_botiquin'" in cat
+      and "'/botiquin'" in cat)
+with open(os.path.join(ROOT, "app", "blueprints", "core.py"), encoding="utf-8") as f:
+    core = f.read()
+check("desk icono", "'pastillero': 'bi-capsule'" in core)
 
 print(f"== {total[0] - len(fails)}/{total[0]} OK ==")
 sys.exit(1 if fails else 0)

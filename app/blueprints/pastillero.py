@@ -439,6 +439,30 @@ def api_pastillero_confirmar(token):
             pass
 
 
+@bp.get("/api/medicamentos/buscar")
+def api_medicamentos_buscar():
+    """Autocomplete del alta (V1): existentes para elegir; si no está, se crea libre."""
+    from ..db import get_db_connection
+    q = (request.args.get("q") or "").strip()
+    if len(q) < 2:
+        return jsonify({"ok": False, "error": "q minimo 2 caracteres"}), 400
+    conn = get_db_connection()
+    try:
+        tid = _tercero_sesion(conn)
+        if not tid:
+            return jsonify({"ok": False, "error": "No autenticado"}), 401
+        patron = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        filas = conn.execute(
+            '''SELECT id, nombre, presentacion, concentracion FROM "MEDICAMENTOS"
+               WHERE nombre ILIKE %s ORDER BY nombre LIMIT 20''', (patron,)).fetchall()
+        return jsonify({"ok": True, "medicamentos": _jsonable(filas)})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 @bp.post("/api/pastillero/vincular-telegram")
 def api_pastillero_vincular():
     """A1: el usuario pega su chat_id (de @userinfobot) en la web."""

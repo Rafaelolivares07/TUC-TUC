@@ -2164,6 +2164,7 @@ _ICONOS_MENU = {
     'restaurantes': 'bi-cup-hot',
     'crm': 'bi-people',
     'agenda': 'bi-calendar-check',
+    'pastillero': 'bi-capsule',
     'core': 'bi-grid',
     'auth': 'bi-key',
     'admin_agent_bp': 'bi-clipboard-data',

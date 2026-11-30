@@ -125,6 +125,7 @@ _CATALOGO_PANTALLAS = [
     ('inicio', 'Inicio / Menú Principal', 'core.colaborador_inicio', '🏠', 'General', None, '/inicio', ['inicio', 'dashboard', 'panel', 'home', 'herramientas', 'menu principal', 'accesos'], 10, True),
     ('portal', 'Desk', 'core.colaborador_portal', '🏢', 'General', None, '/portal', ['desk', 'portal', 'portada', 'buscar', 'buscador', 'lanzador'], 20, True),
     ('agenda', 'Agenda', 'agenda.agenda', '🗓️', 'General', None, '/agenda', ['agenda', 'tareas', 'pendientes', 'recordatorios', 'por hacer', 'lista de tareas'], 30, True),
+    ('botiquin', 'Mi Botiquín', 'pastillero.pagina_botiquin', '💊', 'General', None, '/botiquin', ['botiquin', 'botiquín', 'pastillero', 'pastillas', 'medicamentos', 'remedios', 'tratamiento', 'formula', 'fórmula', 'drogueria', 'farmacia'], 35, True),
     ('caja_pos', 'Caja POS / Terminal de Ventas', 'tiendas.tienda_caja', '🛒', 'Ventas', None, '/tienda/{slug}/caja', ['caja', 'pos', 'vender', 'cobrar', 'facturar', 'punto de venta', 'ticket', 'arqueo'], 40, True),
     ('mi_tienda', 'Mi Tienda (Dashboard)', 'tiendas.mi_tienda', '🏪', 'Ventas', None, '/mi-tienda/{slug}', ['mi tienda', 'panel tienda', 'administrar tienda', 'catalogo tienda', 'pauta', 'pedidos tienda', 'visitantes'], 50, True),
     ('mi_restaurante', 'Mi Restaurante (Dashboard)', 'restaurantes.mi_restaurante', '🍽️', 'Ventas', None, '/mi-restaurante/{slug}', ['mi restaurante', 'panel restaurante', 'mesas', 'cuentas', 'menu del dia', 'catalogo restaurante'], 60, True),

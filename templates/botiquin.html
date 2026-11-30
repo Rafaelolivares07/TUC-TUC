@@ -39,7 +39,12 @@
   <details class="bg-white rounded border p-3">
     <summary class="font-bold cursor-pointer">➕ Agregar medicamento</summary>
     <div class="flex flex-col gap-2 mt-2">
-      <input id="f-nombre" class="border rounded p-2" placeholder="Nombre (ej: Losartán 50mg)">
+      <div class="relative">
+        <input id="f-nombre" class="border rounded p-2 w-full" placeholder="Nombre (ej: Losartán 50mg)" autocomplete="off">
+        <input id="f-medid" type="hidden" value="">
+        <div id="f-sug" class="absolute left-0 right-0 bg-white border rounded shadow-lg z-10 hidden max-h-56 overflow-y-auto"></div>
+      </div>
+      <div class="text-xs text-stone-500">Elige uno existente o escribe nuevo y guarda.</div>
       <div class="flex gap-2">
         <input id="f-cantidad" type="number" min="1" value="1" class="border rounded p-2 w-24">
         <input id="f-unidad" value="pastillas" class="border rounded p-2 flex-1">
@@ -198,18 +203,62 @@ document.getElementById("tab-botiquin").addEventListener("click", function () { 
 document.getElementById("tab-tratamiento").addEventListener("click", function () { setTab("tratamiento"); });
 document.getElementById("filtro").addEventListener("input", pintar);
 
+var acTimer = null, acItems = [], acSel = -1;
+var acInput = document.getElementById("f-nombre"), acBox = document.getElementById("f-sug");
+function acCerrar() { acBox.classList.add("hidden"); acBox.innerHTML = ""; acSel = -1; }
+function acPintar() {
+  acBox.innerHTML = "";
+  acItems.forEach(function (m, i) {
+    var d = document.createElement("div");
+    d.className = "ac-item px-3 py-2 cursor-pointer hover:bg-stone-100" + (i === acSel ? " bg-stone-200" : "");
+    var extra = [m.presentacion, m.concentracion].filter(Boolean).join(" ");
+    d.textContent = m.nombre + (extra ? " — " + extra : "");
+    d.addEventListener("mousedown", function (e) { e.preventDefault(); acElegir(i); });
+    acBox.appendChild(d);
+  });
+  acBox.classList.toggle("hidden", !acItems.length);
+}
+function acElegir(i) {
+  var m = acItems[i];
+  if (!m) return;
+  acInput.value = m.nombre;
+  document.getElementById("f-medid").value = m.id;
+  acCerrar();
+}
+acInput.addEventListener("input", function () {
+  document.getElementById("f-medid").value = "";
+  clearTimeout(acTimer);
+  var q = acInput.value.trim();
+  if (q.length < 2) { acItems = []; acCerrar(); return; }
+  acTimer = setTimeout(function () {
+    api("/api/medicamentos/buscar?q=" + encodeURIComponent(q)).then(function (d) {
+      acItems = d.medicamentos || []; acSel = -1; acPintar();
+    }).catch(function () {});
+  }, 280);
+});
+acInput.addEventListener("keydown", function (e) {
+  if (acBox.classList.contains("hidden")) return;
+  if (e.key === "ArrowDown") { e.preventDefault(); acSel = Math.min(acSel + 1, acItems.length - 1); acPintar(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); acSel = Math.max(acSel - 1, 0); acPintar(); }
+  else if (e.key === "Enter") { e.preventDefault(); acElegir(acSel < 0 && acItems.length === 1 ? 0 : acSel); }
+  else if (e.key === "Escape") { acCerrar(); }
+});
+document.addEventListener("click", function (e) { if (!e.target.closest("#f-sug") && e.target !== acInput) acCerrar(); });
+
 document.getElementById("btn-agregar").addEventListener("click", function () {
   var nombre = document.getElementById("f-nombre").value.trim();
   if (!nombre) { msg("Ponle nombre al medicamento"); return; }
+  var medid = document.getElementById("f-medid").value || null;
   api("/api/pastillero/agregar", { method: "POST", body: JSON.stringify({
     nombre: nombre,
+    medicamento_id: medid,
     cantidad: parseFloat(document.getElementById("f-cantidad").value) || 1,
     unidad: document.getElementById("f-unidad").value || "pastillas",
     tipo_medicamento: document.getElementById("f-tipo").value,
     horas_entre_tomas: parseInt(document.getElementById("f-horas").value, 10) || 8
   })}).then(function (d) {
     msg(d.ok ? "Guardado" : d.error);
-    if (d.ok) { document.getElementById("f-nombre").value = ""; cargarTodo(); }
+    if (d.ok) { document.getElementById("f-nombre").value = ""; document.getElementById("f-medid").value = ""; cargarTodo(); }
   });
 });
 

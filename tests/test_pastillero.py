@@ -42,6 +42,14 @@ for col in ["horas_entre_tomas", "proxima_toma", "recordatorio_activo",
             "tomas_completadas", "alerta_pospuesta_hasta"]:
     check("ddl col " + col, col in ddl)
 check("ddl unique relacion", "UNIQUE(pastillero_id, usuario_id)" in ddl)
+for seq in ["pastilleros_id_seq", "pastillero_usuarios_id_seq",
+            "relaciones_pastillero_id_seq", "pastillero_contactos_id_seq"]:
+    check("ddl seq " + seq, "CREATE SEQUENCE IF NOT EXISTS " + seq in ddl
+          and "setval('%s'" % seq in ddl)
+check("ddl defaults forma", "ALTER TABLE pastillero_usuarios ALTER COLUMN unidad SET DEFAULT 'pastillas'" in ddl
+      and "ALTER TABLE pastillero_usuarios ALTER COLUMN tomas_completadas SET DEFAULT 0" in ddl)
+check("ddl unique idx relaciones", "idx_rel_pastillero_unique" in ddl)
+check("ddl posponer a timestamp", "alerta_pospuesta_hasta TYPE TIMESTAMP" in ddl)
 
 check("orden alfabetico", pt._order_by("alfabetico") == "ORDER BY LOWER(p.nombre) ASC")
 check("orden recientes", pt._order_by("recientes") == "ORDER BY p.fecha_actualizado DESC")

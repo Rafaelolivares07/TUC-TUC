@@ -578,7 +578,7 @@
         <!-- Concepto (Buscador Autocomplete Dropdown de Rubros de Gasto) -->
         <div class="relative">
           <div class="flex justify-between items-center mb-1">
-            <label class="block text-xs font-semibold text-gray-600 uppercase">Nombre o Concepto del Gasto <span class="text-rose-500">*</span></label>
+            <label class="block text-xs font-semibold text-gray-600 uppercase">Nombre o Concepto del Gasto <span class="text-rose-500">*</span> <span id="modal-suscripcion-concepto-chip" class="hidden font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5 normal-case"></span></label>
             <button type="button" onclick="abrirModalNuevoGasto(document.getElementById('modal-suscripcion-concepto-txt').value.trim())" class="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold hover:underline flex items-center gap-0.5 cursor-pointer">
               <span>✨+</span> Nuevo Rubro
             </button>
@@ -590,13 +590,14 @@
           <button onclick="clearSuscripcionConcepto()" type="button" class="absolute right-2 top-[26px] text-gray-400 hover:text-gray-600 focus:outline-none text-lg cursor-pointer">&times;</button>
           <input type="hidden" id="modal-suscripcion-concepto-id">
           <input type="hidden" id="modal-suscripcion-concepto-cod">
+          <input type="hidden" id="modal-suscripcion-concepto-terc">
           <div id="modal-suscripcion-concepto-ac" class="ac-drop hidden"></div>
         </div>
 
         <!-- Cuenta Contrapartida CxP (Buscador Autocomplete Dropdown) -->
         <div class="relative">
           <div class="flex justify-between items-center mb-1">
-            <label class="block text-xs font-semibold text-gray-600 uppercase">Cuenta Contrapartida <span class="text-rose-500">*</span></label>
+            <label class="block text-xs font-semibold text-gray-600 uppercase">Cuenta Contrapartida <span class="text-rose-500">*</span> <span id="modal-suscripcion-cxp-chip" class="hidden font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5 normal-case"></span></label>
             <p class="text-[10px] text-gray-400 mb-1">Puede ser una cuenta por pagar o débito automático de cuenta bancaria. Las cajas no aplican.</p>
             <button type="button" onclick="crearSuscripcionCxP(document.getElementById('modal-suscripcion-cxp-txt').value.trim())" class="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold hover:underline flex items-center gap-0.5 cursor-pointer">
               <span>✨+</span> Nueva Cuenta
@@ -609,13 +610,14 @@
           <button onclick="clearSuscripcionCxP()" type="button" class="absolute right-2 top-[26px] text-gray-400 hover:text-gray-600 focus:outline-none text-lg cursor-pointer">&times;</button>
           <input type="hidden" id="modal-suscripcion-cxp-id">
           <input type="hidden" id="modal-suscripcion-cxp-cod">
+          <input type="hidden" id="modal-suscripcion-cxp-terc">
           <div id="modal-suscripcion-cxp-ac" class="ac-drop hidden"></div>
         </div>
 
         <!-- Proveedor / Tercero (Buscador Autocomplete Dropdown) -->
         <div class="relative">
           <div class="flex justify-between items-center mb-1">
-            <label class="block text-xs font-semibold text-gray-600 uppercase">Proveedor / Beneficiario <span class="text-rose-500">*</span></label>
+            <label class="block text-xs font-semibold text-gray-600 uppercase">Proveedor / Beneficiario <span id="modal-suscripcion-tercero-req" class="text-rose-500">*</span></label>
             <button type="button" onclick="abrirModalNuevoTercero(document.getElementById('modal-suscripcion-tercero-txt').value.trim())" class="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold hover:underline flex items-center gap-0.5 cursor-pointer">
               <span>👤+</span> Nuevo Proveedor
             </button>
@@ -627,6 +629,7 @@
           <button onclick="clearSuscripcionTercero()" type="button" class="absolute right-2 top-[26px] text-gray-400 hover:text-gray-600 focus:outline-none text-lg cursor-pointer">&times;</button>
           <input type="hidden" id="modal-suscripcion-tercero-id">
           <div id="modal-suscripcion-tercero-ac" class="ac-drop hidden"></div>
+          <p id="modal-suscripcion-tercero-ayuda" class="text-[10px] text-gray-400 mt-1"></p>
         </div>
 
         <!-- Monto Cuota -->
@@ -3383,7 +3386,7 @@
 
         const modalSuscripcion = document.getElementById('modal-nueva-suscripcion');
         if (modalSuscripcion && !modalSuscripcion.classList.contains('hidden')) {
-          selectSuscripcionConcepto(d.cuenta_puc_id, d.cuenta_nombre, d.cuenta_codigo);
+          selectSuscripcionConcepto(d.cuenta_puc_id, d.cuenta_nombre, d.cuenta_codigo, d.maneja_terceros);
           cerrarModalNuevoGasto();
           setTimeout(() => document.getElementById('modal-suscripcion-tercero-txt')?.focus(), 60);
         } else {
@@ -4252,7 +4255,7 @@
 
           return `
             <div class="ac-item px-3 py-2.5 hover:bg-indigo-50 cursor-pointer text-xs border-b border-gray-100 last:border-b-0 flex justify-between items-center transition"
-                 data-id="${c.cuenta_puc_id}" data-cod="${c.cuenta_codigo || ''}" data-nombre="${c.cuenta_nombre.replace(/"/g, '&quot;')}">
+                 data-id="${c.cuenta_puc_id}" data-cod="${c.cuenta_codigo || ''}" data-nombre="${c.cuenta_nombre.replace(/"/g, '&quot;')}" data-terc="${c.maneja_terceros ? '1' : ''}">
               <div>
                 <span class="font-bold text-gray-800 block">${escapeGasHtml(c.cuenta_nombre)}</span>
                 ${c.cuenta_codigo ? `<span class="text-[10px] text-gray-400 font-mono">PUC: ${c.cuenta_codigo}</span>` : ''}
@@ -4289,7 +4292,7 @@
         list.querySelectorAll('.ac-item').forEach(el => {
           el.addEventListener('mousedown', e => {
             e.preventDefault();
-            selectSuscripcionConcepto(el.dataset.id, el.dataset.nombre, el.dataset.cod);
+            selectSuscripcionConcepto(el.dataset.id, el.dataset.nombre, el.dataset.cod, el.dataset.terc);
           });
         });
 
@@ -4300,12 +4303,54 @@
       });
   }
 
-  function selectSuscripcionConcepto(id, nombre, cod) {
+  function _flashSuscripcionCampo(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.add('ring-2', 'ring-emerald-400', 'border-emerald-400');
+    setTimeout(() => el.classList.remove('ring-2', 'ring-emerald-400', 'border-emerald-400'), 1400);
+  }
+
+  function suscripcionTerceroMotivo() {
+    const piden = [];
+    if (document.getElementById('modal-suscripcion-concepto-terc')?.value === '1') {
+      const cod = document.getElementById('modal-suscripcion-concepto-cod').value;
+      const nom = document.getElementById('modal-suscripcion-concepto-txt').value.trim();
+      piden.push(`el rubro ${cod} ${nom}`.trim());
+    }
+    if (document.getElementById('modal-suscripcion-cxp-terc')?.value === '1') {
+      const cod = document.getElementById('modal-suscripcion-cxp-cod').value;
+      const nom = document.getElementById('modal-suscripcion-cxp-txt').value.trim();
+      piden.push(`la contrapartida ${cod} ${nom}`.trim());
+    }
+    if (!piden.length) return '';
+    return piden.join(' y ') + (piden.length > 1 ? ' exigen tercero' : ' exige tercero');
+  }
+
+  function actualizarTerceroRequerido() {
+    const motivo = suscripcionTerceroMotivo();
+    const req = document.getElementById('modal-suscripcion-tercero-req');
+    const ayuda = document.getElementById('modal-suscripcion-tercero-ayuda');
+    if (req) req.style.display = motivo ? '' : 'none';
+    if (ayuda) {
+      ayuda.textContent = motivo ? `Obligatorio: ${motivo} (característica de la cuenta en el PUC).` : 'Opcional: ninguna cuenta exige tercero.';
+      ayuda.classList.toggle('text-amber-600', !!motivo);
+      ayuda.classList.toggle('text-gray-400', !motivo);
+    }
+  }
+  function selectSuscripcionConcepto(id, nombre, cod, terc) {
     document.getElementById('modal-suscripcion-concepto-txt').value = nombre;
     document.getElementById('modal-suscripcion-concepto-id').value = id || '';
     document.getElementById('modal-suscripcion-concepto-cod').value = cod || '';
+    document.getElementById('modal-suscripcion-concepto-terc').value = terc ? '1' : '';
+    const chip = document.getElementById('modal-suscripcion-concepto-chip');
+    if (chip) {
+      if (cod) { chip.textContent = 'PUC ' + cod; chip.classList.remove('hidden'); }
+      else chip.classList.add('hidden');
+    }
     const list = document.getElementById('modal-suscripcion-concepto-ac');
     if (list) list.classList.add('hidden');
+    _flashSuscripcionCampo('modal-suscripcion-concepto-txt');
+    actualizarTerceroRequerido();
     document.getElementById('modal-suscripcion-tercero-txt')?.focus();
   }
 
@@ -4313,8 +4358,12 @@
     document.getElementById('modal-suscripcion-concepto-txt').value = '';
     document.getElementById('modal-suscripcion-concepto-id').value = '';
     document.getElementById('modal-suscripcion-concepto-cod').value = '';
+    document.getElementById('modal-suscripcion-concepto-terc').value = '';
+    const chip = document.getElementById('modal-suscripcion-concepto-chip');
+    if (chip) chip.classList.add('hidden');
     const list = document.getElementById('modal-suscripcion-concepto-ac');
     if (list) list.classList.add('hidden');
+    actualizarTerceroRequerido();
   }
 
   function navSuscripcionConceptoAC(e) {
@@ -4339,9 +4388,9 @@
     } else if (e.key === 'Enter') {
       if (_suscripcionConceptoIdx >= 0 && items[_suscripcionConceptoIdx]) {
         const el = items[_suscripcionConceptoIdx];
-        selectSuscripcionConcepto(el.dataset.id, el.dataset.nombre, el.dataset.cod);
+        selectSuscripcionConcepto(el.dataset.id, el.dataset.nombre, el.dataset.cod, el.dataset.terc);
       } else if (items.length > 0) {
-        selectSuscripcionConcepto(items[0].dataset.id, items[0].dataset.nombre, items[0].dataset.cod);
+        selectSuscripcionConcepto(items[0].dataset.id, items[0].dataset.nombre, items[0].dataset.cod, items[0].dataset.terc);
       }
       e.preventDefault();
     } else if (e.key === 'Escape' || e.key === 'Tab') {
@@ -4396,7 +4445,7 @@
         let html = combined.slice(0, 15).map(c => {
           return `
             <div class="ac-item px-3 py-2.5 hover:bg-indigo-50 cursor-pointer text-xs border-b border-gray-100 last:border-b-0 flex justify-between items-center transition"
-                 data-id="${c.cuenta_puc_id}" data-cod="${c.cuenta_codigo || ''}" data-nombre="${(c.cuenta_nombre || '').replace(/"/g, '&quot;')}">
+                 data-id="${c.cuenta_puc_id}" data-cod="${c.cuenta_codigo || ''}" data-nombre="${(c.cuenta_nombre || '').replace(/"/g, '&quot;')}" data-terc="${c.maneja_terceros ? '1' : ''}">
               <div>
                 <span class="font-bold text-gray-800 block">${escapeGasHtml(c.cuenta_nombre)}</span>
                 ${c.cuenta_codigo ? `<span class="text-[10px] text-gray-400 font-mono">PUC: ${c.cuenta_codigo}</span>` : ''}
@@ -4433,7 +4482,7 @@
         list.querySelectorAll('.ac-item').forEach(el => {
           el.addEventListener('mousedown', e => {
             e.preventDefault();
-            selectSuscripcionCxP(el.dataset.id, el.dataset.nombre, el.dataset.cod);
+            selectSuscripcionCxP(el.dataset.id, el.dataset.nombre, el.dataset.cod, el.dataset.terc);
           });
         });
 
@@ -4445,12 +4494,20 @@
       });
   }
 
-  function selectSuscripcionCxP(id, nombre, cod) {
+  function selectSuscripcionCxP(id, nombre, cod, terc) {
     document.getElementById('modal-suscripcion-cxp-txt').value = nombre;
     document.getElementById('modal-suscripcion-cxp-id').value = id || '';
     document.getElementById('modal-suscripcion-cxp-cod').value = cod || '';
+    document.getElementById('modal-suscripcion-cxp-terc').value = terc ? '1' : '';
+    const chip = document.getElementById('modal-suscripcion-cxp-chip');
+    if (chip) {
+      if (cod) { chip.textContent = 'PUC ' + cod; chip.classList.remove('hidden'); }
+      else chip.classList.add('hidden');
+    }
     const list = document.getElementById('modal-suscripcion-cxp-ac');
     if (list) list.classList.add('hidden');
+    _flashSuscripcionCampo('modal-suscripcion-cxp-txt');
+    actualizarTerceroRequerido();
     document.getElementById('modal-suscripcion-tercero-txt')?.focus();
   }
 
@@ -4458,8 +4515,12 @@
     document.getElementById('modal-suscripcion-cxp-txt').value = '';
     document.getElementById('modal-suscripcion-cxp-id').value = '';
     document.getElementById('modal-suscripcion-cxp-cod').value = '';
+    document.getElementById('modal-suscripcion-cxp-terc').value = '';
+    const chip = document.getElementById('modal-suscripcion-cxp-chip');
+    if (chip) chip.classList.add('hidden');
     const list = document.getElementById('modal-suscripcion-cxp-ac');
     if (list) list.classList.add('hidden');
+    actualizarTerceroRequerido();
   }
 
   async function crearSuscripcionCxP(nombreSugerido = '') {
@@ -4476,7 +4537,7 @@
       });
       const d = await res.json();
       if (d.ok) {
-        selectSuscripcionCxP(d.cuenta_puc_id, d.cuenta_nombre, d.cuenta_codigo);
+        selectSuscripcionCxP(d.cuenta_puc_id, d.cuenta_nombre, d.cuenta_codigo, true);
         toast(`Cuenta ${d.cuenta_codigo} creada`);
       } else {
         toast(d.error || 'No se pudo crear la cuenta', false);
@@ -4508,9 +4569,9 @@
     } else if (e.key === 'Enter') {
       if (_suscripcionCxPIdx >= 0 && items[_suscripcionCxPIdx]) {
         const el = items[_suscripcionCxPIdx];
-        selectSuscripcionCxP(el.dataset.id, el.dataset.nombre, el.dataset.cod);
+        selectSuscripcionCxP(el.dataset.id, el.dataset.nombre, el.dataset.cod, el.dataset.terc);
       } else if (items.length > 0) {
-        selectSuscripcionCxP(items[0].dataset.id, items[0].dataset.nombre, items[0].dataset.cod);
+        selectSuscripcionCxP(items[0].dataset.id, items[0].dataset.nombre, items[0].dataset.cod, items[0].dataset.terc);
       }
       e.preventDefault();
     } else if (e.key === 'Escape' || e.key === 'Tab') {
@@ -4920,8 +4981,9 @@
       toast('Por favor seleccione la cuenta contrapartida (CxP)', false);
       return;
     }
-    if (!terceroId) {
-      toast('Por favor seleccione un proveedor / beneficiario', false);
+    const motivoTerc = suscripcionTerceroMotivo();
+    if (motivoTerc && !terceroId) {
+      toast('Proveedor obligatorio: ' + motivoTerc + '.', false);
       return;
     }
     if (monto <= 0) {
@@ -4970,7 +5032,7 @@
           cuenta_debito: cuentaDebito || null,
           cuenta_credito_id: cxpId ? parseInt(cxpId) : null,
           cuenta_credito: cxpCod || null,
-          tercero_id: parseInt(terceroId),
+          tercero_id: terceroId ? parseInt(terceroId) : null,
           monto,
           frecuencia,
           dia_mes: diaMes,

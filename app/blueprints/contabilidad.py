@@ -4934,9 +4934,7 @@ def api_suscripciones_gastos(negocio_id):
             if monto <= 0:
                 conn.close()
                 return jsonify({'ok': False, 'error': 'El monto por período debe ser mayor a cero'}), 400
-            if not tercero_id:
-                conn.close()
-                return jsonify({'ok': False, 'error': 'Debe seleccionar un proveedor / beneficiario'}), 400
+            # tercero_id opcional: abajo se exige solo si alguna cuenta lo pide (PUC manda)
             if dia_mes < 1 or dia_mes > 31:
                 conn.close()
                 return jsonify({'ok': False, 'error': 'Día del mes inválido (1-31)'}), 400
@@ -5011,6 +5009,17 @@ def api_suscripciones_gastos(negocio_id):
             if not (str(cta_cred_cod).startswith('2') or str(cta_cred_cod).startswith('1110') or str(cta_cred_cod).startswith('1120')):
                 conn.close()
                 return jsonify({'ok': False, 'error': 'La contrapartida debe ser una cuenta del pasivo (clase 2) o una cuenta bancaria (1110/1120)'}), 400
+            # Tercero: lo exige la cuenta que lo pida (rubro y/o contrapartida)
+            _deb_mt = conn.execute("SELECT codigo, nombre, COALESCE(maneja_terceros, false) AS mt FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) LIMIT 1", (cta_deb_cod, negocio_id)).fetchone()
+            _cre_mt = conn.execute("SELECT codigo, nombre, COALESCE(maneja_terceros, false) AS mt FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) LIMIT 1", (cta_cred_cod, negocio_id)).fetchone()
+            _piden_terc = []
+            if _deb_mt and _deb_mt['mt']:
+                _piden_terc.append('el rubro %s %s' % (_deb_mt['codigo'], (_deb_mt['nombre'] or '').strip()))
+            if _cre_mt and _cre_mt['mt']:
+                _piden_terc.append('la contrapartida %s %s' % (_cre_mt['codigo'], (_cre_mt['nombre'] or '').strip()))
+            if _piden_terc and not tercero_id:
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Proveedor obligatorio: %s %s.' % (' y '.join(_piden_terc), 'exigen tercero' if len(_piden_terc) > 1 else 'exige tercero')}), 400
             # Resolver tipo_doc_id (egreso si debito bancario, causacion si CxP)
             _es_banco_td = str(cta_cred_cod).startswith(('1110', '1120'))
             _orden_td = ['COMP_EGRESO', 'CAU', 'CXP', 'GAS'] if _es_banco_td else ['CAU', 'CXP', 'GAS']
@@ -5027,7 +5036,7 @@ def api_suscripciones_gastos(negocio_id):
                 'tipo_programacion': 'gasto_fijo_recurrente',
                 'concepto': concepto,
                 'monto_recurrente': monto,
-                'tercero_id': int(tercero_id),
+                'tercero_id': int(tercero_id) if tercero_id else None,
                 'centro_utilidad_id': int(centro_utilidad_id),
                 'distribucion_centros': clean_dist if len(clean_dist) > 0 else None,
                 'cuenta_debito': cta_deb_cod,

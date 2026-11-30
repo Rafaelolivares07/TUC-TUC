@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor clínico — TucTuc</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-stone-100 text-stone-900">
+<div class="max-w-4xl mx-auto p-3 flex flex-col gap-3">
+
+  <h1 class="text-2xl font-extrabold">🧬 Editor clínico (Medicamentos)</h1>
+  <div id="aviso-admin" class="hidden bg-red-100 border border-red-400 rounded p-3">
+    Solo administradores.
+  </div>
+
+  <div class="bg-white rounded border p-3 flex flex-col gap-2">
+    <div class="font-bold text-sm">Buscar medicamento</div>
+    <div class="relative">
+      <input id="q" class="border rounded p-2 w-full" placeholder="Mínimo 2 letras…" autocomplete="off">
+      <div id="grid-q" class="absolute z-10 bg-white border rounded w-full hidden max-h-56 overflow-y-auto"></div>
+    </div>
+    <div><a href="/admin/medicamento" class="bg-stone-600 text-white rounded px-3 py-2 text-sm inline-block">+ Nuevo medicamento</a></div>
+  </div>
+
+  <div class="bg-white rounded border p-3 flex flex-col gap-2">
+    <div class="font-bold">Datos {% if med %}#{{ med.id }}{% else %}(nuevo){% endif %}</div>
+    <input id="f-nombre" class="border rounded p-2" placeholder="Nombre*" value="{{ med.nombre if med else '' }}">
+    <div class="flex gap-2 flex-wrap">
+      <input id="f-presentacion" class="border rounded p-2 flex-1" placeholder="Presentación" value="{{ med.presentacion if med else '' }}">
+      <input id="f-concentracion" class="border rounded p-2 flex-1" placeholder="Concentración" value="{{ med.concentracion if med else '' }}">
+    </div>
+    <div class="flex gap-2 flex-wrap">
+      <input id="f-atc" class="border rounded p-2 flex-1" placeholder="Código ATC" value="{{ med.codigo_atc_puro if med and med.codigo_atc_puro else '' }}">
+      <input id="f-desc-atc" class="border rounded p-2 flex-1" placeholder="Descripción técnica ATC" value="{{ med.descripcion_tecnica_atc if med and med.descripcion_tecnica_atc else '' }}">
+    </div>
+    <label class="text-sm"><input id="f-activo" type="checkbox" {% if not med or med.activo %}checked{% endif %}> Medicamento activo (visible en tienda)</label>
+    <div class="flex gap-2 items-center flex-wrap">
+      <span class="text-sm">Componente activo (genérico de):</span>
+      <select id="f-componente" class="border rounded p-2 flex-1"><option value="">— Es componente puro —</option></select>
+    </div>
+    <div id="usa-como-componente" class="text-xs text-stone-500"></div>
+    <div class="flex gap-2 flex-wrap">
+      <button id="btn-google" class="bg-blue-700 text-white rounded px-3 py-2 text-sm">🔍 Componente en Google</button>
+      <button id="btn-google-img" class="bg-blue-700 text-white rounded px-3 py-2 text-sm">🖼️ Imágenes en Google</button>
+      <button id="btn-guardar-med" class="bg-green-800 text-white rounded px-3 py-2 text-sm">Guardar datos</button>
+    </div>
+  </div>
+
+{% if med %}
+  <div class="bg-white rounded border p-3 flex flex-col gap-2">
+    <div class="font-bold">Imagen</div>
+    <div id="img-actual" class="text-sm text-stone-500">{{ med.imagen if med and med.imagen else 'Sin imagen' }}</div>
+    <input id="f-imagen" type="file" accept="image/*" class="text-sm">
+    <div id="zona-pegar" class="border border-dashed rounded p-3 text-sm text-stone-500">Pegue una imagen aquí (Ctrl+V)</div>
+  </div>
+
+  <div class="bg-white rounded border p-3 flex flex-col gap-2">
+    <div class="font-bold">Síntomas asociados</div>
+    <div id="chips-sint" class="flex flex-wrap gap-1"></div>
+    <input id="filtro-sint" class="border rounded p-2" placeholder="Filtrar síntomas…" autocomplete="off">
+    <div id="lista-sint" class="flex flex-col gap-1 max-h-64 overflow-y-auto border rounded p-2"></div>
+    <div class="flex gap-2 flex-wrap">
+      <button id="btn-guardar-sint" class="bg-green-800 text-white rounded px-3 py-2 text-sm">Guardar síntomas</button>
+      <button id="btn-online" class="bg-purple-700 text-white rounded px-3 py-2 text-sm">Buscar síntomas en línea</button>
+    </div>
+    <div id="sugeridos" class="hidden flex-col gap-1 bg-purple-50 border border-purple-200 rounded p-2"></div>
+    <div id="hermanos" class="flex flex-col gap-1"></div>
+  </div>
+
+  <div class="bg-white rounded border p-3 flex flex-col gap-2">
+    <div class="font-bold">Diagnósticos asociados</div>
+    <input id="filtro-diag" class="border rounded p-2" placeholder="Filtrar diagnósticos…" autocomplete="off">
+    <div id="lista-diag" class="flex flex-col gap-1 max-h-64 overflow-y-auto border rounded p-2"></div>
+    <button id="btn-guardar-diag" class="bg-green-800 text-white rounded px-3 py-2 text-sm self-start">Guardar diagnósticos</button>
+  </div>
+{% endif %}
+
+  <div id="estado" class="text-sm text-stone-600 min-h-[1.5rem]"></div>
+</div>
+
+<script>
+"use strict";
+var MED_ID = {% if med %}{{ med.id }}{% else %}null{% endif %};
+var MED_NOMBRE = "{{ med.nombre if med else '' }}";
+var COMP_ACTUAL = "{{ med.componente_activo_id if med and med.componente_activo_id else '' }}";
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function msg(t) { document.getElementById("estado").textContent = t || ""; }
+function api(url, opt) {
+  opt = opt || {};
+  opt.headers = { "Content-Type": "application/json" };
+  return fetch(url, opt).then(function (r) {
+    if (r.status === 403) {
+      document.getElementById("aviso-admin").classList.remove("hidden");
+      throw new Error("admin");
+    }
+    return r.json();
+  });
+}
+
+var debQ = null, idxQ = -1, resQ = [];
+document.getElementById("q").addEventListener("input", function (e) {
+  var v = e.target.value;
+  clearTimeout(debQ);
+  if (v.length < 2) { document.getElementById("grid-q").classList.add("hidden"); return; }
+  debQ = setTimeout(function () {
+    api("/api/clinico/buscar-med?q=" + encodeURIComponent(v)).then(function (d) {
+      resQ = d.medicamentos || []; idxQ = -1;
+      var g = document.getElementById("grid-q");
+      g.innerHTML = resQ.map(function (m, i) {
+        return "<div class='p-2 cursor-pointer hover:bg-stone-100' data-i='" + i + "'>" + esc(m.nombre) + "</div>";
+      }).join("");
+      g.classList.toggle("hidden", resQ.length === 0);
+    }).catch(function () {});
+  }, 280);
+});
+document.getElementById("q").addEventListener("keydown", function (e) {
+  var g = document.getElementById("grid-q");
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    idxQ = e.key === "ArrowDown" ? Math.min(idxQ + 1, resQ.length - 1) : Math.max(idxQ - 1, 0);
+    Array.prototype.forEach.call(g.children, function (c, i) {
+      c.classList.toggle("bg-stone-200", i === idxQ);
+    });
+  } else if (e.key === "Enter" && idxQ >= 0 && resQ[idxQ]) {
+    window.location = "/admin/medicamento/" + resQ[idxQ].id;
+  } else if (e.key === "Escape") {
+    g.classList.add("hidden");
+  }
+});
+document.getElementById("grid-q").addEventListener("click", function (e) {
+  var d = e.target.closest("div[data-i]");
+  if (d && resQ[+d.getAttribute("data-i")]) window.location = "/admin/medicamento/" + resQ[+d.getAttribute("data-i")].id;
+});
+
+api("/api/clinico/componentes" + (MED_ID ? "?medicamento_id=" + MED_ID : "")).then(function (d) {
+  var sel = document.getElementById("f-componente");
+  (d.componentes_activos || []).forEach(function (c) {
+    var o = document.createElement("option");
+    o.value = c.id; o.textContent = c.nombre;
+    if (String(c.id) === String(COMP_ACTUAL)) o.selected = true;
+    sel.appendChild(o);
+  });
+}).catch(function () {});
+if (MED_ID) {
+  api("/api/clinico/medicamento/" + MED_ID + "/es-componente").then(function (d) {
+    if (d.es_componente_activo) {
+      document.getElementById("f-componente").disabled = true;
+      document.getElementById("usa-como-componente").textContent =
+        "Es componente de: " + (d.medicamentos_que_lo_usan || []).map(function (m) { return m.nombre; }).join(", ");
+    }
+  }).catch(function () {});
+}
+function nombreGoogle() {
+  var sel = document.getElementById("f-componente");
+  if (sel.selectedIndex > 0) return sel.options[sel.selectedIndex].text;
+  return document.getElementById("f-nombre").value || MED_NOMBRE;
+}
+document.getElementById("btn-google").addEventListener("click", function () {
+  window.open("https://www.google.com/search?q=" + encodeURIComponent(nombreGoogle()), "_blank");
+});
+document.getElementById("btn-google-img").addEventListener("click", function () {
+  window.open("https://www.google.com/search?tbm=isch&q=" + encodeURIComponent(nombreGoogle()), "_blank");
+});
+document.getElementById("btn-guardar-med").addEventListener("click", function () {
+  var comp = document.getElementById("f-componente").value;
+  msg("Guardando…");
+  api("/api/clinico/medicamento", { method: "POST", body: JSON.stringify({
+    id: MED_ID, nombre: document.getElementById("f-nombre").value,
+    presentacion: document.getElementById("f-presentacion").value,
+    concentracion: document.getElementById("f-concentracion").value,
+    codigo_atc_puro: document.getElementById("f-atc").value,
+    descripcion_tecnica_atc: document.getElementById("f-desc-atc").value,
+    componente_activo_id: comp ? parseInt(comp, 10) : null,
+    activo: document.getElementById("f-activo").checked
+  })}).then(function (d) {
+    if (!d.ok) { msg("Error: " + d.error); return; }
+    if (MED_ID) { msg("Guardado"); }
+    else { window.location = "/admin/medicamento/" + d.id; }
+  }).catch(function (e) { if (e.message !== "admin") msg("Error: " + e.message); });
+});
+
+if (MED_ID) {
+  var todosSint = [], selSint = {};
+  function pintarSint() {
+    var f = document.getElementById("filtro-sint").value.toLowerCase();
+    var h = "";
+    todosSint.forEach(function (s) {
+      if (f && s.nombre.toLowerCase().indexOf(f) < 0 && (s.sinonimos || "").toLowerCase().indexOf(f) < 0) return;
+      h += "<label class='text-sm flex gap-2 items-center'><input type='checkbox' data-sint='" + s.id + "'" +
+        (selSint[s.id] ? " checked" : "") + "> " + esc(s.nombre) + "</label>";
+    });
+    document.getElementById("lista-sint").innerHTML = h;
+    var chips = Object.keys(selSint).map(function (id) {
+      var s = null;
+      todosSint.forEach(function (x) { if (String(x.id) === String(id)) s = x; });
+      return "<span class='bg-green-100 border border-green-300 rounded px-2 py-1 text-xs'>" + esc(s ? s.nombre : id) +
+        " <a href='#' data-quitar='" + id + "' class='text-red-700'>x</a></span>";
+    }).join("");
+    document.getElementById("chips-sint").innerHTML = chips;
+  }
+  api("/api/clinico/sintomas").then(function (d) {
+    todosSint = d.sintomas || [];
+    return api("/api/clinico/medicamento/" + MED_ID + "/sintomas");
+  }).then(function (d) {
+    (d.sintomas || []).forEach(function (s) { selSint[s.sintoma_id] = true; });
+    pintarSint();
+  }).catch(function () {});
+  document.getElementById("filtro-sint").addEventListener("input", pintarSint);
+  document.getElementById("lista-sint").addEventListener("change", function (e) {
+    var c = e.target.closest("input[data-sint]");
+    if (!c) return;
+    if (c.checked) selSint[c.getAttribute("data-sint")] = true;
+    else delete selSint[c.getAttribute("data-sint")];
+    pintarSint();
+  });
+  document.getElementById("chips-sint").addEventListener("click", function (e) {
+    var q = e.target.closest("a[data-quitar]");
+    if (!q) return;
+    e.preventDefault();
+    delete selSint[q.getAttribute("data-quitar")];
+    pintarSint();
+  });
+  document.getElementById("btn-guardar-sint").addEventListener("click", function () {
+    msg("Guardando…");
+    api("/api/clinico/medicamento/" + MED_ID + "/sintomas", { method: "POST",
+      body: JSON.stringify({ sintomas: Object.keys(selSint).map(Number) }) })
+      .then(function (d) { msg(d.ok ? d.mensaje : ("Error: " + d.error)); });
+  });
+  document.getElementById("btn-online").addEventListener("click", function () {
+    var box = document.getElementById("sugeridos");
+    box.classList.remove("hidden"); box.innerHTML = "Buscando en línea…";
+    api("/api/clinico/buscar-sintomas?nombre=" + encodeURIComponent(MED_NOMBRE) + "&medicamento_id=" + MED_ID)
+      .then(function (d) {
+        var h = "";
+        (d.sintomas_encontrados || []).forEach(function (s) {
+          h += "<div class='flex gap-2 items-center text-sm'><span class='flex-1'>" + esc(s.nombre) +
+            " <span class='text-stone-400'>(" + esc(s.confianza) + ")</span></span>" +
+            "<button class='bg-green-700 text-white rounded px-2 py-1' data-addsint='" + s.id + "'>Añadir</button></div>";
+        });
+        (d.sintomas_nuevos_sugeridos || []).forEach(function (s) {
+          h += "<div class='flex gap-2 items-center text-sm'><span class='flex-1'>Nuevo: " + esc(s.nombre_sugerido) + "</span>" +
+            "<button class='bg-green-700 text-white rounded px-2 py-1' data-crearsint='" + esc(s.nombre_sugerido) +
+            "' data-descsint='" + esc(s.descripcion_sugerida) + "'>Crear</button>" +
+            "<button class='bg-red-700 text-white rounded px-2 py-1' data-descartar='" + esc(s.descripcion_sugerida) + "'>Descartar</button></div>";
+        });
+        box.innerHTML = h || "Sin sugerencias.";
+      }).catch(function () { box.innerHTML = "Error buscando."; });
+  });
+  document.getElementById("sugeridos").addEventListener("click", function (e) {
+    var a = e.target.closest("button[data-addsint]");
+    if (a) { selSint[a.getAttribute("data-addsint")] = true; pintarSint(); return; }
+    var c = e.target.closest("button[data-crearsint]");
+    if (c) {
+      msg("Creando síntoma…");
+      api("/api/clinico/sintomas/crear", { method: "POST", body: JSON.stringify({
+        nombre: c.getAttribute("data-crearsint"), descripcion: c.getAttribute("data-descsint"), medicamento_id: MED_ID }) })
+        .then(function (d) {
+          if (d.ok) { selSint[d.id] = true; msg("Síntoma " + d.accion); pintarSint(); }
+          else { msg("Error: " + d.error); }
+        });
+      return;
+    }
+    var x = e.target.closest("button[data-descartar]");
+    if (x) {
+      if (!confirm("¿Descartar para siempre? No volverá a sugerirse.")) return;
+      api("/api/clinico/indicaciones/rechazar", { method: "POST",
+        body: JSON.stringify({ indicacion_nombre: x.getAttribute("data-descartar") }) })
+        .then(function (d) { msg(d.ok ? d.mensaje : ("Error: " + d.error)); });
+    }
+  });
+  api("/api/clinico/medicamento/" + MED_ID + "/hermanos").then(function (d) {
+    var box = document.getElementById("hermanos");
+    var hs = d.medicamentos_hermanos || [];
+    if (!hs.length) return;
+    box.innerHTML = "<div class='text-sm font-bold'>Hermanos (" + esc(d.componente_nombre || "") + "):</div>" + hs.map(function (h) {
+      return "<div class='flex gap-2 items-center text-sm'><span class='flex-1'>" + esc(h.nombre) +
+        " <span class='text-stone-400'>(" + h.cantidad_sintomas + ")</span></span>" +
+        "<button class='bg-stone-600 text-white rounded px-2 py-1' data-copiar='" + h.id + "'>Copiar síntomas</button></div>";
+    }).join("");
+    box._hermanos = hs;
+  }).catch(function () {});
+  document.getElementById("hermanos").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-copiar]");
+    if (!b) return;
+    var box = document.getElementById("hermanos");
+    (box._hermanos || []).forEach(function (h) {
+      if (String(h.id) === b.getAttribute("data-copiar")) {
+        h.sintomas.forEach(function (s) { selSint[s.id] = true; });
+      }
+    });
+    pintarSint();
+    msg("Síntomas copiados (pulse Guardar síntomas)");
+  });
+
+  var todosDiag = [], selDiag = {};
+  function pintarDiag() {
+    var f = document.getElementById("filtro-diag").value.toLowerCase();
+    var h = "";
+    todosDiag.forEach(function (g) {
+      if (f && String(g.descripcion || "").toLowerCase().indexOf(f) < 0) return;
+      h += "<label class='text-sm flex gap-2 items-center'><input type='checkbox' data-diag='" + g.id + "'" +
+        (selDiag[g.id] ? " checked" : "") + "> " + esc(g.descripcion) + "</label>";
+    });
+    document.getElementById("lista-diag").innerHTML = h;
+  }
+  api("/api/clinico/diagnosticos").then(function (d) {
+    todosDiag = d.diagnosticos || [];
+    return api("/api/clinico/medicamento/" + MED_ID + "/diagnosticos");
+  }).then(function (d) {
+    (d.diagnosticos || []).forEach(function (g) { selDiag[g.diagnostico_id] = true; });
+    pintarDiag();
+  }).catch(function () {});
+  document.getElementById("filtro-diag").addEventListener("input", pintarDiag);
+  document.getElementById("lista-diag").addEventListener("change", function (e) {
+    var c = e.target.closest("input[data-diag]");
+    if (!c) return;
+    if (c.checked) selDiag[c.getAttribute("data-diag")] = true;
+    else delete selDiag[c.getAttribute("data-diag")];
+  });
+  document.getElementById("btn-guardar-diag").addEventListener("click", function () {
+    msg("Guardando…");
+    api("/api/clinico/medicamento/" + MED_ID + "/diagnosticos", { method: "POST",
+      body: JSON.stringify({ diagnosticos: Object.keys(selDiag).map(Number) }) })
+      .then(function (d) { msg(d.ok ? d.mensaje : ("Error: " + d.error)); });
+  });
+
+  function subirImagen(file) {
+    if (!file) return;
+    msg("Subiendo imagen…");
+    var fd = new FormData();
+    fd.append("imagen", file);
+    fetch("/api/clinico/medicamento/" + MED_ID + "/imagen", { method: "POST", body: fd })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ok) { document.getElementById("img-actual").textContent = d.imagen; msg("Imagen guardada"); }
+        else { msg("Error: " + d.error); }
+      }).catch(function (e) { msg("Error: " + e.message); });
+  }
+  document.getElementById("f-imagen").addEventListener("change", function (e) {
+    subirImagen(e.target.files[0]);
+  });
+  document.getElementById("zona-pegar").addEventListener("paste", function (e) {
+    var items = (e.clipboardData || {}).items || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type.indexOf("image") === 0) { subirImagen(items[i].getAsFile()); e.preventDefault(); return; }
+    }
+  });
+}
+</script>
+</body>
+</html>

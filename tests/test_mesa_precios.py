@@ -69,17 +69,52 @@ class _FakeConn:
 
 fc = _FakeConn([{"cot_id": 270, "precio": Decimal("31838.0"), "competidor_id": 12,
                  "competidor": "Farmatodo", "fecha": datetime.datetime(2025, 11, 27, 0, 14),
-                 "url": "https://www.farmatodo.com.co/producto/1"}])
+                 "url": "https://www.farmatodo.com.co/producto/1", "activo": True,
+                 "inactivo_hasta": None, "observaciones": "nota"}])
 cots = fm._cots_oferta(fc, 7, 6)
 check("cots detalle", len(cots) == 1 and cots[0]["competidor"] == "Farmatodo"
       and isinstance(cots[0]["precio"], float) and cots[0]["fecha"] == "27/11/25"
       and cots[0]["url"].endswith("/producto/1")
-      and cots[0]["id"] == 270 and cots[0]["competidor_id"] == 12)
+      and cots[0]["id"] == 270 and cots[0]["competidor_id"] == 12
+      and cots[0]["vigente"] is True and cots[0]["observaciones"] == "nota"
+      and cots[0]["inactivo"] == "")
 check("cots join terceros", "terceros" in fc.sql and "COALESCE(pc.activo, TRUE)" in fc.sql)
 fc2 = _FakeConn([{"cot_id": None, "precio": 10000, "competidor_id": None,
-                  "competidor": None, "fecha": None, "url": None}])
+                  "competidor": None, "fecha": None, "url": None, "activo": False,
+                  "inactivo_hasta": datetime.datetime(2030, 1, 1), "observaciones": None}])
 c2 = fm._cots_oferta(fc2, 1, 1)[0]
-check("cots nulos seguros", c2["competidor"] == "s/n" and c2["fecha"] == "" and c2["url"] is None)
+check("cots nulos seguros", c2["competidor"] == "s/n" and c2["fecha"] == "" and c2["url"] is None
+      and c2["vigente"] is False and c2["inactivo"] == "01/01/30"
+      and c2["observaciones"] == "")
+
+
+class _FakeConn3:
+    def __init__(self):
+        self.ops = []
+
+    def execute(self, sql, params=None):
+        self.ops.append((sql, params))
+
+        class _C:
+            def fetchone(self):
+                return None
+
+            def fetchall(self):
+                return []
+
+        return _C()
+
+
+g = _FakeConn3()
+check("gestion temporal", fm._gestionar_cotizacion(g, 5, "temporal", 30) is True
+      and "inactivo_hasta = NOW()" in g.ops[0][0] and g.ops[0][1] == (30, 5))
+g2 = _FakeConn3()
+check("gestion reactivar", fm._gestionar_cotizacion(g2, 5, "reactivar") is True
+      and "inactivo_hasta = NULL" in g2.ops[0][0])
+g3 = _FakeConn3()
+check("gestion eliminar", fm._gestionar_cotizacion(g3, 5, "eliminar") is True
+      and g3.ops[0][0].startswith("DELETE"))
+check("gestion mala", fm._gestionar_cotizacion(_FakeConn3(), 5, "otra") is False)
 
 
 class _FakeConn2:
@@ -132,9 +167,10 @@ esperadas = {
     ("/api/farmacia/competidores", ("GET",)),
     ("/api/farmacia/cotizacion", ("POST",)),
     ("/api/farmacia/cotizacion/eliminar", ("POST",)),
+    ("/api/farmacia/cotizacion/gestionar", ("POST",)),
     ("/admin/precios-dinamicos", ("GET",)),
 }
-check("10 reglas mesa", reglas == esperadas)
+check("11 reglas mesa", reglas == esperadas)
 
 with open(os.path.join(ROOT, "templates", "mesa_precios.html"), encoding="utf-8") as f:
     tpl = f.read()
@@ -150,6 +186,10 @@ check("tpl comps vacio", 'comps || "—"' in tpl)
 check("tpl muestra todo", 'id="f-cambios" type="checkbox">' in tpl)
 check("tpl editor cots", "data-cots" in tpl and "editorHTML" in tpl
       and "/api/farmacia/cotizacion" in tpl and "data-del" in tpl)
+check("tpl aplazar", "data-aplazar" in tpl and "data-reactivar" in tpl
+      and "cotizacion/gestionar" in tpl and "Pausa hasta" in tpl)
+check("tpl obs", "data-f='obs'" in tpl and "observaciones" in tpl)
+check("tpl ficha", "/admin/medicamento/" in tpl and "medicamento_id" in tpl)
 
 with open(os.path.join(ROOT, "app", "asegurar.py"), encoding="utf-8") as f:
     check("precalentar farmacia", "('farmacia', '_asegurar_tablas')" in f.read())

@@ -172,26 +172,38 @@ def _config_precios(conn):
     return dict(f.items()) if f and hasattr(f, "items") else (dict(f) if f else {})
 
 
+def _reactivar_vencidas(conn):
+    """V1 data: reactiva cotizaciones cuya pausa ya expiro."""
+    conn.execute("""UPDATE precios_competencia SET inactivo_hasta = NULL, activo = TRUE
+                    WHERE inactivo_hasta IS NOT NULL AND inactivo_hasta < NOW()""")
+    conn.commit()
+
+
 def _cots_oferta(conn, med, fab):
-    """Cotizaciones con detalle (V1 comparativa): precio + farmacia + fecha + url."""
+    """Todas las cotizaciones con detalle (V1 listar): activas primero, vigentes marcan."""
     out = []
     for r in conn.execute(
             """SELECT pc.id AS cot_id, pc.precio, pc.competidor_id, t.nombre AS competidor,
-                      pc.fecha_actualizacion AS fecha, COALESCE(pc.url, pc.fuente_url) AS url
+                      pc.fecha_actualizacion AS fecha, COALESCE(pc.url, pc.fuente_url) AS url,
+                      pc.activo, pc.inactivo_hasta, pc.observaciones
                FROM precios_competencia pc LEFT JOIN terceros t ON t.id = pc.competidor_id
                WHERE pc.medicamento_id = %s AND pc.fabricante_id = %s
-                 AND COALESCE(pc.activo, TRUE) ORDER BY pc.precio ASC""",
+               ORDER BY COALESCE(pc.activo, TRUE) DESC, pc.precio ASC""",
             (med, fab)).fetchall():
         f = r["fecha"]
+        vto = r["inactivo_hasta"]
+        vigente = (r["activo"] if r["activo"] is not None else True) and vto is None
         out.append({"id": r["cot_id"], "precio": float(r["precio"]),
                     "competidor_id": r["competidor_id"],
                     "competidor": r["competidor"] or "s/n",
                     "fecha": f.strftime("%d/%m/%y") if hasattr(f, "strftime") else (f or ""),
-                    "url": r["url"]})
+                    "url": r["url"], "vigente": bool(vigente),
+                    "inactivo": vto.strftime("%d/%m/%y") if hasattr(vto, "strftime") else (vto or ""),
+                    "observaciones": r["observaciones"] or ""})
     return out
 
 
-def _guardar_cotizacion(conn, med, fab, comp, precio, url):
+def _guardar_cotizacion(conn, med, fab, comp, precio, url, obs=None):
     """Upsert cotizacion V2 (id sin secuencia: max+1). -> (id, accion)."""
     f = conn.execute(
         """SELECT id FROM precios_competencia WHERE medicamento_id = %s
@@ -199,18 +211,37 @@ def _guardar_cotizacion(conn, med, fab, comp, precio, url):
         (med, fab, comp)).fetchone()
     if f:
         conn.execute(
-            """UPDATE precios_competencia SET precio = %s, url = %s,
+            """UPDATE precios_competencia SET precio = %s, url = %s, observaciones = %s,
                fecha_actualizacion = NOW(), activo = TRUE WHERE id = %s""",
-            (precio, url or None, f["id"]))
+            (precio, url or None, obs or None, f["id"]))
         return f["id"], "actualizada"
     nid = conn.execute(
         "SELECT COALESCE(MAX(id), 0) + 1 AS nid FROM precios_competencia").fetchone()["nid"]
     conn.execute(
         """INSERT INTO precios_competencia (id, medicamento_id, competidor_id, precio,
-           fecha_actualizacion, fabricante_id, url, activo)
-           VALUES (%s, %s, %s, %s, NOW(), %s, %s, TRUE)""",
-        (nid, med, comp, precio, fab, url or None))
+           fecha_actualizacion, fabricante_id, url, observaciones, activo)
+           VALUES (%s, %s, %s, %s, NOW(), %s, %s, %s, TRUE)""",
+        (nid, med, comp, precio, fab, url or None, obs or None))
     return nid, "creada"
+
+
+def _gestionar_cotizacion(conn, cid, accion, dias=7):
+    """V1 gestionar: temporal (pausa N dias) / reactivar / eliminar."""
+    if accion == "temporal":
+        try:
+            dias = max(1, min(int(dias or 7), 365))
+        except (TypeError, ValueError):
+            dias = 7
+        conn.execute("UPDATE precios_competencia SET inactivo_hasta = NOW() + (%s * INTERVAL '1 day')"
+                     " WHERE id = %s", (dias, cid))
+    elif accion == "reactivar":
+        conn.execute("UPDATE precios_competencia SET inactivo_hasta = NULL, activo = TRUE WHERE id = %s",
+                     (cid,))
+    elif accion == "eliminar":
+        conn.execute("DELETE FROM precios_competencia WHERE id = %s", (cid,))
+    else:
+        return False
+    return True
 
 
 @bp.get("/api/farmacia/precio-sugerido")
@@ -226,8 +257,9 @@ def api_precio_sugerido():
         return jsonify({"precio_calculado": None, "error": "parametros faltantes"}), 400
     conn = get_db_connection()
     try:
+        _reactivar_vencidas(conn)
         cots = _cots_oferta(conn, med, fab)
-        precio = _precio_politica([c["precio"] for c in cots], _config_precios(conn))
+        precio = _precio_politica([c["precio"] for c in cots if c["vigente"]], _config_precios(conn))
         return jsonify({"precio_calculado": precio})
     finally:
         try:
@@ -243,9 +275,7 @@ def api_mesa_data():
         return jsonify({"ok": False, "error": "solo administradores"}), 403
     conn = get_db_connection()
     try:
-        conn.execute("""UPDATE precios_competencia SET inactivo_hasta = NULL, activo = TRUE
-                        WHERE inactivo_hasta IS NOT NULL AND inactivo_hasta < NOW()""")
-        conn.commit()
+        _reactivar_vencidas(conn)
         cfg = _config_precios(conn)
         ofertas = conn.execute(
             """SELECT p.id AS producto_id, p.nombre, p.precio AS actual,
@@ -256,10 +286,12 @@ def api_mesa_data():
         out = []
         for o in ofertas:
             cots = _cots_oferta(conn, o["medicamento_id"], o["fabricante_id"]) if o["fabricante_id"] else []
-            sug = _precio_politica([c["precio"] for c in cots], cfg) if cots else None
+            vig = [c["precio"] for c in cots if c["vigente"]]
+            sug = _precio_politica(vig, cfg) if vig else None
             out.append({"producto_id": o["producto_id"], "nombre": o["nombre"],
                         "actual": float(o["actual"] or 0), "sugerido": sug,
-                        "num_cot": len(cots), "cotizaciones": cots, "fab": o["fab"]})
+                        "num_cot": len(cots), "cotizaciones": cots, "fab": o["fab"],
+                        "medicamento_id": o["medicamento_id"]})
         out.sort(key=lambda d: (d["sugerido"] is None, -abs((d["sugerido"] or 0) - d["actual"])))
         return jsonify({"ok": True, "ofertas": out,
                         "config": {k: _num(v) for k, v in cfg.items()}})
@@ -367,6 +399,7 @@ def api_cotizacion_guardar():
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "parametros invalidos"}), 400
     url = (data.get("url") or "").strip() or None
+    obs = (data.get("observaciones") or "").strip() or None
     if not pid or not comp or precio <= 0:
         return jsonify({"ok": False, "error": "parametros invalidos"}), 400
     conn = get_db_connection()
@@ -380,7 +413,7 @@ def api_cotizacion_guardar():
         if not t:
             return jsonify({"ok": False, "error": "competidor no existe"}), 400
         cid, accion = _guardar_cotizacion(conn, p["medicamento_id"], p["fabricante_id"],
-                                          comp, precio, url)
+                                          comp, precio, url, obs)
         conn.commit()
         return jsonify({"ok": True, "id": cid, "accion": accion})
     finally:
@@ -405,6 +438,31 @@ def api_cotizacion_eliminar():
     conn = get_db_connection()
     try:
         conn.execute("DELETE FROM precios_competencia WHERE id = %s", (cid,))
+        conn.commit()
+        return jsonify({"ok": True})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.post("/api/farmacia/cotizacion/gestionar")
+def api_cotizacion_gestionar():
+    from ..db import get_db_connection
+    if not _es_admin():
+        return jsonify({"ok": False, "error": "solo administradores"}), 403
+    data = request.get_json() or {}
+    try:
+        cid = int(data.get("id", 0))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "parametros invalidos"}), 400
+    accion = (data.get("accion") or "").strip()
+    if not cid or accion not in ("temporal", "reactivar", "eliminar"):
+        return jsonify({"ok": False, "error": "accion invalida"}), 400
+    conn = get_db_connection()
+    try:
+        _gestionar_cotizacion(conn, cid, accion, data.get("dias", 7))
         conn.commit()
         return jsonify({"ok": True})
     finally:

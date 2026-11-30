@@ -633,7 +633,11 @@ function tes_renderizarArbol() {
     document.getElementById('tes-subtotal-cuentas').textContent = `Total: $${listaCuentasMostrar.reduce((a, c) => a + Number(c.saldo || 0), 0).toLocaleString('es-CO', {minimumFractionDigits: 2})}`;
     tbodyCuentas.innerHTML = listaCuentasMostrar.map((c, idx) => {
       const itemId = `cta_${c.cuenta_id}_${c.tercero_id || 0}`;
-      const terceroNombre = c.tercero_nombre || (TesoreriaState.enteActivo.tipo === 'tercero' ? TesoreriaState.enteActivo.nombre : 'Saldo General');
+      const _ente2 = TesoreriaState.enteActivo || {};
+      const terceroNombre = c.tercero_nombre || (_ente2.tipo === 'tercero' ? _ente2.nombre : 'Saldo General');
+      const _linkTercId = c.tercero_id || (_ente2.tipo === 'tercero' ? _ente2.id : null);
+      const _linkTercNom = c.tercero_nombre || (_ente2.tipo === 'tercero' ? _ente2.nombre : '');
+      const _movUrl = `/contabilidad/${TesoreriaState.negocioId}?tab=consulta&cuenta_id=${c.cuenta_id}&cuenta_codigo=${encodeURIComponent(c.cuenta_codigo || '')}&cuenta_nombre=${encodeURIComponent(c.cuenta_nombre || '')}` + (_linkTercId ? `&tercero_id=${_linkTercId}&tercero_nombre=${encodeURIComponent(_linkTercNom || '')}` : '');
       return `
         <tr class="hover:bg-gray-50/60 transition">
           <td class="p-2.5 text-center">
@@ -643,7 +647,7 @@ function tes_renderizarArbol() {
             <strong class="text-gray-900 block font-bold">${c.cuenta_codigo} - ${c.cuenta_nombre}</strong>
           </td>
           <td class="px-3 py-2.5 text-gray-700 font-semibold">${terceroNombre}</td>
-          <td class="px-3 py-2.5 text-right font-mono font-extrabold text-purple-900">$${Number(c.saldo).toLocaleString('es-CO', {minimumFractionDigits: 2})}</td>
+          <td class="px-3 py-2.5 text-right font-mono font-extrabold text-purple-900">$${Number(c.saldo).toLocaleString('es-CO', {minimumFractionDigits: 2})}<a href="${_movUrl}" target="_blank" class="block font-sans text-[10px] font-bold text-sky-600 hover:underline" title="Ver movimientos de esta cuenta">ver movimientos</a></td>
           <td class="px-3 py-2.5 text-right">
             <input type="text" id="tes-abono-${itemId}" data-item-id="${itemId}" data-cuenta-id="${c.cuenta_id}" data-tercero-id="${c.tercero_id || 0}" data-saldo="${c.saldo}"
                    oninput="tes_onInputAbono(this)" placeholder="0.00"
@@ -654,7 +658,6 @@ function tes_renderizarArbol() {
               <button type="button" onclick="tes_abono100Cuenta('${itemId}')" class="px-2 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 font-extrabold text-[10px] rounded-lg border border-purple-200 shadow-2xs">
                 100%
               </button>
-              <a href="${c.tercero_id ? `/auditor-documentos/${TesoreriaState.negocioId}?tercero_id=${c.tercero_id}` : `/auditor-documentos/${TesoreriaState.negocioId}`}" target="_blank" class="text-[10px] font-bold text-sky-600 hover:underline">Auditar</a>
             </div>
           </td>
         </tr>

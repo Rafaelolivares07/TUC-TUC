@@ -970,16 +970,18 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
           desc_gen, 'causacion_recurrente', centro_utilidad_id))
 
     # Registrar en saldo_por_documentos si la cuenta o el tercero aplican
+    # fecha_hora = vencimiento de la cuota (record dias corridos), no el hoy
     if tercero_id and cta_cred and not es_banco:
+        _fh_gf = _datetime.datetime(hoy.year, hoy.month, hoy.day, 8, 0, 0)
         conn.execute("""
             INSERT INTO saldo_por_documentos
                 (negocio_id, tercero_id, cuenta_id, tipo_documento, numero_documento,
                  monto_original, saldo, usuario_id, fecha_hora, tipo_documento_id, notas)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (negocio_id, tercero_id, cuenta_id, tipo_documento, numero_documento)
             DO UPDATE SET saldo = saldo_por_documentos.saldo + EXCLUDED.saldo, updated_at = NOW()
         """, (negocio_id, tercero_id, cta_cred['id'], tipo_doc_codigo, str(num_doc),
-              monto, monto, 1, td_row['id'] if td_row else None, concepto))
+              monto, monto, 1, _fh_gf, td_row['id'] if td_row else None, concepto))
 
     return new_comp_id
 

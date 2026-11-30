@@ -7459,10 +7459,16 @@ def api_tesoreria_cxp_global(negocio_id):
             HAVING SUM(CASE WHEN m.tipo IN ('credito','C') THEN m.monto ELSE -m.monto END) > 0.01
             ORDER BY c.codigo ASC, tercero_nombre ASC
         """, (negocio_id,)).fetchall()
+        # Banderas PUC: sin terceros -> total por cuenta; con terceros -> por tercero
+        flag_rows = conn.execute("SELECT id, COALESCE(maneja_terceros, false) AS mt FROM cuentas_puc WHERE codigo LIKE '2%%'").fetchall()
+        flag_terc = {r['id']: bool(r['mt']) for r in flag_rows}
         cuentas = []
+        acum_cuenta = {}
         for c in lib_rows:
             rem = max(0.0, float(c['saldo_libros']) - docs_por_clave.get((c['cuenta_id'], c['tercero_id']), 0.0))
-            if rem > 0.01:
+            if rem <= 0.01:
+                continue
+            if flag_terc.get(c['cuenta_id']):
                 total += rem
                 cuentas.append({
                     'cuenta_id': c['cuenta_id'],
@@ -7472,6 +7478,21 @@ def api_tesoreria_cxp_global(negocio_id):
                     'tercero_nombre': c['tercero_nombre'],
                     'saldo': round(rem, 2)
                 })
+            else:
+                a = acum_cuenta.setdefault(c['cuenta_id'], {'codigo': c['cuenta_codigo'], 'nombre': c['cuenta_nombre'], 'rem': 0.0})
+                a['rem'] += rem
+        for cid, a in acum_cuenta.items():
+            if a['rem'] > 0.01:
+                total += a['rem']
+                cuentas.append({
+                    'cuenta_id': cid,
+                    'cuenta_codigo': a['codigo'],
+                    'cuenta_nombre': a['nombre'],
+                    'tercero_id': None,
+                    'tercero_nombre': 'Saldo General',
+                    'saldo': round(a['rem'], 2)
+                })
+        cuentas.sort(key=lambda r: (r['cuenta_codigo'], r['tercero_nombre'] or ''))
         conn.close()
         return jsonify({'ok': True, 'documentos': documentos, 'cuentas': cuentas,
                         'total_pasivo': round(total, 2),

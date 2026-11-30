@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mi Botiquín — TucTuc</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+.tab-off { background: #e5e7eb; color: #374151; }
+.tab-on { background: #166534; color: #fff; }
+.fila-baja { border-left: 6px solid #dc2626; }
+</style>
+</head>
+<body class="bg-stone-100 text-stone-900">
+<div class="max-w-2xl mx-auto p-3 flex flex-col gap-3">
+
+  <h1 class="text-2xl font-extrabold">💊 Mi Botiquín</h1>
+  <div id="aviso-sesion" class="hidden bg-amber-100 border border-amber-400 rounded p-3">
+    Entra a TucTuc primero para ver tu botiquín.
+  </div>
+
+  <div class="flex gap-2 items-center">
+    <select id="sel-pastillero" class="border rounded p-2 flex-1" title="Botiquín activo"></select>
+    <button id="btn-nuevo" class="bg-stone-700 text-white rounded px-3 py-2">+ Nuevo</button>
+    <button id="btn-compartir" class="bg-stone-500 text-white rounded px-3 py-2" title="Compartir con un celular">Compartir</button>
+  </div>
+
+  <div id="caja-alertas" class="hidden bg-red-50 border border-red-400 rounded p-3"></div>
+
+  <div class="flex gap-2">
+    <button id="tab-botiquin" class="flex-1 rounded py-2 font-bold tab-on">Botiquín (guardados)</button>
+    <button id="tab-tratamiento" class="flex-1 rounded py-2 font-bold tab-off">Pastillero (tomando)</button>
+  </div>
+
+  <input id="filtro" class="border rounded p-2" placeholder="Filtrar por nombre…" autocomplete="off">
+
+  <div id="lista" class="flex flex-col gap-2"></div>
+
+  <details class="bg-white rounded border p-3">
+    <summary class="font-bold cursor-pointer">➕ Agregar medicamento</summary>
+    <div class="flex flex-col gap-2 mt-2">
+      <input id="f-nombre" class="border rounded p-2" placeholder="Nombre (ej: Losartán 50mg)">
+      <div class="flex gap-2">
+        <input id="f-cantidad" type="number" min="1" value="1" class="border rounded p-2 w-24">
+        <input id="f-unidad" value="pastillas" class="border rounded p-2 flex-1">
+      </div>
+      <div class="flex gap-2">
+        <select id="f-tipo" class="border rounded p-2 flex-1">
+          <option value="botiquin">Guardado (botiquín)</option>
+          <option value="tratamiento">Lo estoy tomando (pastillero)</option>
+        </select>
+        <input id="f-horas" type="number" min="1" value="8" title="Cada cuántas horas" class="border rounded p-2 w-24">
+      </div>
+      <button id="btn-agregar" class="bg-green-800 text-white rounded py-2 font-bold">Guardar</button>
+    </div>
+  </details>
+
+  <details class="bg-white rounded border p-3">
+    <summary class="font-bold cursor-pointer">⏰ Avisos por Telegram</summary>
+    <div class="text-sm mt-2 flex flex-col gap-2">
+      <p>1. Abre Telegram y dale <b>Empezar</b> a nuestro bot.<br>
+      2. Habla con <b>@userinfobot</b> y copia tu número.<br>
+      3. Pégalo aquí y guarda:</p>
+      <div class="flex gap-2">
+        <input id="f-chat" inputmode="numeric" class="border rounded p-2 flex-1" placeholder="Tu número de Telegram">
+        <button id="btn-vincular" class="bg-green-800 text-white rounded px-3 py-2">Guardar</button>
+      </div>
+    </div>
+  </details>
+
+  <div id="estado" class="text-sm text-stone-600 min-h-[1.5rem]"></div>
+</div>
+
+<script>
+"use strict";
+var tab = "botiquin";
+var datos = [];
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function msg(t) { document.getElementById("estado").textContent = t || ""; }
+function api(url, opt) {
+  opt = opt || {};
+  opt.headers = { "Content-Type": "application/json" };
+  return fetch(url, opt).then(function (r) {
+    if (r.status === 401) {
+      document.getElementById("aviso-sesion").classList.remove("hidden");
+      throw new Error("sesion");
+    }
+    return r.json();
+  });
+}
+
+function cargarTodo() {
+  msg("Cargando…");
+  api("/api/pastilleros/mis-pastilleros").then(function (d) {
+    var sel = document.getElementById("sel-pastillero");
+    sel.innerHTML = "";
+    (d.pastilleros || []).forEach(function (p) {
+      var o = document.createElement("option");
+      o.value = p.id; o.textContent = p.nombre + (p.tipo === "invitado" ? " (invitación)" : "");
+      if (p.activo) o.selected = true;
+      sel.appendChild(o);
+    });
+    return api("/api/pastillero/alertas");
+  }).then(function (d) {
+    var caja = document.getElementById("caja-alertas");
+    if ((d.alertas || []).length) {
+      caja.classList.remove("hidden");
+      caja.innerHTML = "<b>⚠️ Reponer:</b><br>" + d.alertas.map(function (a) {
+        return "• " + esc(a.nombre) + " — " + esc(a.mensaje);
+      }).join("<br>");
+    } else { caja.classList.add("hidden"); caja.innerHTML = ""; }
+    return cargarLista();
+  }).catch(function (e) { if (e.message !== "sesion") msg("Error: " + e.message); });
+}
+
+function cargarLista() {
+  return api("/api/pastillero?tipo=" + tab + "&orden=alfabetico").then(function (d) {
+    datos = d.medicamentos || [];
+    pintar();
+    msg(datos.length + " en " + (tab === "botiquin" ? "botiquín" : "pastillero"));
+  });
+}
+
+function pintar() {
+  var q = document.getElementById("filtro").value.toLowerCase();
+  var html = "";
+  datos.forEach(function (m) {
+    if (q && String(m.nombre || "").toLowerCase().indexOf(q) < 0) return;
+    var baja = (m.cantidad || 0) <= 3;
+    var rec = m.recordatorio_activo
+      ? '<span class="text-green-700 font-bold">⏰ ON cada ' + esc(m.horas_entre_tomas) + 'h</span>'
+      : '<span class="text-stone-400">⏰ off</span>';
+    html += '<div class="bg-white rounded border p-3' + (baja ? " fila-baja" : "") + '">' +
+      '<div class="font-bold">' + esc(m.nombre) + '</div>' +
+      '<div class="text-sm">Quedan: <b>' + esc(m.cantidad) + ' ' + esc(m.unidad) + '</b> · ' + rec + '</div>' +
+      '<div class="flex gap-2 mt-2 flex-wrap">' +
+      '<button class="bg-green-700 text-white rounded px-3 py-1" data-acc="tomar" data-id="' + m.id + '">Ya tomé</button>' +
+      '<button class="bg-stone-600 text-white rounded px-3 py-1" data-acc="sumar" data-id="' + m.id + '">+ Sumar</button>' +
+      '<button class="bg-amber-600 text-white rounded px-3 py-1" data-acc="rec" data-id="' + m.id + '">' + (m.recordatorio_activo ? "⏰ Off" : "⏰ On") + '</button>' +
+      '</div>' +
+      '<div class="mt-2 hidden" id="cfg-' + m.id + '">' +
+      '<div class="flex gap-2">' +
+      '<select id="h-' + m.id + '" class="border rounded p-1">' +
+      [4, 6, 8, 12, 24].map(function (h) {
+        return '<option value="' + h + '"' + (m.horas_entre_tomas === h ? " selected" : "") + ">cada " + h + "h</option>";
+      }).join("") + '</select>' +
+      '<input id="p-' + m.id + '" type="datetime-local" class="border rounded p-1 flex-1">' +
+      '<button class="bg-green-800 text-white rounded px-3" data-acc="rec-ok" data-id="' + m.id + '">OK</button>' +
+      '</div></div></div>';
+  });
+  document.getElementById("lista").innerHTML = html || '<div class="text-stone-500">Nada aquí todavía.</div>';
+}
+
+document.getElementById("lista").addEventListener("click", function (e) {
+  var b = e.target.closest("button[data-acc]");
+  if (!b) return;
+  var id = b.getAttribute("data-id"), acc = b.getAttribute("data-acc");
+  if (acc === "tomar") {
+    api("/api/pastillero/" + id + "/tomar", { method: "POST", body: "{}" }).then(function (d) {
+      msg(d.alerta ? "⚠️ Quedan " + d.quedan + " — ¡a reponer!" : "Quedan " + d.quedan);
+      cargarLista();
+    });
+  } else if (acc === "sumar") {
+    var n = prompt("¿Cuántas sumas?", "10");
+    if (n == null) return;
+    api("/api/pastillero/" + id + "/sumar", { method: "POST", body: JSON.stringify({ cantidad: n }) }).then(function (d) {
+      msg(d.ok ? "Ahora quedan " + d.quedan : d.error);
+      cargarLista();
+    });
+  } else if (acc === "rec") {
+    var box = document.getElementById("cfg-" + id);
+    var m = datos.filter(function (x) { return String(x.id) === String(id); })[0] || {};
+    if (m.recordatorio_activo) {
+      api("/api/pastillero/" + id + "/desactivar-recordatorio", { method: "POST", body: "{}" }).then(cargarLista);
+    } else { box.classList.toggle("hidden"); }
+  } else if (acc === "rec-ok") {
+    var h = document.getElementById("h-" + id).value;
+    var p = document.getElementById("p-" + id).value;
+    if (!p) { msg("Elige fecha y hora de la próxima toma"); return; }
+    api("/api/pastillero/" + id + "/activar-recordatorio", {
+      method: "POST", body: JSON.stringify({ horas_entre_tomas: parseInt(h, 10), proxima_toma: p })
+    }).then(function (d) { msg(d.ok ? d.mensaje : d.error); cargarLista(); });
+  }
+});
+
+function setTab(t) {
+  tab = t;
+  document.getElementById("tab-botiquin").className = "flex-1 rounded py-2 font-bold " + (t === "botiquin" ? "tab-on" : "tab-off");
+  document.getElementById("tab-tratamiento").className = "flex-1 rounded py-2 font-bold " + (t === "tratamiento" ? "tab-on" : "tab-off");
+  cargarLista();
+}
+document.getElementById("tab-botiquin").addEventListener("click", function () { setTab("botiquin"); });
+document.getElementById("tab-tratamiento").addEventListener("click", function () { setTab("tratamiento"); });
+document.getElementById("filtro").addEventListener("input", pintar);
+
+document.getElementById("btn-agregar").addEventListener("click", function () {
+  var nombre = document.getElementById("f-nombre").value.trim();
+  if (!nombre) { msg("Ponle nombre al medicamento"); return; }
+  api("/api/pastillero/agregar", { method: "POST", body: JSON.stringify({
+    nombre: nombre,
+    cantidad: parseFloat(document.getElementById("f-cantidad").value) || 1,
+    unidad: document.getElementById("f-unidad").value || "pastillas",
+    tipo_medicamento: document.getElementById("f-tipo").value,
+    horas_entre_tomas: parseInt(document.getElementById("f-horas").value, 10) || 8
+  })}).then(function (d) {
+    msg(d.ok ? "Guardado" : d.error);
+    if (d.ok) { document.getElementById("f-nombre").value = ""; cargarTodo(); }
+  });
+});
+
+document.getElementById("btn-vincular").addEventListener("click", function () {
+  var chat = document.getElementById("f-chat").value.trim();
+  api("/api/pastillero/vincular-telegram", { method: "POST", body: JSON.stringify({ chat_id: chat }) })
+    .then(function (d) { msg(d.ok ? "Telegram vinculado ✓" : d.error); });
+});
+
+document.getElementById("sel-pastillero").addEventListener("change", function (e) {
+  api("/api/pastilleros/cambiar-activo", { method: "POST", body: JSON.stringify({ pastillero_id: parseInt(e.target.value, 10) }) })
+    .then(cargarTodo);
+});
+document.getElementById("btn-nuevo").addEventListener("click", function () {
+  var n = prompt("Nombre del botiquín:", "Mi botiquín");
+  if (!n) return;
+  api("/api/pastilleros/crear", { method: "POST", body: JSON.stringify({ nombre: n }) }).then(cargarTodo);
+});
+document.getElementById("btn-compartir").addEventListener("click", function () {
+  var t = prompt("Celular con quien lo compartes:", "");
+  if (!t) return;
+  var pid = parseInt(document.getElementById("sel-pastillero").value, 10);
+  api("/api/pastilleros/compartir", { method: "POST", body: JSON.stringify({ pastillero_id: pid, telefono: t }) })
+    .then(function (d) { msg(d.ok ? "Invitación enviada" : d.error); });
+});
+
+cargarTodo();
+</script>
+</body>
+</html>

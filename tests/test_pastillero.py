@@ -76,7 +76,7 @@ from flask import Flask
 app = Flask(__name__)
 app.register_blueprint(pt.bp)
 reglas = {(r.rule, tuple(sorted(r.methods - {"HEAD", "OPTIONS"}))) for r in app.url_map.iter_rules()
-          if r.rule.startswith("/api/pastiller")}
+          if r.rule.startswith("/api/pastiller") or r.rule in ("/botiquin", "/pastillero")}
 esperadas = {
     ("/api/pastillero", ("GET",)),
     ("/api/pastillero/agregar", ("POST",)),
@@ -93,8 +93,11 @@ esperadas = {
     ("/api/pastilleros/responder-invitacion", ("POST",)),
     ("/api/pastillero/confirmar/<token>", ("GET",)),
     ("/api/pastillero/vincular-telegram", ("POST",)),
+    ("/api/pastillero/<int:mid>/sumar", ("POST",)),
+    ("/botiquin", ("GET",)),
+    ("/pastillero", ("GET",)),
 }
-check("15 rutas pastillero", reglas == esperadas)
+check("18 rutas pastillero", reglas == esperadas)
 
 with open(os.path.join(ROOT, "app", "asegurar.py"), encoding="utf-8") as f:
     check("precalentar incluye pastillero", "('pastillero', '_asegurar_tablas')" in f.read())
@@ -176,6 +179,19 @@ fc2 = _FakeConn([], token="")
 check("sin token no envia", pt._procesar_vencidos(fc2, enviar=lambda *a: True) == (0, 0))
 fc3 = _FakeConn(venc)
 check("fallo envio cuenta", pt._procesar_vencidos(fc3, enviar=lambda *a: False) == (0, 1))
+
+check("filtro botiquin", pt._where_tipo("botiquin") == "AND p.tipo_medicamento = 'botiquin'")
+check("filtro tratamiento", pt._where_tipo("tratamiento") == "AND p.tipo_medicamento = 'tratamiento'")
+check("filtro vacio/malo", pt._where_tipo("") == "" and pt._where_tipo("x") == "")
+
+with open(os.path.join(ROOT, "templates", "botiquin.html"), encoding="utf-8") as f:
+    tpl = f.read()
+check("tpl titulo", "Mi Botiquín" in tpl)
+check("tpl pestanas", "tab-botiquin" in tpl and "tab-tratamiento" in tpl)
+check("tpl vincular", "vincular-telegram" in tpl and "userinfobot" in tpl)
+check("tpl escapa html", "function esc(" in tpl)
+check("tpl divs balanceados", tpl.count("<div") == tpl.count("</div>"))
+check("tpl sin anidado a-a", tpl.count("<a ") <= 1)
 
 with open(os.path.join(ROOT, "app", "scheduler.py"), encoding="utf-8") as f:
     sch = f.read()

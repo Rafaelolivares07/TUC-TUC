@@ -14,7 +14,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from flask import Blueprint, jsonify, request, session
+from flask import Blueprint, jsonify, redirect, render_template, request, session
 from itsdangerous import BadData, URLSafeTimedSerializer
 
 bp = Blueprint("pastillero", __name__)
@@ -125,6 +125,15 @@ _SIN = "aeiouunAEIOUUN"
 def _norm(s):
     return "".join(_SIN[_ACENTOS.index(c)] if c in _ACENTOS else c.lower()
                    for c in (s or ""))
+
+
+def _where_tipo(tipo):
+    """Pura: filtro SQL por Botiquín (stock) o Pastillero (tratamiento)."""
+    if tipo == "tratamiento":
+        return "AND p.tipo_medicamento = 'tratamiento'"
+    if tipo == "botiquin":
+        return "AND p.tipo_medicamento = 'botiquin'"
+    return ""
 
 
 def _order_by(orden):
@@ -466,6 +475,7 @@ def api_pastillero_listar():
             return jsonify({"ok": True, "medicamentos": []})
         orden = request.args.get("orden", "recientes")
         filtros = _parse_sintomas(request.args.get("sintomas"))
+        filtro_tipo = _where_tipo((request.args.get("tipo") or "").strip().lower())
         where, params = "", [pid]
         if filtros:
             conds = []
@@ -484,7 +494,7 @@ def api_pastillero_listar():
                FROM pastillero_usuarios p
                LEFT JOIN "MEDICAMENTO_SINTOMA" ms ON ms.medicamento_id = p.medicamento_id
                LEFT JOIN "SINTOMAS" s ON s.id = ms.sintoma_id
-              WHERE p.pastillero_id = %s """ + where + """
+              WHERE p.pastillero_id = %s """ + where + " " + filtro_tipo + """
               GROUP BY p.id """ + _order_by(orden), tuple(params)).fetchall()
         out = []
         for m in _jsonable(meds):
@@ -540,6 +550,48 @@ def api_pastillero_agregar():
              data.get("fecha_inicio_tratamiento"), data.get("fecha_fin_tratamiento"))).fetchone()
         conn.commit()
         return jsonify({"ok": True, "id": f["id"]})
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@bp.get("/botiquin")
+def pagina_botiquin():
+    return render_template("botiquin.html")
+
+
+@bp.get("/pastillero")
+def pagina_pastillero_alias():
+    return redirect("/botiquin")
+
+
+@bp.post("/api/pastillero/<int:mid>/sumar")
+def api_pastillero_sumar(mid):
+    """Agrega existencias al botiquín (compra/reposición)."""
+    from ..db import get_db_connection
+    data = request.get_json() or {}
+    conn = get_db_connection()
+    try:
+        tid = _tercero_sesion(conn)
+        if not tid:
+            return jsonify({"ok": False, "error": "No autenticado"}), 401
+        pid = _pastillero_activo(conn, tid)
+        if not pid or not _med_del_activo(conn, tid, pid, mid):
+            return jsonify({"ok": False, "error": "no encontrado"}), 404
+        try:
+            mas = float(data.get("cantidad", 0))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "cantidad invalida"}), 400
+        if mas <= 0:
+            return jsonify({"ok": False, "error": "cantidad debe ser positiva"}), 400
+        f = conn.execute(
+            """UPDATE pastillero_usuarios SET cantidad = COALESCE(cantidad, 0) + %s,
+               fecha_actualizado = NOW() WHERE id = %s RETURNING cantidad""",
+            (mas, mid)).fetchone()
+        conn.commit()
+        return jsonify({"ok": True, "quedan": float(f["cantidad"])})
     finally:
         try:
             conn.close()

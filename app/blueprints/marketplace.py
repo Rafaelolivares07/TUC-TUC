@@ -1383,6 +1383,30 @@ def _recordar_promotor(respuesta, nombre, telefono, promotor_id):
     return respuesta
 
 
+def _promotor_por_sesion(conn):
+    """Tercero particular de la sesion TucTuc, si la hay (admin, cliente, SU...)."""
+    try:
+        usuario = usuario_sesion()
+    except Exception:
+        return None
+    if not usuario:
+        return None
+    fila = conn.execute(
+        """SELECT id, nombre, telefono FROM terceros WHERE id=%s
+             AND es_empresa IS NOT TRUE AND COALESCE(tipo_tercero,'') <> 'negocio'""",
+        (usuario["id"],)).fetchone()
+    if not fila:
+        return None
+    return {"promotor_id": fila["id"], "nombre": fila["nombre"] or usuario["nombre"],
+            "telefono": fila["telefono"] or ""}
+
+
+def _sesion_con_candidatos():
+    if type(session.get("chat_tercero_id")) is int and session["chat_tercero_id"] > 0:
+        return True
+    return session.get("rol") != "Administrador" and type(session.get("usuario_id")) is int and session["usuario_id"] > 0
+
+
 def _ganas_promotor(precio, comision_pct, parte_pct):
     try:
         ganas = (Decimal(str(precio)) * Decimal(str(comision_pct)) / 100
@@ -1432,6 +1456,12 @@ def registrar_promotor():
 def catalogo_promotor():
     comercial.asegurar_comisiones()
     promotor = datos_promotor()
+    vincular = None
+    if not promotor and _sesion_con_candidatos():
+        with get_db_connection() as conn_sesion:
+            vincular = _promotor_por_sesion(conn_sesion)
+        if vincular:
+            promotor = vincular
     try:
         pagina = max(1, min(100, int(request.args.get("pagina", 1))))
     except (TypeError, ValueError):
@@ -1456,6 +1486,8 @@ def catalogo_promotor():
     respuesta = make_response(render_template("catalogo_promotor.html", ofertas=ofertas,
                                               promotor=promotor, pagina=pagina, hay_mas=len(filas) == LIMITE,
                                               token=token))
+    if vincular:
+        _recordar_promotor(respuesta, vincular["nombre"], vincular["telefono"], vincular["promotor_id"])
     respuesta.headers["Cache-Control"] = "private, no-store"
     return respuesta
 
@@ -1466,6 +1498,14 @@ def enlace_promotor():
     if not isinstance(data, dict):
         return jsonify(ok=False, error="Envía la oferta."), 400
     promotor = datos_promotor()
+    vincular = None
+    if not promotor and _sesion_con_candidatos():
+        conn_sesion = get_db_connection()
+        try:
+            vincular = _promotor_por_sesion(conn_sesion)
+        finally:
+            conn_sesion.close()
+        promotor = vincular
     if not promotor:
         return jsonify(ok=False, error="Regístrate con tu nombre y celular para vender."), 401
     try:
@@ -1502,12 +1542,21 @@ def enlace_promotor():
     finally:
         conn.close()
     url = "https://tuc-tuc.co" + url_for("marketplace.portada", campana=codigo)
-    return jsonify(ok=True, url=url, nuevo=nuevo)
+    respuesta = jsonify(ok=True, url=url, nuevo=nuevo)
+    if vincular:
+        _recordar_promotor(respuesta, vincular["nombre"], vincular["telefono"], vincular["promotor_id"])
+    return respuesta
 
 
 @bp.get("/catalogo/mis-ventas")
 def mis_ventas_promotor():
     promotor = datos_promotor()
+    vincular = None
+    if not promotor and _sesion_con_candidatos():
+        with get_db_connection() as conn_sesion:
+            vincular = _promotor_por_sesion(conn_sesion)
+        if vincular:
+            promotor = vincular
     if not promotor:
         return redirect(url_for("marketplace.catalogo_promotor"))
     with get_db_connection() as conn:
@@ -1533,6 +1582,8 @@ def mis_ventas_promotor():
     respuesta = make_response(render_template("catalogo_mis_ventas.html", promotor=promotor,
                                               enlaces=filas, ganado_fmt=_precio_visible(total["ganado"]),
                                               ventas=total["ventas"]))
+    if vincular:
+        _recordar_promotor(respuesta, vincular["nombre"], vincular["telefono"], vincular["promotor_id"])
     respuesta.headers["Cache-Control"] = "private, no-store"
     return respuesta
 

@@ -24,6 +24,8 @@ class Registro:
         self.ofertas = []
         self.enlaces = []
         self.total = {"ganado": Decimal("0"), "ventas": 0}
+        self.sesion = None
+        self.fila_sesion = None
 
     def execute(self, sql, params=()):
         self.sql.append((sql, params))
@@ -32,6 +34,10 @@ class Registro:
 
     def fetchone(self):
         s = self._u
+        if "direccion FROM terceros" in s:
+            return self.sesion
+        if "SELECT id, nombre, telefono FROM terceros" in s:
+            return self.fila_sesion
         if "INSERT INTO terceros" in s:
             return {"id": self.nuevo_id, "nombre": "Nuevo"}
         if "telefono IN" in s:
@@ -247,6 +253,50 @@ class CatalogoTest(unittest.TestCase):
     def test_ganas_calculo(self):
         self.assertEqual(marketplace._ganas_promotor(100000, 20, 80), "$16.000")
         self.assertEqual(marketplace._ganas_promotor("mal", 20, 80), "")
+
+    def _con_sesion(self, tercero_id=38):
+        with self.client.session_transaction() as sesion:
+            sesion["chat_tercero_id"] = tercero_id
+
+    def test_sesion_reconoce_usuario_preexistente(self):
+        conn = Registro()
+        conn.ofertas = [_oferta_row()]
+        conn.sesion = {"id": 38, "nombre": "Rafa", "telefono": "3175718658", "direccion": ""}
+        conn.fila_sesion = {"id": 38, "nombre": "Rafa", "telefono": "3175718658"}
+        self._con_sesion(38)
+        with patch.object(marketplace, "get_db_connection", return_value=conn):
+            r = self.client.get("/catalogo")
+        html = r.get_data(as_text=True)
+        self.assertIn("Hola Rafa", html)
+        self.assertIn("Mis ventas", html)
+        self.assertIn(marketplace.PROMOTOR + "=", ";".join(r.headers.getlist("Set-Cookie")))
+        self.assertFalse(any("INSERT INTO terceros" in s for s, _ in conn.sql))
+
+    def test_sesion_negocio_no_vincula(self):
+        conn = Registro()
+        conn.ofertas = [_oferta_row()]
+        conn.sesion = {"id": 100, "nombre": "Tienda", "telefono": "", "direccion": ""}
+        conn.fila_sesion = None
+        self._con_sesion(100)
+        with patch.object(marketplace, "get_db_connection", return_value=conn):
+            r = self.client.get("/catalogo")
+        html = r.get_data(as_text=True)
+        self.assertIn("Quiero vender", html)
+        self.assertNotIn(marketplace.PROMOTOR + "=", ";".join(r.headers.getlist("Set-Cookie")))
+
+    def test_mis_ventas_via_sesion(self):
+        conn = Registro()
+        conn.sesion = {"id": 38, "nombre": "Rafa", "telefono": "3175718658", "direccion": ""}
+        conn.fila_sesion = {"id": 38, "nombre": "Rafa", "telefono": "3175718658"}
+        conn.enlaces = [{"codigo": "S" * 24, "activa": True, "creada_en": "2026-11-30",
+                         "producto": "Cable USB-C", "negocio": "Tienda Prueba",
+                         "ventas": 1, "ganado": Decimal("16000")}]
+        conn.total = {"ganado": Decimal("16000"), "ventas": 1}
+        self._con_sesion(38)
+        with patch.object(marketplace, "get_db_connection", return_value=conn):
+            r = self.client.get("/catalogo/mis-ventas")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Hola Rafa", r.get_data(as_text=True))
 
 
 def _db_url():

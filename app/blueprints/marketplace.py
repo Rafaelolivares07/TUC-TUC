@@ -33,7 +33,16 @@ VIGENCIA_PROMOTOR = 90 * 24 * 60 * 60
 VIGENCIA_CATALOGO = 2 * 60 * 60
 CATEGORIAS = {"": "Todo", "restaurantes": "Comida y bebidas",
               "productos": "Productos", "servicios": "Servicios",
-              "medicamentos": "Medicamentos"}
+              "medicamentos": "Medicamentos", "tecnologia": "Tecnología"}
+# Lista curada (canon) de lo que vive bajo Tecnología. Toda entrada debe estar
+# sembrada en marketplace_categorias_canon (pin test_lista_tech_sembras_y_sql).
+_TECNOLOGIA_CANON = frozenset({
+    "tecnologia", "accesorio para celular", "celular", "computador", "portatil",
+    "tablet", "audio", "video", "consola", "videojuego", "drone",
+    "inversor solar", "panel solar", "bateria solar", "monitoreo y control",
+    "accesorio y proteccion", "dispositivo tecnologico",
+})
+_TECNOLOGIA_SQL = ", ".join("'%s'" % c for c in sorted(_TECNOLOGIA_CANON))
 LIMITE = 24
 METODO_CONTRAENTREGA = "contraentrega"
 
@@ -70,7 +79,7 @@ _PUBLICACIONES_APROBADAS = """
 _NOMBRE_OFERTANTE = """CASE WHEN s.contacto_aprobado OR ofertante.icono_marketplace IS NOT NULL
                             THEN s.nombre END"""
 _ORIGEN_PUBLICACION = f"COALESCE({_NOMBRE_OFERTANTE}, 'Publicación particular')"
-_AMBITO_PRODUCTO = f"CASE WHEN p.medicamento_id IS NOT NULL THEN 'medicamentos' WHEN {TIPO_OFERTA_SQL} = 'servicio' THEN 'servicios' ELSE 'productos' END"
+_AMBITO_PRODUCTO = f"CASE WHEN p.medicamento_id IS NOT NULL THEN 'medicamentos' WHEN {TIPO_OFERTA_SQL} = 'servicio' THEN 'servicios' WHEN tuctuc_canon(tuctuc_sing(p.categoria)) IN ({_TECNOLOGIA_SQL}) THEN 'tecnologia' ELSE 'productos' END"
 _AMBITO_CARTA = f"CASE WHEN {TIPO_OFERTA_SQL} = 'servicio' THEN 'servicios' ELSE 'restaurantes' END"
 
 
@@ -228,6 +237,32 @@ def _rubro_canon(conn, texto):
     return fila["canon"] if fila else base
 
 
+def _curaduria_ronda2(conn):
+    # Migración idempotente ronda 2 (entrevista 2026-12-01): renombres por id +
+    # valor anterior; si ya corrió, toca cero filas. Corre una vez por worker.
+    conn.execute("UPDATE productos SET categoria='Prendas para motociclistas' WHERE id=371 AND categoria='Personal'")
+    conn.execute("UPDATE productos SET categoria='Accesorios para celular' WHERE id=373 AND categoria='Productos'")
+    conn.execute("UPDATE productos SET categoria='Dotaciones para restaurantes' WHERE id IN (368,369,370) AND categoria='Restaurantes'")
+    conn.execute("UPDATE productos SET nombre='moon night' WHERE id=157 AND nombre='moon nigth'")
+    conn.commit()
+
+
+def _sugerencia_categoria(conn, texto):
+    # Sugerir-confirmar sin bloquear: exacta -> usar etiqueta; variante (más
+    # palabras bajo un canon) -> confirmar una vez; nueva -> libre.
+    base = _singularizar(texto)
+    if not base:
+        return {"match": "vacia", "norm": ""}
+    filas = conn.execute("SELECT norm, canon, etiqueta FROM marketplace_categorias_canon").fetchall()
+    for f in filas:
+        if f["norm"] == base:
+            return {"match": "exacta", "norm": base, "canon": f["canon"], "etiqueta": f["etiqueta"]}
+    for f in sorted(filas, key=lambda r: -len(r["canon"])):
+        if base.startswith(f["canon"] + " "):
+            return {"match": "variante", "norm": base, "canon": f["canon"], "etiqueta": f["etiqueta"]}
+    return {"match": "nueva", "norm": base}
+
+
 _CATEGORIA_BUSQUEDA = """
     btrim(regexp_replace(COALESCE(p.categoria, ''),
           '^[[:space:]]*[0-9]+[.)-][[:space:]]*', ''))
@@ -351,7 +386,34 @@ $$""")
     $$""")
     conn.execute("""INSERT INTO marketplace_categorias_canon(norm, canon, etiqueta) VALUES 
       ('burger', 'hamburguesa', 'Hamburguesas'),
-      ('hamburguesa', 'hamburguesa', 'Hamburguesas')
+      ('hamburguesa', 'hamburguesa', 'Hamburguesas'),
+      ('tecnologia', 'tecnologia', 'Tecnología'),
+      ('accesorio para celular', 'accesorio para celular', 'Accesorios para celular'),
+      ('accesorio celular', 'accesorio para celular', 'Accesorios para celular'),
+      ('celulare', 'celular', 'Celulares'),
+      ('celular', 'celular', 'Celulares'),
+      ('telefono', 'celular', 'Celulares'),
+      ('telefono celular', 'celular', 'Celulares'),
+      ('computadore', 'computador', 'Computadores'),
+      ('computador', 'computador', 'Computadores'),
+      ('computadora', 'computador', 'Computadores'),
+      ('portatile', 'portatil', 'Portátiles'),
+      ('portatil', 'portatil', 'Portátiles'),
+      ('laptop', 'portatil', 'Portátiles'),
+      ('tablet', 'tablet', 'Tablets'),
+      ('tableta', 'tablet', 'Tablets'),
+      ('audio', 'audio', 'Audio'),
+      ('video', 'video', 'Video'),
+      ('consola', 'consola', 'Consolas'),
+      ('videojuego', 'videojuego', 'Videojuegos'),
+      ('drone', 'drone', 'Drones'),
+      ('dron', 'drone', 'Drones'),
+      ('inversore solare', 'inversor solar', 'Inversores solares'),
+      ('panele solare', 'panel solar', 'Paneles solares'),
+      ('bateria solare', 'bateria solar', 'Baterías solares'),
+      ('monitoreo y control', 'monitoreo y control', 'Monitoreo y control'),
+      ('accesorio y proteccione', 'accesorio y proteccion', 'Accesorios y protecciones'),
+      ('dispositivo tecnologico', 'dispositivo tecnologico', 'Dispositivos tecnológicos')
       ON CONFLICT (norm) DO UPDATE SET canon = EXCLUDED.canon, etiqueta = EXCLUDED.etiqueta""")
     conn.execute("""CREATE OR REPLACE FUNCTION tuctuc_sing(text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
 DECLARE
@@ -368,6 +430,7 @@ BEGIN
   END LOOP;
   RETURN r;
 END $$""")
+    asegurar_una_vez("marketplace.curaduria.ronda2", lambda: _curaduria_ronda2(conn))
 
 
 _CONSULTAS_FOTO = {
@@ -1585,6 +1648,16 @@ def registrar_promotor():
         conn.close()
     return _recordar_promotor(jsonify(ok=True, promotor_id=tercero["id"], nombre=tercero["nombre"]),
                               tercero["nombre"], telefono, tercero["id"])
+
+
+@bp.get("/api/marketplace/categoria-sugerencia")
+def sugerencia_categoria():
+    conn = _conexion_publicaciones()
+    try:
+        asegurar_busqueda(conn)
+        return jsonify(ok=True, **_sugerencia_categoria(conn, _texto(request.args.get("q"), 100)))
+    finally:
+        conn.close()
 
 
 @bp.get("/catalogo")

@@ -225,6 +225,7 @@
                     </button>
                 </div>
                 <div id="tipo-grupo-prev" class="hidden text-[11px] text-gray-500"></div>
+                <div id="tipo-canon-prev" class="hidden text-[11px] text-gray-500"></div>
                 <textarea id="cat-descripcion" placeholder="Descripción opcional (ingredientes, acompañamientos...)" rows="2"
                     class="border rounded-lg px-3 py-2 text-sm w-full resize-none mt-2 text-gray-600" maxlength="300"></textarea>
             </div>
@@ -1567,6 +1568,59 @@ async function vistaPreviaGrupoRest(categoria) {
   });
 })();
 
+// Sugerencia canon Tuc-Tuc (sugerir-confirmar; lo nuevo pasa, la variante pide un clic)
+let _canonTimerR = null, _canonConfirmadoR = '';
+async function vistaPreviaCanonRest(categoria) {
+  const el = document.getElementById('tipo-canon-prev');
+  if (!el) return null;
+  categoria = (categoria || '').trim();
+  if (categoria.length < 2) { el.innerHTML = ''; el.classList.add('hidden'); return null; }
+  try {
+    const r = await fetch('/api/marketplace/categoria-sugerencia?q=' + encodeURIComponent(categoria));
+    const d = await r.json();
+    if (!d.ok) { el.classList.add('hidden'); return null; }
+    if (d.match === 'exacta' && d.etiqueta.toLowerCase() !== categoria.toLowerCase()) {
+      el.innerHTML = 'Ya existe: <b></b> <button type="button" class="text-indigo-600 font-bold underline">Usar</button>';
+      el.querySelector('b').textContent = d.etiqueta;
+      el.querySelector('button').onclick = () => {
+        document.getElementById('cat-tipo').value = d.etiqueta;
+        _canonConfirmadoR = d.etiqueta;
+        vistaPreviaGrupoRest(d.etiqueta);
+        vistaPreviaCanonRest(d.etiqueta);
+      };
+      el.classList.remove('hidden');
+      return d;
+    }
+    if (d.match === 'variante' && _canonConfirmadoR !== categoria) {
+      el.innerHTML = 'Nueva (la agrupa <span></span>). <button type="button" class="text-indigo-600 font-bold underline">Crear igual</button>';
+      el.querySelector('span').textContent = d.etiqueta;
+      el.querySelector('button').onclick = () => { _canonConfirmadoR = categoria; el.classList.add('hidden'); };
+      el.classList.remove('hidden');
+      return d;
+    }
+    el.classList.add('hidden');
+    return d;
+  } catch(e) { el.classList.add('hidden'); return null; }
+}
+async function canonRestConfirmada(categoria) {
+  const d = await vistaPreviaCanonRest(categoria);
+  if (d && d.match === 'variante' && _canonConfirmadoR !== (categoria || '').trim()) {
+    toast('Confirma la categoría nueva (Crear igual) o usa la existente', false);
+    return false;
+  }
+  return true;
+}
+(function(){
+  const _inp = document.getElementById('cat-tipo');
+  if (_inp && !_inp.dataset.canonPrev) {
+    _inp.dataset.canonPrev = '1';
+    _inp.addEventListener('input', e => {
+      clearTimeout(_canonTimerR);
+      _canonTimerR = setTimeout(() => vistaPreviaCanonRest(e.target.value), 400);
+    });
+  }
+})();
+
 async function guardarOpcion() {
     const tipoEl = TIPO_REST === 'menu_dia'
         ? document.getElementById('cat-tipo-md')
@@ -1578,6 +1632,7 @@ async function guardarOpcion() {
     const comisionRaw = (document.getElementById('cat-comision') || {}).value;
     const comision = (comisionRaw === '' || comisionRaw == null) ? 10 : parseFloat(comisionRaw);
     if (!(comision >= 10) || comision >= 100) return toast('La comisión va de 10% a 99.99%', false);
+    if (TIPO_REST !== 'menu_dia' && tipo && !await canonRestConfirmada(tipo)) return;
     if (_guardandoOpcion) return;
 
     document.getElementById('autocomplete-dropdown').classList.add('hidden');

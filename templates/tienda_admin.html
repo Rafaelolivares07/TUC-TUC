@@ -179,6 +179,7 @@
                                placeholder="%" class="hidden border rounded-lg px-2 py-2 text-sm w-20">
                     </div>
                     <div id="cat-grupo-prev" class="hidden text-[11px] text-gray-500"></div>
+                    <div id="cat-canon-prev" class="hidden text-[11px] text-gray-500"></div>
                     <textarea id="cat-descripcion" placeholder="Descripción opcional (materiales, tallas disponibles, colores...)" rows="2"
                         class="border rounded-lg px-3 py-2 text-sm w-full resize-none text-gray-600" maxlength="300"></textarea>
                     <div class="flex items-center gap-3">
@@ -3388,6 +3389,59 @@ async function vistaPreviaGrupoTienda(categoria) {
   }
 })();
 
+// Sugerencia canon Tuc-Tuc (sugerir-confirmar; lo nuevo pasa, la variante pide un clic)
+let _canonTimerT = null, _canonConfirmadoT = '';
+async function vistaPreviaCanonTienda(categoria) {
+  const el = document.getElementById('cat-canon-prev');
+  if (!el) return null;
+  categoria = (categoria || '').trim();
+  if (categoria.length < 2) { el.innerHTML = ''; el.classList.add('hidden'); return null; }
+  try {
+    const r = await fetch('/api/marketplace/categoria-sugerencia?q=' + encodeURIComponent(categoria));
+    const d = await r.json();
+    if (!d.ok) { el.classList.add('hidden'); return null; }
+    if (d.match === 'exacta' && d.etiqueta.toLowerCase() !== categoria.toLowerCase()) {
+      el.innerHTML = 'Ya existe: <b></b> <button type="button" class="text-indigo-600 font-bold underline">Usar</button>';
+      el.querySelector('b').textContent = d.etiqueta;
+      el.querySelector('button').onclick = () => {
+        document.getElementById('cat-categoria-nueva').value = d.etiqueta;
+        _canonConfirmadoT = d.etiqueta;
+        vistaPreviaGrupoTienda(d.etiqueta);
+        vistaPreviaCanonTienda(d.etiqueta);
+      };
+      el.classList.remove('hidden');
+      return d;
+    }
+    if (d.match === 'variante' && _canonConfirmadoT !== categoria) {
+      el.innerHTML = 'Nueva (la agrupa <span></span>). <button type="button" class="text-indigo-600 font-bold underline">Crear igual</button>';
+      el.querySelector('span').textContent = d.etiqueta;
+      el.querySelector('button').onclick = () => { _canonConfirmadoT = categoria; el.classList.add('hidden'); };
+      el.classList.remove('hidden');
+      return d;
+    }
+    el.classList.add('hidden');
+    return d;
+  } catch(e) { el.classList.add('hidden'); return null; }
+}
+async function canonTiendaConfirmada(categoria) {
+  const d = await vistaPreviaCanonTienda(categoria);
+  if (d && d.match === 'variante' && _canonConfirmadoT !== (categoria || '').trim()) {
+    toast('Confirma la categoría nueva (Crear igual) o usa la existente', true);
+    return false;
+  }
+  return true;
+}
+(function(){
+  const _nueva = document.getElementById('cat-categoria-nueva');
+  if (_nueva && !_nueva.dataset.canonPrev) {
+    _nueva.dataset.canonPrev = '1';
+    _nueva.addEventListener('input', e => {
+      clearTimeout(_canonTimerT);
+      _canonTimerT = setTimeout(() => vistaPreviaCanonTienda(e.target.value), 400);
+    });
+  }
+})();
+
 async function guardarProducto() {
     const nombre = document.getElementById('cat-nombre').value.trim();
     const categoria = getCategoriaSeleccionada();
@@ -3397,6 +3451,7 @@ async function guardarProducto() {
     const comisionRaw = document.getElementById('cat-comision').value;
     const comision = comisionRaw === '' ? 10 : parseFloat(comisionRaw);
     if (!(comision >= 10) || comision >= 100) return toast('La comisión va de 10% a 99.99%', true);
+    if (document.getElementById('cat-categoria-sel').value === '__nueva__' && categoria && !await canonTiendaConfirmada(categoria)) return;
 
     try {
         const body = {

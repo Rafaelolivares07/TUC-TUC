@@ -134,9 +134,7 @@ WITH ofertas AS (
       {_PUBLICACIONES_APROBADAS} AND s.negocio_destino_id IS NULL
 ),
 norms AS (
-  SELECT categoria,
-         translate(lower(btrim(regexp_replace(categoria, '[^[:alnum:]_]+', ' ', 'g'))), '{_ACENTOS}', '{_SIN_ACENTOS}') AS norm,
-         ambito
+  SELECT categoria, tuctuc_sing(categoria) AS norm, ambito
     FROM ofertas
 )
 SELECT mode() WITHIN GROUP (ORDER BY categoria) AS categoria, COUNT(*) AS n, norm
@@ -162,7 +160,12 @@ SELECT b.*, c.comision_pct, c.parte_promotor_pct
   FROM base b
   JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa
  WHERE (%s = '' OR b.ambito = %s)
-   AND (%s = '' OR translate(lower(btrim(regexp_replace(b.categoria, '[^[:alnum:]_]+', ' ', 'g'))), '{_ACENTOS}', '{_SIN_ACENTOS}') = %s)
+   AND (%s = '' OR tuctuc_sing(b.categoria) = %s)
+   AND (%s = '' OR NOT EXISTS (
+     SELECT 1 FROM unnest(string_to_array(%s, ' ')) AS palabras(palabra)
+      WHERE NOT EXISTS (
+         SELECT 1 FROM unnest(string_to_array(tuctuc_sing(concat_ws(' ', b.nombre, b.categoria, b.negocio)), ' ')) AS pool(pp)
+          WHERE starts_with(pp, palabra))))
  ORDER BY b.negocio, b.nombre, b.tipo, b.id
  LIMIT %s OFFSET %s
 """
@@ -176,8 +179,7 @@ WITH base AS (
       {_PLATOS_PUBLICOS}
 ),
 norms AS (
-  SELECT b.categoria,
-         translate(lower(btrim(regexp_replace(b.categoria, '[^[:alnum:]_]+', ' ', 'g'))), '{_ACENTOS}', '{_SIN_ACENTOS}') AS norm
+  SELECT b.categoria, tuctuc_sing(b.categoria) AS norm
     FROM base b
     JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa
    WHERE (%s = '' OR b.ambito = %s)
@@ -192,6 +194,21 @@ SELECT mode() WITHIN GROUP (ORDER BY categoria) AS categoria, COUNT(*) AS n, nor
 
 def _normalizar_busqueda(texto):
     return " ".join(re.findall(r"\w+", texto.lower().translate(_TRADUCCION)))
+
+
+_SING_EXC = frozenset({'lunes', 'martes', 'miercoles', 'jueves', 'viernes',
+                       'sabado', 'domingo', 'estres', 'interes', 'tres', 'seis', 'diez'})
+
+
+def _singularizar(texto):
+    # Espejo Python de tuctuc_sing(text): misma regla, mismo resultado.
+    out = []
+    for w in _normalizar_busqueda(texto or '').split(' '):
+        if len(w) > 3 and w.endswith('s') and w not in _SING_EXC:
+            w = w[:-1]
+        if w:
+            out.append(w)
+    return ' '.join(out)
 
 
 _CATEGORIA_BUSQUEDA = """
@@ -237,7 +254,7 @@ WITH clin AS (
      WHERE NULLIF(categoria, '') IS NOT NULL
        AND lower(categoria) NOT IN ('carta', 'sin categoria', 'sin categoría')
        AND (%(ambito)s = '' OR ambito = %(ambito)s)
-     GROUP BY translate(lower(categoria), '{_ACENTOS}', '{_SIN_ACENTOS}')
+     GROUP BY tuctuc_sing(categoria)
     UNION ALL
     SELECT 'tiendas', t.id, t.nombre, 'Tienda', t.nombre, t.slug, NULL, 'productos', 2, NULL AS descripcion, NULL AS clinico
       FROM tiendas t
@@ -259,8 +276,7 @@ WITH clin AS (
       FROM fichas
      WHERE (%(ambito)s = '' OR ambito IN ('', %(ambito)s))
        AND (%(rubro)s = '' OR (grupo = 0 AND
-            translate(lower(btrim(regexp_replace(categoria, '[^[:alnum:]_]+', ' ', 'g'))),
-                      '{_ACENTOS}', '{_SIN_ACENTOS}') = %(rubro)s))
+            tuctuc_sing(categoria) = %(rubro)s))
 ), coincidencias AS (
     SELECT *, CASE
             WHEN termino = %(q)s THEN 3
@@ -272,7 +288,7 @@ WITH clin AS (
         SELECT 1 FROM unnest(string_to_array(%(q)s, ' ')) AS palabras(palabra)
          WHERE NOT EXISTS (
             SELECT 1 FROM unnest(string_to_array(concat_ws(' ', termino, termino_negocio, termino_descripcion, termino_clinico), ' ')) AS nombre(palabra_publica)
-             WHERE starts_with(palabra_publica, palabra)
+             WHERE starts_with(tuctuc_sing(palabra_publica), palabra)
          )
      )
 ), enumeradas AS (
@@ -299,11 +315,33 @@ SELECT f.*, CASE f.tipo
 
 def _buscar(conn, q, ambito="", rubro="", pagina=1, sugerencias=False):
     return conn.execute(_BUSQUEDA, {
-        "q": _normalizar_busqueda(q), "ambito": ambito,
-        "rubro": _normalizar_busqueda(rubro), "sugerencias": sugerencias,
+        "q": _singularizar(q), "ambito": ambito,
+        "rubro": _singularizar(rubro), "sugerencias": sugerencias,
         "limite": 7 if sugerencias else LIMITE + 1,
         "offset": (pagina - 1) * LIMITE,
     }).fetchall()
+
+
+def asegurar_busqueda(conn):
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("marketplace.busqueda.funcs",))
+    conn.execute("""CREATE OR REPLACE FUNCTION tuctuc_norm(text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT translate(lower(btrim(regexp_replace(COALESCE($1, ''), '[^[:alnum:]_]+', ' ', 'g'))), 'áéíóúüñ', 'aeiouun')
+$$""")
+    conn.execute("""CREATE OR REPLACE FUNCTION tuctuc_sing(text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  w text;
+  r text := '';
+BEGIN
+  FOREACH w IN ARRAY string_to_array(tuctuc_norm($1), ' ') LOOP
+    IF w = '' THEN CONTINUE; END IF;
+    IF length(w) > 3 AND right(w, 1) = 's'
+       AND w NOT IN ('lunes','martes','miercoles','jueves','viernes','sabado','domingo','estres','interes','tres','seis','diez') THEN
+      w := left(w, -1);
+    END IF;
+    r := CASE WHEN r = '' THEN w ELSE r || ' ' || w END;
+  END LOOP;
+  RETURN r;
+END $$""")
 
 
 _CONSULTAS_FOTO = {
@@ -537,6 +575,7 @@ def portada():
         return jsonify(sugerencias=[])
     conn = _conexion_publicaciones()
     try:
+        asegurar_busqueda(conn)
         if busqueda and not _normalizar_busqueda(busqueda):
             filas = []
         elif busqueda or rubro:
@@ -555,7 +594,7 @@ def portada():
         return jsonify(sugerencias=ofertas)
     respuesta = make_response(render_template(
         "marketplace.html", ofertas=ofertas, busqueda=busqueda, categoria=categoria, categorias=CATEGORIAS,
-        rubro=rubro, rubro_norm=_normalizar_busqueda(rubro),
+        rubro=rubro, rubro_norm=_singularizar(rubro),
         subcategorias=[dict(s) for s in subs],
         pagina=pagina, siguiente=len(filas) > LIMITE, comprador=datos_comprador(),
         usuario=usuario_sesion(),
@@ -1533,14 +1572,17 @@ def catalogo_promotor():
     categoria = _texto(request.args.get("categoria"), 20)
     categoria = categoria if categoria in CATEGORIAS else ""
     rubro = _texto(request.args.get("rubro"), 100)
-    rubro_norm = _normalizar_busqueda(rubro)
+    rubro_norm = _singularizar(rubro)
+    busqueda = _texto(request.args.get("q"), 100)
+    q_sing = _singularizar(busqueda)
     try:
         pagina = max(1, min(100, int(request.args.get("pagina", 1))))
     except (TypeError, ValueError):
         pagina = 1
     with get_db_connection() as conn:
+        asegurar_busqueda(conn)
         filas = conn.execute(_CATALOGO, (categoria, categoria, rubro_norm, rubro_norm,
-                                         LIMITE, (pagina - 1) * LIMITE)).fetchall()
+                                         q_sing, q_sing, LIMITE, (pagina - 1) * LIMITE)).fetchall()
         subs = conn.execute(_CATALOGO_SUBS, (categoria, categoria)).fetchall()
         codigos = {}
         if promotor:
@@ -1561,7 +1603,8 @@ def catalogo_promotor():
     respuesta = make_response(render_template("catalogo_promotor.html", ofertas=ofertas,
                                               promotor=promotor, pagina=pagina, hay_mas=len(filas) == LIMITE,
                                               token=token, categorias=CATEGORIAS, categoria=categoria,
-                                              rubro=rubro, rubro_norm=rubro_norm, subcategorias=[dict(s) for s in subs]))
+                                              rubro=rubro, rubro_norm=rubro_norm, subcategorias=[dict(s) for s in subs],
+                                              busqueda=busqueda))
     if vincular:
         _recordar_promotor(respuesta, vincular["nombre"], vincular["telefono"], vincular["promotor_id"])
     respuesta.headers["Cache-Control"] = "private, no-store"

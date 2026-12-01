@@ -34,7 +34,7 @@
 <div class="market-search">
 <form id="search" class="search" role="search" action="{{ url_for('marketplace.portada') }}#explorar" data-sugerencias="{{ url_for('marketplace.portada', sugerencias=1) }}">
 <span class="search-icon" aria-hidden="true"></span>
-<input name="q" type="search" aria-label="Buscar en Tuc-Tuc" placeholder="Busca productos, servicios o negocios" value="{{ busqueda }}" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="market-sugerencias">
+<input name="q" type="search" aria-label="Buscar en Tuc-Tuc" placeholder="Busca productos, servicios o negocios" value="{{ busqueda }}" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="market-sugerencias" onfocus="if (/(categoria|rubro)=/.test(location.search)) location.href=this.form.action.split('#')[0]">
 {% if categoria %}<input type="hidden" name="categoria" value="{{ categoria }}">{% endif %}
 <button class="btn lime" type="submit">Buscar</button>
 </form>
@@ -57,12 +57,12 @@
 {% endif %}
 <section class="browse wrap" id="explorar" aria-labelledby="browse-title">
 {% if not campana %}<div class="cats market-tabs" aria-label="Categorías">
-{% for clave, etiqueta in categorias.items() %}
+{% for clave, etiqueta in categorias.items() %}{% if clave %}
 <a class="cat" href="{{ url_for('marketplace.portada', categoria=clave, q=busqueda) }}#explorar"{% if categoria == clave %} aria-current="true"{% endif %}>{{ etiqueta }}</a>
-{% endfor %}
+{% endif %}{% endfor %}
 </div>
-{% if subcategorias %}<div class="cats subs" aria-label="Subcategorías">
-<a class="cat" href="{{ url_for('marketplace.portada', categoria=categoria, q=busqueda) }}#explorar"{% if not rubro %} aria-current="true"{% endif %}>Todas</a>
+{% if categoria and subcategorias %}<div class="cats subs" aria-label="Subcategorías">
+<a class="cat" href="{{ url_for('marketplace.portada', categoria=categoria, q=busqueda) }}#explorar">Todas</a>
 {% for s in subcategorias %}
 <a class="cat" href="{{ url_for('marketplace.portada', categoria=categoria, q=busqueda, rubro=s.categoria) }}#explorar"{% if rubro_norm == s.norm %} aria-current="true"{% endif %}>{{ s.categoria }} ({{ s.n }})</a>
 {% endfor %}

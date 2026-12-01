@@ -583,12 +583,13 @@ def _pedido_por_token(conn, token):
            WHERE token_publico = %s LIMIT 1""", (token,)).fetchone()
     if not row:
         return None
-    mes, anio = _mes_vencido(row['created_at'].replace(tzinfo=BOGOTA)
-                             if row['created_at'] and not row['created_at'].tzinfo
-                             else (row['created_at'] or _ahora_bogota()))
+    creado = (row['created_at'].replace(tzinfo=BOGOTA)
+              if row['created_at'] and not row['created_at'].tzinfo
+              else (row['created_at'] or _ahora_bogota()))
+    mes, anio = _mes_vencido(creado)
     return {'pedido_id': row['id'], 'numero': int(row['numero']),
             'token': row['token_publico'], 'total': float(row['total'] or 0),
-            'mes': MESES[mes - 1], 'anio': anio,
+            'mes': MESES[mes - 1], 'anio': anio, 'creado': creado,
             'fecha': row['created_at'].isoformat() if row['created_at'] else ''}
 
 
@@ -602,7 +603,7 @@ def ver_factura(token):
         link = _link_factura(token)
         return render_template('factura_mensual.html', f=f, link=link,
                                imagen=link + '/imagen.png',
-                               wa=_url_wa(_mensaje_whatsapp(link)),
+                               wa=_url_wa(_mensaje_whatsapp(link, f['creado'])),
                                total_fmt=_formato_numero(f['total']))
     finally:
         try:

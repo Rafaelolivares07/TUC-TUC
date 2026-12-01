@@ -1480,3 +1480,50 @@ def buscar_datos_tipos_doc(conn, q, negocio_id, limite=5):
         return tipos_out
     except Exception:
         return []
+
+
+# --- Motor unico de busqueda de sintomas (01-12: lo usan /consulta y farmacia) ---
+FOLD_ACENTOS = "áéíóúüñ"
+FOLD_SIN_ACENTOS = "aeiouun"
+_PLEGAR_TAB = str.maketrans(FOLD_ACENTOS, FOLD_SIN_ACENTOS)
+
+
+def plegar_busqueda(texto):
+    """Minusculas sin tildes (misma verdad que marketplace)."""
+    return (texto or "").lower().translate(_PLEGAR_TAB)
+
+
+def variantes_plural(w):
+    out = [w]
+    if len(w) > 4 and w.endswith("es") and w[-3] not in "aeiou":
+        out.append(w[:-2])
+    elif len(w) > 4 and w.endswith("s"):
+        out.append(w[:-1])
+    return out
+
+
+def _like_motor(q):
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def buscar_sintomas(conn, q, limite=10):
+    """Sintomas que casan TODAS las palabras (subcadena, sin tildes, +singular)."""
+    words = [w for w in plegar_busqueda(q).split() if w]
+    if not words:
+        return []
+    conds = []
+    params = []
+    for w in words:
+        alts = []
+        for v in variantes_plural(w):
+            pat = _like_motor(v)
+            alts.append("(translate(LOWER(nombre), '%s', '%s') LIKE %%s ESCAPE '\\' "
+                        "OR translate(LOWER(descripcion_lower), '%s', '%s') LIKE %%s ESCAPE '\\')"
+                        % (FOLD_ACENTOS, FOLD_SIN_ACENTOS, FOLD_ACENTOS, FOLD_SIN_ACENTOS))
+            params += [pat, pat]
+        conds.append("(" + " OR ".join(alts) + ")")
+    rows = conn.execute(
+        'SELECT id, nombre FROM "SINTOMAS" WHERE ' + " AND ".join(conds) +
+        " ORDER BY nombre LIMIT %d" % int(limite), params).fetchall()
+    return [{"id": r["id"], "nombre": r["nombre"]} for r in rows]
+

@@ -94,8 +94,7 @@ _FICHA_CAMPANA = f"""
     ORDER BY tipo, slug LIMIT 1
 """
 
-_ACENTOS = "áéíóúüñ"
-_SIN_ACENTOS = "aeiouun"
+from ..buscador_motor import FOLD_ACENTOS as _ACENTOS, FOLD_SIN_ACENTOS as _SIN_ACENTOS
 _TRADUCCION = str.maketrans(_ACENTOS, _SIN_ACENTOS)
 
 

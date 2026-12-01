@@ -692,10 +692,6 @@ def pagina_consulta():
     return render_template("consulta_receta.html")
 
 
-def _like_consulta(q):
-    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-
-
 def _ids_set(ids):
     out = set()
     for i in (ids or []):
@@ -707,15 +703,8 @@ def _ids_set(ids):
 
 
 def _buscar_sintomas(conn, q):
-    q = (q or "").strip()
-    if not q:
-        return []
-    pat = _like_consulta(q)
-    rows = conn.execute(
-        'SELECT id, nombre FROM "SINTOMAS" '
-        "WHERE nombre ILIKE %s OR descripcion_lower ILIKE %s "
-        "ORDER BY nombre LIMIT 10", (pat, pat)).fetchall()
-    return [{"id": r["id"], "nombre": r["nombre"]} for r in rows]
+    from ..buscador_motor import buscar_sintomas
+    return buscar_sintomas(conn, q)
 
 
 @bp.get("/api/sintomas/buscar")

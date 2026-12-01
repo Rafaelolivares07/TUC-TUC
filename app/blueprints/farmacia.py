@@ -17,9 +17,8 @@ def _like(q):
 def buscar_clinico(conn, q, limite=50):
     """Match clinico que expande a TODAS las ofertas del medicamento (regla Rafa)."""
     patron = _like(q)
-    sintomas = conn.execute(
-        'SELECT id, nombre FROM "SINTOMAS" WHERE nombre ILIKE %s OR descripcion_lower ILIKE %s'
-        " ORDER BY id LIMIT 10", (patron, patron)).fetchall()
+    from ..buscador_motor import buscar_sintomas as _buscar_sintomas_motor
+    sintomas = _buscar_sintomas_motor(conn, q)
     diagnosticos = conn.execute(
         'SELECT id, descripcion FROM "DIAGNOSTICOS" WHERE descripcion ILIKE %s'
         " ORDER BY id LIMIT 10", (patron,)).fetchall()

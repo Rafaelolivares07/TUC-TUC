@@ -134,14 +134,18 @@ WITH ofertas AS (
       {_PUBLICACIONES_APROBADAS} AND s.negocio_destino_id IS NULL
 ),
 norms AS (
-  SELECT categoria, tuctuc_sing(categoria) AS norm, ambito
+  SELECT regexp_replace(categoria, '^\\d+\\.\\s*', '') AS categoria, tuctuc_sing(categoria) AS norm, ambito
     FROM ofertas
+),
+mapped AS (
+  SELECT COALESCE(max(m.etiqueta), mode() WITHIN GROUP (ORDER BY n.categoria)) AS categoria, COUNT(*) AS n,
+         COALESCE(m.canon, n.norm) AS norm
+    FROM norms n
+    LEFT JOIN marketplace_categorias_canon m ON m.norm = n.norm
+   WHERE n.norm <> '' AND (%s = '' OR n.ambito = %s)
+   GROUP BY COALESCE(m.canon, n.norm)
 )
-SELECT mode() WITHIN GROUP (ORDER BY categoria) AS categoria, COUNT(*) AS n, norm
-  FROM norms
- WHERE norm <> '' AND (%s = '' OR ambito = %s)
- GROUP BY norm
- ORDER BY n DESC, categoria
+SELECT categoria, n, norm FROM mapped ORDER BY n DESC, categoria
 """
 
 _CATALOGO = f"""
@@ -160,7 +164,7 @@ SELECT b.*, c.comision_pct, c.parte_promotor_pct
   FROM base b
   JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa
  WHERE (%s = '' OR b.ambito = %s)
-   AND (%s = '' OR tuctuc_sing(b.categoria) = %s)
+   AND (%s = '' OR tuctuc_canon(tuctuc_sing(b.categoria)) = %s)
    AND (%s = '' OR NOT EXISTS (
      SELECT 1 FROM unnest(string_to_array(%s, ' ')) AS palabras(palabra)
       WHERE NOT EXISTS (
@@ -179,16 +183,20 @@ WITH base AS (
       {_PLATOS_PUBLICOS}
 ),
 norms AS (
-  SELECT b.categoria, tuctuc_sing(b.categoria) AS norm
+  SELECT regexp_replace(b.categoria, '^\\d+\\.\\s*', '') AS categoria, tuctuc_sing(b.categoria) AS norm
     FROM base b
     JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa
    WHERE (%s = '' OR b.ambito = %s)
+),
+mapped AS (
+  SELECT COALESCE(max(m.etiqueta), mode() WITHIN GROUP (ORDER BY n.categoria)) AS categoria, COUNT(*) AS n,
+         COALESCE(m.canon, n.norm) AS norm
+    FROM norms n
+    LEFT JOIN marketplace_categorias_canon m ON m.norm = n.norm
+   WHERE n.norm <> ''
+   GROUP BY COALESCE(m.canon, n.norm)
 )
-SELECT mode() WITHIN GROUP (ORDER BY categoria) AS categoria, COUNT(*) AS n, norm
-  FROM norms
- WHERE norm <> ''
- GROUP BY norm
- ORDER BY n DESC, categoria
+SELECT categoria, n, norm FROM mapped ORDER BY n DESC, categoria
 """
 
 
@@ -202,6 +210,7 @@ _SING_EXC = frozenset({'lunes', 'martes', 'miercoles', 'jueves', 'viernes',
 
 def _singularizar(texto):
     # Espejo Python de tuctuc_sing(text): misma regla, mismo resultado.
+    texto = re.sub(r'^\d+\.\s*', '', texto or '')
     out = []
     for w in _normalizar_busqueda(texto or '').split(' '):
         if len(w) > 3 and w.endswith('s') and w not in _SING_EXC:
@@ -209,6 +218,14 @@ def _singularizar(texto):
         if w:
             out.append(w)
     return ' '.join(out)
+
+
+def _rubro_canon(conn, texto):
+    base = _singularizar(texto)
+    if not base:
+        return ""
+    fila = conn.execute("SELECT canon FROM marketplace_categorias_canon WHERE norm=%s", (base,)).fetchone()
+    return fila["canon"] if fila else base
 
 
 _CATEGORIA_BUSQUEDA = """
@@ -254,7 +271,7 @@ WITH clin AS (
      WHERE NULLIF(categoria, '') IS NOT NULL
        AND lower(categoria) NOT IN ('carta', 'sin categoria', 'sin categoría')
        AND (%(ambito)s = '' OR ambito = %(ambito)s)
-     GROUP BY tuctuc_sing(categoria)
+     GROUP BY tuctuc_canon(tuctuc_sing(categoria))
     UNION ALL
     SELECT 'tiendas', t.id, t.nombre, 'Tienda', t.nombre, t.slug, NULL, 'productos', 2, NULL AS descripcion, NULL AS clinico
       FROM tiendas t
@@ -276,7 +293,7 @@ WITH clin AS (
       FROM fichas
      WHERE (%(ambito)s = '' OR ambito IN ('', %(ambito)s))
        AND (%(rubro)s = '' OR (grupo = 0 AND
-            tuctuc_sing(categoria) = %(rubro)s))
+            tuctuc_canon(tuctuc_sing(categoria)) = %(rubro)s))
 ), coincidencias AS (
     SELECT *, CASE
             WHEN termino = %(q)s THEN 3
@@ -316,7 +333,7 @@ SELECT f.*, CASE f.tipo
 def _buscar(conn, q, ambito="", rubro="", pagina=1, sugerencias=False):
     return conn.execute(_BUSQUEDA, {
         "q": _singularizar(q), "ambito": ambito,
-        "rubro": _singularizar(rubro), "sugerencias": sugerencias,
+        "rubro": _rubro_canon(conn, rubro), "sugerencias": sugerencias,
         "limite": 7 if sugerencias else LIMITE + 1,
         "offset": (pagina - 1) * LIMITE,
     }).fetchall()
@@ -325,8 +342,17 @@ def _buscar(conn, q, ambito="", rubro="", pagina=1, sugerencias=False):
 def asegurar_busqueda(conn):
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("marketplace.busqueda.funcs",))
     conn.execute("""CREATE OR REPLACE FUNCTION tuctuc_norm(text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
-  SELECT translate(lower(btrim(regexp_replace(COALESCE($1, ''), '[^[:alnum:]_]+', ' ', 'g'))), 'áéíóúüñ', 'aeiouun')
+  SELECT translate(lower(btrim(regexp_replace(regexp_replace(COALESCE($1, ''), '^\\d+\\.\\s*', ''), '[^[:alnum:]_]+', ' ', 'g'))), 'áéíóúüñ', 'aeiouun')
 $$""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS marketplace_categorias_canon(
+      norm TEXT PRIMARY KEY, canon TEXT NOT NULL, etiqueta TEXT NOT NULL)""")
+    conn.execute("""CREATE OR REPLACE FUNCTION tuctuc_canon(text) RETURNS text LANGUAGE sql STABLE AS $$
+      SELECT COALESCE((SELECT canon FROM marketplace_categorias_canon WHERE norm = $1), $1)
+    $$""")
+    conn.execute("""INSERT INTO marketplace_categorias_canon(norm, canon, etiqueta) VALUES 
+      ('burger', 'hamburguesa', 'Hamburguesas'),
+      ('hamburguesa', 'hamburguesa', 'Hamburguesas')
+      ON CONFLICT (norm) DO UPDATE SET canon = EXCLUDED.canon, etiqueta = EXCLUDED.etiqueta""")
     conn.execute("""CREATE OR REPLACE FUNCTION tuctuc_sing(text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
 DECLARE
   w text;
@@ -574,8 +600,10 @@ def portada():
     if sugerencias and len(_normalizar_busqueda(busqueda)) < 2:
         return jsonify(sugerencias=[])
     conn = _conexion_publicaciones()
+    rubro_norm = _singularizar(rubro)
     try:
         asegurar_busqueda(conn)
+        rubro_norm = _rubro_canon(conn, rubro)
         if busqueda and not _normalizar_busqueda(busqueda):
             filas = []
         elif busqueda or rubro:
@@ -594,7 +622,7 @@ def portada():
         return jsonify(sugerencias=ofertas)
     respuesta = make_response(render_template(
         "marketplace.html", ofertas=ofertas, busqueda=busqueda, categoria=categoria, categorias=CATEGORIAS,
-        rubro=rubro, rubro_norm=_singularizar(rubro),
+        rubro=rubro, rubro_norm=rubro_norm,
         subcategorias=[dict(s) for s in subs],
         pagina=pagina, siguiente=len(filas) > LIMITE, comprador=datos_comprador(),
         usuario=usuario_sesion(),
@@ -1581,6 +1609,7 @@ def catalogo_promotor():
         pagina = 1
     with get_db_connection() as conn:
         asegurar_busqueda(conn)
+        rubro_norm = _rubro_canon(conn, rubro)
         filas = conn.execute(_CATALOGO, (categoria, categoria, rubro_norm, rubro_norm,
                                          q_sing, q_sing, LIMITE, (pagina - 1) * LIMITE)).fetchall()
         subs = conn.execute(_CATALOGO_SUBS, (categoria, categoria)).fetchall()

@@ -116,8 +116,9 @@ def _asegurar_columnas_impl(conn):
 
 
 def _asegurar_datos(conn):
-    from app.asegurar import asegurar_una_vez
-    return asegurar_una_vez('facturacion.datos', lambda: _asegurar_datos_impl(conn))
+    # asegurar_una_vez retorna None (regla 13/11): los datos se leen siempre,
+    # el DDL sigue blindado una-vez adentro del impl (2026-12-01).
+    return _asegurar_datos_impl(conn)
 
 
 def _asegurar_datos_impl(conn):
@@ -181,14 +182,21 @@ def _asegurar_datos_impl(conn):
             'cliente_id': cli['id'], 'servicios': servicios}
 
 
-def _factura_del_mes(conn, empresa_id, tipodoc_id):
-    """Factura ya generada este mes (idempotencia). JSON-safe."""
+def _factura_del_mes(conn, empresa_id, tipodoc_id, ahora=None):
+    """Factura ya generada este mes (idempotencia). Mes en hora Bogota:
+    PG corre en UTC y created_at se guarda naive Bogota (2026-12-01)."""
+    ahora = ahora or _ahora_bogota()
+    ini = ahora.replace(day=1, hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+    if ini.month == 12:
+        fin = ini.replace(year=ini.year + 1, month=1)
+    else:
+        fin = ini.replace(month=ini.month + 1)
     row = conn.execute(
         """SELECT id, numero, token_publico, total, created_at FROM pedidos
            WHERE negocio_id = %s AND tipo_documento_id = %s
-             AND date_trunc('month', created_at) = date_trunc('month', NOW())
+             AND created_at >= %s AND created_at < %s
            ORDER BY id DESC LIMIT 1""",
-        (empresa_id, tipodoc_id)).fetchone()
+        (empresa_id, tipodoc_id, ini, fin)).fetchone()
     if not row:
         return None
     mes, anio = _mes_vencido(row['created_at'].replace(tzinfo=BOGOTA)

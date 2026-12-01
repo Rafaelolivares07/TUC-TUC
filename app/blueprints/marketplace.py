@@ -94,6 +94,11 @@ _FICHA_CAMPANA = f"""
     ORDER BY tipo, slug LIMIT 1
 """
 
+_ACENTOS = "áéíóúüñ"
+_SIN_ACENTOS = "aeiouun"
+_TRADUCCION = str.maketrans(_ACENTOS, _SIN_ACENTOS)
+
+
 _OFERTAS = f"""
 WITH ofertas AS (
     SELECT 'productos' AS tipo, p.id, p.nombre, p.categoria,
@@ -102,12 +107,8 @@ WITH ofertas AS (
       {_PRODUCTOS_PUBLICOS}
     UNION ALL
     SELECT 'platos', p.id, p.nombre, p.categoria, r.nombre, r.slug, p.precio,
-           left({_FOTO_PRODUCTO}, 1501), 'servicios'
-      {_PLATOS_PUBLICOS} AND {TIPO_OFERTA_SQL} = 'servicio'
-    UNION ALL
-    SELECT 'restaurantes', r.id, r.nombre, 'Carta y menú', r.nombre,
-           r.slug, NULL::numeric, left(r.imagen_header, 1501), 'restaurantes'
-      {_RESTAURANTES_PUBLICOS}
+           left({_FOTO_PRODUCTO}, 1501), {_AMBITO_CARTA}
+      {_PLATOS_PUBLICOS}
     UNION ALL
     SELECT 'publicaciones', p.id, p.nombre, p.categoria, {_ORIGEN_PUBLICACION}, NULL,
            NULLIF(p.precio,0), left(p.imagen,1501), {_AMBITO_PRODUCTO}
@@ -121,10 +122,30 @@ SELECT tipo, id, nombre, categoria, negocio, slug, precio, imagen, ambito
  LIMIT %s OFFSET %s
 """
 
-_ACENTOS = "áéíóúüñ"
-_SIN_ACENTOS = "aeiouun"
-_TRADUCCION = str.maketrans(_ACENTOS, _SIN_ACENTOS)
 
+_OFERTAS_SUBS = f"""
+WITH ofertas AS (
+    SELECT p.categoria, {_AMBITO_PRODUCTO} AS ambito
+      {_PRODUCTOS_PUBLICOS}
+    UNION ALL
+    SELECT p.categoria, {_AMBITO_CARTA}
+      {_PLATOS_PUBLICOS}
+    UNION ALL
+    SELECT p.categoria, {_AMBITO_PRODUCTO} AS ambito
+      {_PUBLICACIONES_APROBADAS} AND s.negocio_destino_id IS NULL
+),
+norms AS (
+  SELECT categoria,
+         translate(lower(btrim(regexp_replace(categoria, '[^[:alnum:]_]+', ' ', 'g'))), '{_ACENTOS}', '{_SIN_ACENTOS}') AS norm,
+         ambito
+    FROM ofertas
+)
+SELECT mode() WITHIN GROUP (ORDER BY categoria) AS categoria, COUNT(*) AS n, norm
+  FROM norms
+ WHERE norm <> '' AND (%s = '' OR ambito = %s)
+ GROUP BY norm
+ ORDER BY n DESC, categoria
+"""
 
 _CATALOGO = f"""
 WITH base AS (
@@ -154,14 +175,19 @@ WITH base AS (
     UNION ALL
     SELECT p.id, p.negocio_id, p.categoria, {_AMBITO_CARTA}
       {_PLATOS_PUBLICOS}
+),
+norms AS (
+  SELECT b.categoria,
+         translate(lower(btrim(regexp_replace(b.categoria, '[^[:alnum:]_]+', ' ', 'g'))), '{_ACENTOS}', '{_SIN_ACENTOS}') AS norm
+    FROM base b
+    JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa
+   WHERE (%s = '' OR b.ambito = %s)
 )
-SELECT b.categoria, COUNT(*) AS n
-  FROM base b
-  JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa
- WHERE NULLIF(btrim(COALESCE(b.categoria, '')), '') IS NOT NULL
-   AND (%s = '' OR b.ambito = %s)
- GROUP BY b.categoria
- ORDER BY n DESC, b.categoria
+SELECT mode() WITHIN GROUP (ORDER BY categoria) AS categoria, COUNT(*) AS n, norm
+  FROM norms
+ WHERE norm <> ''
+ GROUP BY norm
+ ORDER BY n DESC, categoria
 """
 
 
@@ -520,6 +546,9 @@ def portada():
             filas = conn.execute(
                 _OFERTAS, (categoria, categoria, "", "", LIMITE + 1, (pagina - 1) * LIMITE)
             ).fetchall()
+        subs = []
+        if not sugerencias:
+            subs = conn.execute(_OFERTAS_SUBS, (categoria, categoria)).fetchall()
     finally:
         conn.close()
     ofertas = [_oferta(fila, categoria) for fila in filas[:LIMITE]]
@@ -527,7 +556,9 @@ def portada():
         return jsonify(sugerencias=ofertas)
     respuesta = make_response(render_template(
         "marketplace.html", ofertas=ofertas, busqueda=busqueda, categoria=categoria, categorias=CATEGORIAS,
-        rubro=rubro, pagina=pagina, siguiente=len(filas) > LIMITE, comprador=datos_comprador(),
+        rubro=rubro, rubro_norm=_normalizar_busqueda(rubro),
+        subcategorias=[dict(s) for s in subs],
+        pagina=pagina, siguiente=len(filas) > LIMITE, comprador=datos_comprador(),
         usuario=usuario_sesion(),
         aviso=request.args.get("publicacion") == "recibida",
     ))
@@ -1531,7 +1562,7 @@ def catalogo_promotor():
     respuesta = make_response(render_template("catalogo_promotor.html", ofertas=ofertas,
                                               promotor=promotor, pagina=pagina, hay_mas=len(filas) == LIMITE,
                                               token=token, categorias=CATEGORIAS, categoria=categoria,
-                                              rubro=rubro, subcategorias=[dict(s) for s in subs]))
+                                              rubro=rubro, rubro_norm=rubro_norm, subcategorias=[dict(s) for s in subs]))
     if vincular:
         _recordar_promotor(respuesta, vincular["nombre"], vincular["telefono"], vincular["promotor_id"])
     respuesta.headers["Cache-Control"] = "private, no-store"

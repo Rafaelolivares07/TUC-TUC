@@ -53,7 +53,7 @@
 <div class="cats subs" aria-label="Subcategorías">
 <a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=categoria) }}"{% if not rubro %} aria-current="true"{% endif %}>Todas</a>
 {% for s in subcategorias %}
-<a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=categoria, rubro=s.categoria) }}"{% if rubro == s.categoria %} aria-current="true"{% endif %}>{{ s.categoria }} ({{ s.n }})</a>
+<a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=categoria, rubro=s.categoria) }}"{% if rubro_norm == s.norm %} aria-current="true"{% endif %}>{{ s.categoria }} ({{ s.n }})</a>
 {% endfor %}
 </div>
 {% endif %}

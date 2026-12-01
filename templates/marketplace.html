@@ -61,6 +61,12 @@
 <a class="cat" href="{{ url_for('marketplace.portada', categoria=clave, q=busqueda) }}#explorar"{% if categoria == clave %} aria-current="true"{% endif %}>{{ etiqueta }}</a>
 {% endfor %}
 </div>
+{% if subcategorias %}<div class="cats subs" aria-label="Subcategorías">
+<a class="cat" href="{{ url_for('marketplace.portada', categoria=categoria, q=busqueda) }}#explorar"{% if not rubro %} aria-current="true"{% endif %}>Todas</a>
+{% for s in subcategorias %}
+<a class="cat" href="{{ url_for('marketplace.portada', categoria=categoria, q=busqueda, rubro=s.categoria) }}#explorar"{% if rubro_norm == s.norm %} aria-current="true"{% endif %}>{{ s.categoria }} ({{ s.n }})</a>
+{% endfor %}
+</div>{% endif %}
 <div class="section-head"><div><h2 id="browse-title">Explora productos, servicios y negocios</h2>{% if busqueda %}<p>Resultados para «{{ busqueda }}».</p>{% elif rubro %}<p>Categoría «{{ rubro }}».</p>{% endif %}</div></div>
 {% else %}<div class="section-head"><h1 id="browse-title">{{ campana.nombre }}</h1></div>{% endif %}
 <div class="cards">

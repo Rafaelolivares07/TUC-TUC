@@ -862,7 +862,7 @@ def api_opciones(slug):
             "descripcion, orden, COALESCE(es_adicion, FALSE) AS es_adicion, "
             f"{TIPO_OFERTA_SQL} AS tipo_oferta, c.comision_pct FROM productos p "
             "LEFT JOIN marketplace_condiciones c ON c.producto_id=p.id AND c.negocio_id=p.negocio_id AND c.activa "
-            f"WHERE negocio_id = %s AND disponible = TRUE{filtro_publico} ORDER BY orden, id",
+            f"WHERE p.negocio_id = %s AND disponible = TRUE{filtro_publico} ORDER BY orden, id",
             (rest['tercero_id'],)
         ).fetchall()
         adiciones = []

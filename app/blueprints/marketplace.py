@@ -121,6 +121,11 @@ SELECT tipo, id, nombre, categoria, negocio, slug, precio, imagen, ambito
  LIMIT %s OFFSET %s
 """
 
+_ACENTOS = "áéíóúüñ"
+_SIN_ACENTOS = "aeiouun"
+_TRADUCCION = str.maketrans(_ACENTOS, _SIN_ACENTOS)
+
+
 _CATALOGO = f"""
 WITH base AS (
     SELECT 'productos' AS tipo, p.id, p.negocio_id, p.nombre, p.categoria,
@@ -136,13 +141,28 @@ WITH base AS (
 SELECT b.*, c.comision_pct, c.parte_promotor_pct
   FROM base b
   JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa
+ WHERE (%s = '' OR b.ambito = %s)
+   AND (%s = '' OR translate(lower(btrim(regexp_replace(b.categoria, '[^[:alnum:]_]+', ' ', 'g'))), '{_ACENTOS}', '{_SIN_ACENTOS}') = %s)
  ORDER BY b.negocio, b.nombre, b.tipo, b.id
  LIMIT %s OFFSET %s
 """
 
-_ACENTOS = "áéíóúüñ"
-_SIN_ACENTOS = "aeiouun"
-_TRADUCCION = str.maketrans(_ACENTOS, _SIN_ACENTOS)
+_CATALOGO_SUBS = f"""
+WITH base AS (
+    SELECT p.id, p.negocio_id, p.categoria, {_AMBITO_PRODUCTO} AS ambito
+      {_PRODUCTOS_PUBLICOS}
+    UNION ALL
+    SELECT p.id, p.negocio_id, p.categoria, {_AMBITO_CARTA}
+      {_PLATOS_PUBLICOS}
+)
+SELECT b.categoria, COUNT(*) AS n
+  FROM base b
+  JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa
+ WHERE NULLIF(btrim(COALESCE(b.categoria, '')), '') IS NOT NULL
+   AND (%s = '' OR b.ambito = %s)
+ GROUP BY b.categoria
+ ORDER BY n DESC, b.categoria
+"""
 
 
 def _normalizar_busqueda(texto):
@@ -1480,12 +1500,18 @@ def catalogo_promotor():
             vincular = _promotor_por_sesion(conn_sesion)
         if vincular:
             promotor = vincular
+    categoria = _texto(request.args.get("categoria"), 20)
+    categoria = categoria if categoria in CATEGORIAS else ""
+    rubro = _texto(request.args.get("rubro"), 100)
+    rubro_norm = _normalizar_busqueda(rubro)
     try:
         pagina = max(1, min(100, int(request.args.get("pagina", 1))))
     except (TypeError, ValueError):
         pagina = 1
     with get_db_connection() as conn:
-        filas = conn.execute(_CATALOGO, (LIMITE, (pagina - 1) * LIMITE)).fetchall()
+        filas = conn.execute(_CATALOGO, (categoria, categoria, rubro_norm, rubro_norm,
+                                         LIMITE, (pagina - 1) * LIMITE)).fetchall()
+        subs = conn.execute(_CATALOGO_SUBS, (categoria, categoria)).fetchall()
         codigos = {}
         if promotor:
             for enlace in conn.execute(
@@ -1497,13 +1523,15 @@ def catalogo_promotor():
     for fila in filas:
         oferta = _oferta(fila)
         oferta["ganas"] = _ganas_promotor(fila["precio"], fila["comision_pct"], fila["parte_promotor_pct"])
+        oferta["ambito"] = fila["ambito"]
         codigo = codigos.get(fila["id"])
         oferta["mi_enlace"] = ("https://tuc-tuc.co" + url_for("marketplace.portada", campana=codigo)) if codigo else ""
         ofertas.append(oferta)
     token = _firma("catalogo-csrf").dumps(promotor["promotor_id"]) if promotor else ""
     respuesta = make_response(render_template("catalogo_promotor.html", ofertas=ofertas,
                                               promotor=promotor, pagina=pagina, hay_mas=len(filas) == LIMITE,
-                                              token=token))
+                                              token=token, categorias=CATEGORIAS, categoria=categoria,
+                                              rubro=rubro, subcategorias=[dict(s) for s in subs]))
     if vincular:
         _recordar_promotor(respuesta, vincular["nombre"], vincular["telefono"], vincular["promotor_id"])
     respuesta.headers["Cache-Control"] = "private, no-store"

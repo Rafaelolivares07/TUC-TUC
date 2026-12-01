@@ -22,6 +22,9 @@
 .catalogo .alta label{flex:1 1 200px}
 .catalogo .error{color:#b3261e;min-height:1.2em}
 .catalogo .paginacion{margin-top:18px;display:flex;gap:16px}
+.catalogo .cats{margin-top:14px}
+.catalogo .subs{margin-top:8px}
+.catalogo .catline{margin:4px 0 0;color:#5b5b55;font-size:.8rem}
 </style>
 </head>
 <body>
@@ -41,12 +44,26 @@
 <button class="btn dark" type="submit">Empezar a vender</button>
 </form>
 {% endif %}
+<div class="cats market-tabs" aria-label="Categorías">
+{% for clave, etiqueta in categorias.items() %}
+<a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=clave) }}"{% if categoria == clave %} aria-current="true"{% endif %}>{{ etiqueta }}</a>
+{% endfor %}
+</div>
+{% if subcategorias %}
+<div class="cats subs" aria-label="Subcategorías">
+<a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=categoria) }}"{% if not rubro %} aria-current="true"{% endif %}>Todas</a>
+{% for s in subcategorias %}
+<a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=categoria, rubro=s.categoria) }}"{% if rubro == s.categoria %} aria-current="true"{% endif %}>{{ s.categoria }} ({{ s.n }})</a>
+{% endfor %}
+</div>
+{% endif %}
 <div class="grid">
 {% for o in ofertas %}
 <article class="card">
 {% if o.imagen %}<img src="{{ o.imagen }}" alt="" loading="lazy">{% endif %}
 <h2>{{ o.nombre }}</h2>
 <p class="negocio">{{ o.negocio }}</p>
+<p class="catline">{{ categorias[o.ambito] }} · {{ o.categoria }}</p>
 <p class="precio">{{ o.precio }}</p>
 <p class="ganas">Te ganas {{ o.ganas }}</p>
 {% if promotor %}
@@ -67,8 +84,8 @@
 </div>
 {% if not ofertas %}<p>Aún no hay ofertas con comisión. Vuelve pronto.</p>{% endif %}
 <div class="paginacion">
-{% if pagina > 1 %}<a href="{{ url_for('marketplace.catalogo_promotor', pagina=pagina-1) }}">« Anterior</a>{% endif %}
-{% if hay_mas %}<a href="{{ url_for('marketplace.catalogo_promotor', pagina=pagina+1) }}">Siguiente »</a>{% endif %}
+{% if pagina > 1 %}<a href="{{ url_for('marketplace.catalogo_promotor', pagina=pagina-1, categoria=categoria, rubro=rubro) }}">« Anterior</a>{% endif %}
+{% if hay_mas %}<a href="{{ url_for('marketplace.catalogo_promotor', pagina=pagina+1, categoria=categoria, rubro=rubro) }}">Siguiente »</a>{% endif %}
 </div>
 </section></main>
 <script>

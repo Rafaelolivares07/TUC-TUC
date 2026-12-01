@@ -507,7 +507,10 @@ def _fecha_generacion_mes(anio, mes):
 def job_facturacion_mensual():
     conn = None
     try:
-        hoy = _ahora_bogota().date()
+        ahora = _ahora_bogota()
+        if ahora.hour < 9:
+            return  # regla Rafa 01/12: lo que lo involucra sale a las 9am
+        hoy = ahora.date()
         if hoy < _fecha_generacion_mes(hoy.year, hoy.month):
             return
         conn = get_db_connection()

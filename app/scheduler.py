@@ -75,7 +75,7 @@ def init_scheduler(app):
             from .blueprints.facturacion_mensual import job_facturacion_mensual
             _scheduler.add_job(
                 _solo_lider(job_facturacion_mensual),
-                'interval', hours=1,
+                'cron', hour=9, minute=0, timezone='America/Bogota',
                 id='facturacion_mensual',
                 replace_existing=True
             )

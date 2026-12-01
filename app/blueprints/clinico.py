@@ -682,3 +682,327 @@ def api_med_imagen(mid):
         return jsonify({"ok": True, "imagen": fname})
     finally:
         _close(conn)
+
+
+# --- Consulta de sintomas + receta (port V1 /prueba_consulta, F4 01-12) ---
+NEGOCIO_DROGUERIA = 178
+
+
+@bp.get("/consulta")
+def pagina_consulta():
+    return render_template("consulta_receta.html")
+
+
+def _like_consulta(q):
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _ids_set(ids):
+    out = set()
+    for i in (ids or []):
+        try:
+            out.add(int(i))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _buscar_sintomas(conn, q):
+    q = (q or "").strip()
+    if not q:
+        return []
+    pat = _like_consulta(q)
+    rows = conn.execute(
+        'SELECT id, nombre FROM "SINTOMAS" '
+        "WHERE nombre ILIKE %s OR descripcion_lower ILIKE %s "
+        "ORDER BY nombre LIMIT 10", (pat, pat)).fetchall()
+    return [{"id": r["id"], "nombre": r["nombre"]} for r in rows]
+
+
+@bp.get("/api/sintomas/buscar")
+def api_sintomas_buscar():
+    conn = _db()
+    try:
+        return jsonify({"ok": True, "sintomas": _buscar_sintomas(conn, request.args.get("q", ""))})
+    finally:
+        _close(conn)
+
+
+def _crear_sintoma(conn, nombre):
+    nombre = (nombre or "").strip()
+    if not nombre:
+        return {"ok": False, "error": "El nombre del síntoma es obligatorio."}
+    ex = conn.execute('SELECT id, nombre FROM "SINTOMAS" WHERE LOWER(nombre) = LOWER(%s)',
+                      (nombre,)).fetchone()
+    if ex:
+        return {"ok": True, "mensaje": "Síntoma ya existente.",
+                "id": ex["id"], "nombre": ex["nombre"]}
+    nid = _siguiente_id(conn, "SINTOMAS")
+    conn.execute('INSERT INTO "SINTOMAS" (id, nombre, descripcion_lower) VALUES (%s, %s, %s)',
+                 (nid, nombre, nombre.lower()))
+    conn.commit()
+    return {"ok": True, "mensaje": "Síntoma creado exitosamente.", "id": nid, "nombre": nombre}
+
+
+@bp.post("/api/sintomas/crear")
+def api_sintomas_crear():
+    if not session.get("usuario_id"):
+        return jsonify({"ok": False, "error": "Entra a TucTuc primero."}), 401
+    data = request.get_json(force=True, silent=True) or {}
+    conn = _db()
+    try:
+        out = _crear_sintoma(conn, data.get("nombre", ""))
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({"ok": False, "error": "Error interno al crear el síntoma."}), 500
+    finally:
+        _close(conn)
+    return jsonify(out), (200 if out["ok"] else 400)
+
+
+def _diag_para_sintomas(conn, ids):
+    objetivo = _ids_set(ids)
+    if not objetivo:
+        return []
+    filas = conn.execute(
+        'SELECT ds.diagnostico_id, d.descripcion, ds.sintoma_id FROM "DIAGNOSTICO_SINTOMA" ds '
+        'JOIN "DIAGNOSTICOS" d ON d.id = ds.diagnostico_id '
+        "ORDER BY ds.diagnostico_id, ds.sintoma_id").fetchall()
+    mapa = {}
+    for f in filas:
+        did = f["diagnostico_id"]
+        mapa.setdefault(did, {"descripcion": f["descripcion"], "req": set()})
+        mapa[did]["req"].add(f["sintoma_id"])
+    out = []
+    for did, info in mapa.items():
+        if objetivo.issubset(info["req"]):
+            falt = sorted(info["req"] - objetivo)
+            nombres = []
+            if falt:
+                noms = conn.execute('SELECT id, nombre FROM "SINTOMAS" WHERE id = ANY(%s)',
+                                    (falt,)).fetchall()
+                nombres = [{"id": r["id"], "nombre": r["nombre"]} for r in noms]
+            out.append({"id": did, "descripcion": info["descripcion"],
+                        "sintomas_faltantes": nombres, "cantidad_faltantes": len(falt)})
+    out.sort(key=lambda x: x["cantidad_faltantes"])
+    return out
+
+
+@bp.post("/api/diagnosticos/buscar_simple")
+def api_diag_buscar():
+    data = request.get_json(force=True, silent=True) or {}
+    ids = data.get("ids_sintomas_usuario", [])
+    if not ids:
+        return jsonify({"ok": True, "diagnosticos": [],
+                        "mensaje": "No se proporcionaron síntomas."})
+    conn = _db()
+    try:
+        return jsonify({"ok": True, "diagnosticos": _diag_para_sintomas(conn, ids)})
+    finally:
+        _close(conn)
+
+
+def _ofertas_para_sintomas(conn, ids, precio_min="", precio_max=""):
+    objetivo = _ids_set(ids)
+    if not objetivo:
+        return []
+    sql = (
+        "SELECT p.id AS precio_id, p.medicamento_id, p.fabricante_id, p.precio, "
+        "p.imagen AS imagen_precio, m.nombre AS medicamento_nombre, m.presentacion, "
+        "m.concentracion, m.imagen AS imagen_medicamento, m.componente_activo_id, "
+        "ca.nombre AS componente_activo_nombre, f.nombre AS fabricante_nombre, "
+        'ms.sintoma_id AS sintoma_id, s.nombre AS sintoma_nombre '
+        "FROM productos p "
+        'JOIN "MEDICAMENTOS" m ON m.id = p.medicamento_id '
+        'LEFT JOIN "FABRICANTES" f ON f.id = p.fabricante_id '
+        'LEFT JOIN "MEDICAMENTOS" ca ON ca.id = m.componente_activo_id '
+        'LEFT JOIN "MEDICAMENTO_SINTOMA" ms ON ms.medicamento_id = m.id '
+        'LEFT JOIN "SINTOMAS" s ON s.id = ms.sintoma_id '
+        "WHERE p.negocio_id = 178 AND p.medicamento_id IS NOT NULL "
+        "AND p.disponible IS TRUE AND p.precio > 0 AND m.activo IS NOT FALSE "
+        'AND m.id IN (SELECT medicamento_id FROM "MEDICAMENTO_SINTOMA" '
+        "WHERE sintoma_id = ANY(%s))"
+    )
+    params = [sorted(objetivo)]
+    if precio_min:
+        try:
+            sql += " AND p.precio >= %s"
+            params.append(float(precio_min))
+        except (TypeError, ValueError):
+            pass
+    if precio_max:
+        try:
+            sql += " AND p.precio <= %s"
+            params.append(float(precio_max))
+        except (TypeError, ValueError):
+            pass
+    sql += " ORDER BY m.nombre, f.nombre NULLS FIRST, p.id"
+    rows = conn.execute(sql, params).fetchall()
+    agrupados = {}
+    for row in rows:
+        pid = row["precio_id"]
+        if pid not in agrupados:
+            agrupados[pid] = {"precio": row, "sintomas": []}
+        if row["sintoma_id"]:
+            agrupados[pid]["sintomas"].append({"id": row["sintoma_id"],
+                                               "nombre": row["sintoma_nombre"]})
+    return _detalle_productos(list(agrupados.values()), objetivo)
+
+
+def _detalle_productos(grupos, objetivo):
+    objetivo = set(objetivo)
+    out = []
+    for g in grupos:
+        p = g["precio"]
+        sins = g["sintomas"]
+        ids_med = {s["id"] for s in sins}
+        coinc = objetivo & ids_med
+        sobr = ids_med - objetivo
+        n = len(ids_med)
+        espec = 1000 / n if n else 0
+        out.append({
+            "precio_id": p["precio_id"], "medicamento_id": p["medicamento_id"],
+            "fabricante_id": p["fabricante_id"], "nombre": p["medicamento_nombre"],
+            "presentacion": p["presentacion"] or "", "concentracion": p["concentracion"] or "",
+            "fabricante": p["fabricante_nombre"], "precio": float(p["precio"]),
+            "imagen": p["imagen_precio"] or p["imagen_medicamento"],
+            "componente_activo": p["componente_activo_nombre"] or None,
+            "sintomas_totales": [s["nombre"] for s in sins],
+            "sintomas_ids_asociados": [s["id"] for s in sins],
+            "ids_coincidentes": coinc,
+            "sintomas_coincidentes_nombres": [s["nombre"] for s in sins if s["id"] in coinc],
+            "ids_sobrantes": sobr,
+            "sintomas_sobrantes_nombres": [s["nombre"] for s in sins if s["id"] in sobr],
+            "coincidencias": len(coinc), "sintomas_totales_count": n,
+            "especificidad_score": espec,
+        })
+    return out
+
+
+def _greedy_seleccion(detalle, objetivo):
+    objetivo = set(objetivo)
+    cubiertos = set()
+    orden = []
+    rest = list(detalle)
+    while rest and len(cubiertos) < len(objetivo):
+        best = None
+        best_v = float("-inf")
+        best_i = -1
+        for i, prod in enumerate(rest):
+            coinc = prod.get("ids_coincidentes", set())
+            if not isinstance(coinc, set):
+                continue
+            nuevos = coinc - cubiertos
+            if not nuevos:
+                val = -1000
+            else:
+                sobr = prod.get("ids_sobrantes", set())
+                if not isinstance(sobr, set):
+                    continue
+                val = len(nuevos) * 100 - len(sobr) * 10 + prod["especificidad_score"] * 0.1
+            if val > best_v:
+                best_v, best, best_i = val, prod, i
+        if best is None:
+            break
+        fin = best.get("ids_coincidentes", set())
+        if not isinstance(fin, set):
+            break
+        cubiertos |= fin
+        orden.append(best)
+        rest.pop(best_i)
+    orden.extend(rest)
+    for p in orden:
+        sobr = p.get("ids_sobrantes", set())
+        pen = len(sobr) if isinstance(sobr, set) else 0
+        p["score"] = p["coincidencias"] * 100 - pen * 10 + p["especificidad_score"]
+        if isinstance(p.get("ids_coincidentes"), set):
+            p["ids_coincidentes"] = list(p["ids_coincidentes"])
+        if isinstance(p.get("ids_sobrantes"), set):
+            p["ids_sobrantes"] = list(p["ids_sobrantes"])
+    return orden
+
+
+def _economica_seleccion(detalle, objetivo):
+    objetivo = set(objetivo)
+    cubiertos = set()
+    sel = []
+    rest = list(detalle)
+    while rest and len(cubiertos) < len(objetivo):
+        best = None
+        best_v = float("inf")
+        best_i = -1
+        for i, prod in enumerate(rest):
+            coinc = prod.get("ids_coincidentes", set())
+            if not isinstance(coinc, set):
+                continue
+            nuevos = len(coinc - cubiertos)
+            val = float("inf") if nuevos == 0 else prod["precio"] / nuevos
+            if val < best_v:
+                best_v, best, best_i = val, prod, i
+        if best is None:
+            break
+        fin = best.get("ids_coincidentes", set())
+        if isinstance(fin, set):
+            cubiertos |= fin
+        sel.append(best)
+        rest.pop(best_i)
+    for p in sel:
+        p["score"] = 1 / (p["precio"] + 1)
+        if isinstance(p.get("ids_coincidentes"), set):
+            p["ids_coincidentes"] = list(p["ids_coincidentes"])
+        if isinstance(p.get("ids_sobrantes"), set):
+            p["ids_sobrantes"] = list(p["ids_sobrantes"])
+    return sel
+
+
+def _nombres_sintomas(conn, objetivo):
+    if not objetivo:
+        return []
+    rows = conn.execute('SELECT id, nombre FROM "SINTOMAS" WHERE id = ANY(%s)',
+                        (sorted(objetivo),)).fetchall()
+    return [r["nombre"] for r in rows]
+
+
+@bp.post("/api/medicamentos/por_sintomas_ids")
+def api_meds_por_sintomas():
+    data = request.get_json(force=True, silent=True) or {}
+    ids = data.get("ids_sintomas_usuario", [])
+    if not ids:
+        return jsonify({"ok": True, "productos": [], "total": 0,
+                        "mensaje": "No se proporcionaron IDs de síntomas."})
+    conn = _db()
+    try:
+        det = _ofertas_para_sintomas(conn, ids, data.get("precio_min", ""),
+                                     data.get("precio_max", ""))
+        objetivo = _ids_set(ids)
+        prods = _greedy_seleccion(det, objetivo)
+        detect = _nombres_sintomas(conn, objetivo)
+    finally:
+        _close(conn)
+    return jsonify({"ok": True, "productos": prods, "total": len(prods),
+                    "sintomas_ingresados_ids": sorted(objetivo),
+                    "sintomas_ingresados_nombres": detect})
+
+
+@bp.post("/api/medicamentos/economicos")
+def api_meds_economicos():
+    data = request.get_json(force=True, silent=True) or {}
+    ids = data.get("ids_sintomas_usuario", [])
+    if not ids:
+        return jsonify({"ok": True, "productos": [], "total": 0,
+                        "mensaje": "No se proporcionaron IDs de síntomas."})
+    conn = _db()
+    try:
+        det = _ofertas_para_sintomas(conn, ids, data.get("precio_min", ""),
+                                     data.get("precio_max", ""))
+        objetivo = _ids_set(ids)
+        prods = _economica_seleccion(det, objetivo)
+        detect = _nombres_sintomas(conn, objetivo)
+    finally:
+        _close(conn)
+    return jsonify({"ok": True, "productos": prods, "total": len(prods),
+                    "sintomas_ingresados_ids": sorted(objetivo),
+                    "sintomas_ingresados_nombres": detect})

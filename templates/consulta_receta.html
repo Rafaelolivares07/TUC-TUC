@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consulta de síntomas — TucTuc</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+.suggestion-item { padding: 8px 12px; cursor: pointer; border-bottom: 1px solid #f5f5f4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.suggestion-item:last-child { border-bottom: none; }
+.suggestion-item.selected { background: #166534; color: #fff; }
+.selected-sintoma { display: inline-flex; align-items: center; gap: 6px; background: #166534; color: #fff; font-size: .85rem; font-weight: 600; padding: 4px 6px 4px 12px; border-radius: 999px; }
+.selected-sintoma button { background: rgba(255,255,255,.25); border: 0; color: #fff; border-radius: 999px; width: 20px; height: 20px; line-height: 1; cursor: pointer; font-weight: 700; }
+.diagnostico-item { padding: 8px 0; border-bottom: 1px dotted #e7e5e4; font-size: .95rem; }
+.diagnostico-item:last-child { border-bottom: none; }
+.sintoma-faltante { color: #b45309; font-size: .85em; }
+.medicamento-item { padding: 10px 0; border-bottom: 1px solid #f5f5f4; font-size: .95rem; }
+.medicamento-item:last-child { border-bottom: none; }
+.info-sintomas { color: #57534e; font-size: .9em; }
+.linea-cobertura-completa { text-align: center; font-weight: 700; color: #166534; background: #f0fdf4; border: 1px dashed #86efac; border-radius: 8px; padding: 8px; margin: 8px 0; font-size: .85rem; }
+.advertencia-cobertura { background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: .9rem; }
+</style>
+</head>
+<body class="bg-stone-100 text-stone-900">
+<header class="bg-white border-b border-stone-200">
+  <div class="max-w-3xl mx-auto px-3 h-14 flex items-center gap-3">
+    <span class="w-8 h-8 rounded-lg bg-green-800 text-white font-extrabold text-xl leading-8 text-center select-none">+</span>
+    <span class="font-extrabold text-lg">Consulta de síntomas</span>
+    <span class="text-xs font-bold bg-green-100 text-green-900 rounded-full px-2 py-0.5">Clínico</span>
+    <span class="flex-1"></span>
+    <a href="/portal" class="text-sm text-stone-500 hover:text-stone-800">Inicio</a>
+  </div>
+</header>
+<div class="max-w-3xl mx-auto p-3 flex flex-col gap-3">
+
+  <div id="aviso-sesion" class="hidden bg-amber-100 border border-amber-400 rounded p-3 text-sm">
+    Entra a TucTuc primero para crear síntomas nuevos. Consultar sí se puede sin entrar.
+  </div>
+
+  <section class="bg-white rounded border p-3 flex flex-col gap-2">
+    <div class="font-bold text-sm">1. Síntomas <span class="font-normal text-stone-500">— escribe o elige, se agregan a la lista</span></div>
+    <div class="relative">
+      <input id="inputSintoma" class="border rounded p-2 w-full" placeholder="Escribe un síntoma…" autocomplete="off">
+      <div id="suggestions" class="absolute left-0 right-0 bg-white border rounded shadow-lg z-10 hidden max-h-56 overflow-y-auto" style="display:none"></div>
+    </div>
+    <div><button class="bg-green-800 text-white rounded px-3 py-2 text-sm font-bold" onclick="crearYSolicitarActualizacion()">Agregar / Crear síntoma</button></div>
+    <div class="font-bold text-sm mt-1">Síntomas agregados</div>
+    <div id="listaSintomas" class="flex flex-wrap gap-2"></div>
+  </section>
+
+  <section class="bg-white rounded border p-3 flex flex-col gap-2">
+    <div class="font-bold text-sm">2. Diagnósticos sugeridos <span class="font-normal text-stone-500">— se actualizan solos</span></div>
+    <div id="listaDiagnosticos" class="text-sm text-stone-500">Agrega síntomas para ver diagnósticos.</div>
+  </section>
+
+  <section class="bg-white rounded border p-3 flex flex-col gap-2">
+    <div class="font-bold text-sm">3. Medicamentos <span class="font-normal text-stone-500">— la receta</span></div>
+    <div class="flex items-center gap-2 flex-wrap">
+      <div id="costo-total-receta" class="font-bold text-green-900">Costo Total Estimado: $0</div>
+      <span class="flex-1"></span>
+      <button id="boton-toggle-receta" class="bg-stone-700 text-white rounded px-3 py-2 text-sm font-bold" onclick="alternarReceta()">Mostrar Receta Más Económica</button>
+    </div>
+    <div id="listaMedicamentos" class="text-sm text-stone-500">Agrega síntomas para ver medicamentos.</div>
+  </section>
+
+  <section class="bg-white rounded border p-3 flex flex-col gap-2">
+    <div class="font-bold text-sm">4. Resultado <span class="font-normal text-stone-500">— datos para análisis</span></div>
+    <div class="flex gap-2 flex-wrap">
+      <button class="bg-stone-700 text-white rounded px-3 py-2 text-sm font-bold" onclick="capturarDatos()">Capturar datos para análisis</button>
+      <button class="bg-teal-700 text-white rounded px-3 py-2 text-sm font-bold" onclick="capturarAsistenciaMedica()">Enviar a asistente médico</button>
+    </div>
+    <pre id="resultadoPrueba" class="bg-stone-900 text-green-100 text-xs rounded p-3 overflow-x-auto whitespace-pre-wrap">Aún no se han capturado datos.</pre>
+  </section>
+
+</div>
+
+<script>
+"use strict";
+/* Port V1 prueba_sintomas: misma lógica, IDs y mensajes. Solo cambia el estilo. */
+let sintomasSeleccionados = [];
+let timeoutBusqueda = null;
+let indiceSugerenciaSeleccionada = -1;
+
+const inputSintoma = document.getElementById('inputSintoma');
+const suggestionsDiv = document.getElementById('suggestions');
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c];
+  });
+}
+
+inputSintoma.addEventListener('input', function () {
+  clearTimeout(timeoutBusqueda);
+  const valor = this.value.trim();
+  if (valor.length > 1) {
+    timeoutBusqueda = setTimeout(() => buscarSintomas(valor), 300);
+  } else {
+    hideSuggestions();
+  }
+});
+
+inputSintoma.addEventListener('keydown', function (e) {
+  if (suggestionsDiv.style.display === 'block') {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const items = suggestionsDiv.querySelectorAll('.suggestion-item');
+      if (items.length === 0) return;
+      indiceSugerenciaSeleccionada = (indiceSugerenciaSeleccionada + 1) % items.length;
+      actualizarSeleccionVisual(items);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const items = suggestionsDiv.querySelectorAll('.suggestion-item');
+      if (items.length === 0) return;
+      indiceSugerenciaSeleccionada = (indiceSugerenciaSeleccionada - 1 + items.length) % items.length;
+      actualizarSeleccionVisual(items);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const items = suggestionsDiv.querySelectorAll('.suggestion-item');
+      if (items.length > 0 && indiceSugerenciaSeleccionada >= 0) {
+        items[indiceSugerenciaSeleccionada].click();
+      }
+    } else if (e.key === 'Escape') {
+      hideSuggestions();
+      indiceSugerenciaSeleccionada = -1;
+    }
+  }
+});
+
+function actualizarSeleccionVisual(items) {
+  items.forEach((item, index) => {
+    if (index === indiceSugerenciaSeleccionada) {
+      item.classList.add('selected');
+    } else {
+      item.classList.remove('selected');
+    }
+  });
+  if (indiceSugerenciaSeleccionada >= 0 && items[indiceSugerenciaSeleccionada]) {
+    items[indiceSugerenciaSeleccionada].scrollIntoView({ block: 'nearest' });
+  }
+}
+
+document.addEventListener('click', function (e) {
+  if (e.target !== inputSintoma && e.target !== suggestionsDiv) {
+    hideSuggestions();
+    indiceSugerenciaSeleccionada = -1;
+  }
+});
+
+function buscarSintomas(termino) {
+  fetch(`/api/sintomas/buscar?q=${encodeURIComponent(termino)}`)
+    .then(response => response.json())
+    .then(data => {
+      if (data.ok) {
+        mostrarSugerencias(data.sintomas);
+      } else {
+        console.error('Error en la API de búsqueda:', data.error);
+        hideSuggestions();
+      }
+    })
+    .catch(error => {
+      console.error('Error de red:', error);
+      hideSuggestions();
+    });
+}
+
+function mostrarSugerencias(sintomas) {
+  suggestionsDiv.innerHTML = '';
+  if (sintomas.length === 0) {
+    hideSuggestions();
+    return;
+  }
+  sintomas.forEach(s => {
+    const div = document.createElement('div');
+    div.className = 'suggestion-item';
+    div.textContent = s.nombre;
+    div.onclick = () => seleccionarSintoma(s.id, s.nombre);
+    suggestionsDiv.appendChild(div);
+  });
+  suggestionsDiv.style.display = 'block';
+  indiceSugerenciaSeleccionada = -1;
+}
+
+function hideSuggestions() {
+  suggestionsDiv.style.display = 'none';
+  indiceSugerenciaSeleccionada = -1;
+}
+
+function seleccionarSintoma(id, nombre) {
+  if (!sintomasSeleccionados.some(s => s.id === id && s.nombre === nombre)) {
+    sintomasSeleccionados.push({ id: id, nombre: nombre });
+    actualizarListaSintomas();
+    sugerirDiagnosticos();
+  }
+  inputSintoma.value = '';
+  hideSuggestions();
+}
+
+function crearYSolicitarActualizacion() {
+  const valor = inputSintoma.value.trim();
+  if (!valor) {
+    alert("Por favor, escribe un síntoma en el campo de búsqueda antes de hacer clic en 'Agregar/Crear Síntoma'.");
+    inputSintoma.focus();
+    return;
+  }
+  if (sintomasSeleccionados.some(s => s.nombre.toLowerCase() === valor.toLowerCase())) {
+    alert("Este síntoma ya ha sido agregado.");
+    inputSintoma.value = '';
+    return;
+  }
+  fetch('/api/sintomas/crear', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nombre: valor })
+  })
+    .then(response => response.json())
+    .then(data => {
+      if (data.ok) {
+        if (data.id) {
+          sintomasSeleccionados.push({ id: data.id, nombre: data.nombre });
+          console.log("Síntoma agregado:", data.nombre);
+        } else {
+          sintomasSeleccionados.push({ nombre: data.nombre, nuevo: true });
+          console.log("Síntoma temporal agregado:", data.nombre);
+        }
+        actualizarListaSintomas();
+        sugerirDiagnosticos();
+        inputSintoma.value = '';
+      } else {
+        alert("Error al crear síntoma: " + data.error);
+      }
+    })
+    .catch(error => {
+      console.error('Error de red al crear síntoma:', error);
+      sintomasSeleccionados.push({ nombre: valor, nuevo: true });
+      console.log("Síntoma temporal agregado:", valor);
+      actualizarListaSintomas();
+      sugerirDiagnosticos();
+      inputSintoma.value = '';
+    });
+}
+
+function actualizarListaSintomas() {
+  const lista = document.getElementById('listaSintomas');
+  lista.innerHTML = '';
+  sintomasSeleccionados.forEach((s, index) => {
+    const span = document.createElement('span');
+    span.className = 'selected-sintoma';
+    const etiqueta = s.id ? `(${s.id}) ${s.nombre}` : `[Nuevo] ${s.nombre}`;
+    span.textContent = etiqueta;
+    const btn = document.createElement('button');
+    btn.textContent = '×';
+    btn.setAttribute('aria-label', 'Quitar ' + s.nombre);
+    btn.onclick = () => {
+      sintomasSeleccionados.splice(index, 1);
+      actualizarListaSintomas();
+      sugerirDiagnosticos();
+    };
+    span.appendChild(btn);
+    lista.appendChild(span);
+  });
+}
+function sugerirDiagnosticos() {
+  window.ultimosResultados = {
+    sintomas_seleccionados: sintomasSeleccionados,
+    diagnosticos: [],
+    medicamentos: [],
+    datos_crudos_diagnosticos: { ok: false, error: "No se ha ejecutado la llamada aún." },
+    datos_crudos_productos: { ok: false, error: "No se ha ejecutado la llamada aún." }
+  };
+
+  if (sintomasSeleccionados.length === 0) {
+    document.getElementById('listaDiagnosticos').innerHTML = '<p>No hay síntomas para analizar.</p>';
+    document.getElementById('listaMedicamentos').innerHTML = '<p>No hay síntomas para sugerir medicamentos.</p>';
+    window.ultimosResultados.diagnosticos = [];
+    window.ultimosResultados.medicamentos = [];
+    return;
+  }
+
+  const idsSintomas = sintomasSeleccionados.filter(s => s.id).map(s => s.id);
+
+  if (idsSintomas.length === 0) {
+    document.getElementById('listaDiagnosticos').innerHTML = '<p>No hay síntomas con ID válido para analizar.</p>';
+    document.getElementById('listaMedicamentos').innerHTML = '<p>No hay medicamentos para mostrar (no hay IDs de síntomas válidos).</p>';
+    window.ultimosResultados.diagnosticos = ['No hay síntomas con ID válido para analizar.'];
+    window.ultimosResultados.medicamentos = ['No hay medicamentos para mostrar (no hay IDs de síntomas válidos).'];
+    return;
+  }
+
+  console.log("🔍 Iniciando solicitud de diagnósticos para IDs:", idsSintomas);
+
+  fetch('/api/diagnosticos/buscar_simple', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids_sintomas_usuario: idsSintomas })
+  })
+    .then(response => {
+      if (!response.ok) {
+        throw new Error(`Error HTTP: ${response.status} - ${response.statusText}`);
+      }
+      return response.json();
+    })
+    .then(data => {
+      console.log("🔍 Diagnósticos API response:", data);
+      const lista = document.getElementById('listaDiagnosticos');
+      lista.innerHTML = '';
+      if (data.ok && data.diagnosticos.length > 0) {
+        data.diagnosticos.forEach(d => {
+          const div = document.createElement('div');
+          div.className = 'diagnostico-item';
+          let descripcion_html = `<strong>${esc(d.descripcion)}</strong>`;
+          if (d.sintomas_faltantes && d.sintomas_faltantes.length > 0) {
+            descripcion_html += ` <span class="sintoma-faltante">[Faltan: ${esc(d.sintomas_faltantes.map(s => s.nombre).join(', '))}]</span>`;
+          }
+          div.innerHTML = descripcion_html;
+          lista.appendChild(div);
+        });
+        window.ultimosResultados.diagnosticos = Array.from(document.querySelectorAll('#listaDiagnosticos .diagnostico-item')).map(d => d.textContent);
+      } else if (data.mensaje) {
+        lista.innerHTML = `<p>${esc(data.mensaje)}</p>`;
+        window.ultimosResultados.diagnosticos = [data.mensaje];
+      } else {
+        lista.innerHTML = '<p>No se encontraron diagnósticos asociados a los síntomas.</p>';
+        window.ultimosResultados.diagnosticos = ['No se encontraron diagnósticos.'];
+      }
+      window.ultimosResultados.datos_crudos_diagnosticos = data;
+
+      productosEconomicos = [];
+
+      fetch('/api/medicamentos/por_sintomas_ids', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids_sintomas_usuario: idsSintomas })
+      })
+        .then(response => {
+          if (!response.ok) {
+            throw new Error(`Error HTTP en medicamentos: ${response.status} - ${response.statusText}`);
+          }
+          return response.json();
+        })
+        .then(dataProductos => {
+          console.log("🔍 Medicamentos API response:", dataProductos);
+          const listaMed = document.getElementById('listaMedicamentos');
+          listaMed.innerHTML = '';
+
+          let costoTotalReceta = 0;
+          let costoTotalAntesLinea = 0;
+
+          if (dataProductos.ok && dataProductos.productos && dataProductos.productos.length > 0) {
+            const sintomasObjetivoSet = new Set(sintomasSeleccionados.filter(s => s.nombre).map(s => s.nombre.toLowerCase()));
+            console.log("🔍 Síntomas objetivo (a cubrir):", Array.from(sintomasObjetivoSet));
+
+            let sintomasCubiertosSet = new Set();
+            let coberturaCompletaAlcanzada = false;
+            productosOriginales = dataProductos.productos;
+            for (let i = 0; i < dataProductos.productos.length; i++) {
+              const p = dataProductos.productos[i];
+
+              const sintomasDelMedicamento = p.sintomas_totales || [];
+              const sintomasCoincidentesDelMedicamento = sintomasDelMedicamento.filter(nombre => sintomasObjetivoSet.has(nombre.toLowerCase()));
+              const sintomasSobrantesDelMedicamento = sintomasDelMedicamento.filter(nombre => !sintomasObjetivoSet.has(nombre.toLowerCase()));
+
+              sintomasCoincidentesDelMedicamento.forEach(nombre => sintomasCubiertosSet.add(nombre.toLowerCase()));
+
+              const divMed = document.createElement('div');
+              divMed.className = 'medicamento-item';
+
+              let fabricanteTexto = p.fabricante ? ` - ${esc(p.fabricante)}` : '';
+              let componenteTexto = p.componente_activo ? ` (${esc(p.componente_activo)})` : '';
+
+              let infoSintomas = ` (Trata: `;
+              if (sintomasCoincidentesDelMedicamento.length > 0) {
+                infoSintomas += `<strong>${esc(sintomasCoincidentesDelMedicamento.join(', '))}</strong>`;
+                if (sintomasSobrantesDelMedicamento.length > 0) {
+                  infoSintomas += `, también `;
+                }
+              }
+              if (sintomasSobrantesDelMedicamento.length > 0) {
+                infoSintomas += `<em>${esc(sintomasSobrantesDelMedicamento.join(', '))}</em>`;
+              }
+              infoSintomas += `)`;
+
+              divMed.innerHTML = `- ${esc(p.nombre)} ${componenteTexto}${fabricanteTexto} - $${p.precio} <span class="info-sintomas">${infoSintomas}</span>`;
+
+              listaMed.appendChild(divMed);
+
+              costoTotalReceta += p.precio;
+
+              if (!coberturaCompletaAlcanzada && sintomasCubiertosSet.size === sintomasObjetivoSet.size) {
+                coberturaCompletaAlcanzada = true;
+                console.log(`✅ Cobertura completa lograda después del medicamento ${i + 1}: ${p.nombre}`);
+
+                costoTotalAntesLinea += p.precio;
+
+                const divLinea = document.createElement('div');
+                divLinea.className = 'linea-cobertura-completa';
+                divLinea.textContent = '--- Cobertura de Síntomas Completa ---';
+                listaMed.appendChild(divLinea);
+              } else if (!coberturaCompletaAlcanzada) {
+                costoTotalAntesLinea += p.precio;
+              }
+            }
+
+            if (!coberturaCompletaAlcanzada) {
+              console.log("⚠️ Advertencia: No se logró cubrir todos los síntomas con los medicamentos sugeridos.");
+              const divAdvertencia = document.createElement('div');
+              divAdvertencia.className = 'advertencia-cobertura';
+              divAdvertencia.textContent = '⚠️ No se encontraron medicamentos que cubran todos los síntomas ingresados.';
+              listaMed.appendChild(divAdvertencia);
+            }
+
+            document.getElementById('costo-total-receta').textContent = `Costo Total Estimado (hasta cobertura): $${costoTotalAntesLinea}`;
+
+            window.ultimosResultados.medicamentos = Array.from(document.querySelectorAll('#listaMedicamentos .medicamento-item')).map(m => m.textContent);
+          } else {
+            listaMed.innerHTML = '<p>No se encontraron medicamentos sugeridos para los síntomas ingresados.</p>';
+            document.getElementById('costo-total-receta').textContent = `Costo Total Estimado: $0`;
+            window.ultimosResultados.medicamentos = ['No se encontraron medicamentos sugeridos.'];
+          }
+          window.ultimosResultados.datos_crudos_productos = dataProductos;
+        })
+        .catch(error => {
+          console.error('Error obteniendo medicamentos desde la nueva ruta:', error);
+          document.getElementById('listaMedicamentos').innerHTML = '<p>Error al obtener medicamentos desde la nueva ruta. Revisa la consola.</p>';
+          document.getElementById('costo-total-receta').textContent = `Costo Total Estimado: Error`;
+          window.ultimosResultados.medicamentos = [`Error al obtener medicamentos: ${error.message}`];
+          window.ultimosResultados.datos_crudos_productos = { ok: false, error: error.message, productos: [] };
+        });
+    })
+    .catch(error => {
+      console.error('❌ Error en la solicitud de diagnósticos:', error);
+      document.getElementById('listaDiagnosticos').innerHTML = '<p>Error al obtener diagnósticos. Revisa la consola.</p>';
+      document.getElementById('listaMedicamentos').innerHTML = '<p>No se pudieron obtener medicamentos debido a un error en los diagnósticos.</p>';
+
+      window.ultimosResultados.diagnosticos = [`Error de diagnóstico: ${error.message}`];
+      window.ultimosResultados.medicamentos = ['No disponibles (error de diagnóstico).'];
+      window.ultimosResultados.datos_crudos_diagnosticos = { ok: false, error: error.message };
+      window.ultimosResultados.datos_crudos_productos = { ok: false, error: 'No se llamó a /api/medicamentos/por_sintomas_ids debido al error previo.' };
+    });
+}
+
+function capturarDatos() {
+  const datos = window.ultimosResultados || {
+    sintomas_seleccionados: sintomasSeleccionados,
+    diagnosticos: Array.from(document.querySelectorAll('#listaDiagnosticos .diagnostico-item')).map(d => d.textContent),
+    medicamentos: Array.from(document.querySelectorAll('#listaMedicamentos .medicamento-item')).map(m => m.textContent),
+    datos_crudos_diagnosticos: "No disponibles",
+    datos_crudos_productos: "No disponibles"
+  };
+
+  const resultado = document.getElementById('resultadoPrueba');
+  resultado.textContent = JSON.stringify(datos, null, 2);
+
+  navigator.clipboard.writeText(JSON.stringify(datos, null, 2));
+  alert("Datos completos (incluyendo datos crudos de APIs) copiados al portapapeles para análisis.");
+}
+
+function generarJsonAsistenciaMedica() {
+  const datos = window.ultimosResultados || {
+    sintomas_seleccionados: sintomasSeleccionados,
+    diagnosticos: Array.from(document.querySelectorAll('#listaDiagnosticos .diagnostico-item')).map(d => d.textContent),
+    medicamentos: Array.from(document.querySelectorAll('#listaMedicamentos .medicamento-item')).map(m => m.textContent),
+    datos_crudos_diagnosticos: "No disponibles",
+    datos_crudos_productos: "No disponibles"
+  };
+
+  const jsonAsistencia = {
+    consulta: {
+      id: null,
+      timestamp: new Date().toISOString(),
+      paciente: {
+        id: null,
+        nombre: "Paciente Anónimo"
+      }
+    },
+    entrada_usuario: {
+      sintomas_ingresados: datos.sintomas_seleccionados.map(s => ({
+        id: s.id,
+        nombre: s.nombre
+      }))
+    },
+    analisis_sistema: {
+      diagnosticos_posibles: [],
+      medicamentos_sugeridos: []
+    },
+    estado_cobertura: {
+      sintomas_objetivo: datos.sintomas_seleccionados.map(s => s.nombre),
+      sintomas_cubiertos: [],
+      cobertura_completa_lograda: false,
+      medicamentos_para_cobertura_completa: []
+    }
+  };
+
+  if (datos.datos_crudos_diagnosticos && datos.datos_crudos_diagnosticos.ok) {
+    jsonAsistencia.analisis_sistema.diagnosticos_posibles = datos.datos_crudos_diagnosticos.diagnosticos.map(d => ({
+      id: d.id,
+      descripcion: d.descripcion,
+      sintomas_faltantes_para_confirmar: d.sintomas_faltantes.map(s => ({
+        id: s.id,
+        nombre: s.nombre
+      }))
+    }));
+  }
+
+  if (datos.datos_crudos_productos && datos.datos_crudos_productos.ok) {
+    const productos = datos.datos_crudos_productos.productos;
+    const idsSintomasObjetivo = new Set(datos.sintomas_seleccionados.map(s => s.id));
+    let sintomasCubiertosSet = new Set();
+    let medicamentosCobertura = [];
+    let coberturaLograda = false;
+
+    jsonAsistencia.analisis_sistema.medicamentos_sugeridos = productos.map(p => {
+      const idsCoincidentes = p.ids_coincidentes || [];
+      const idsSobrantes = p.ids_sobrantes || [];
+
+      idsCoincidentes.forEach(id => sintomasCubiertosSet.add(id));
+
+      if (!coberturaLograda && sintomasCubiertosSet.size === idsSintomasObjetivo.size) {
+        coberturaLograda = true;
+        medicamentosCobertura.push(p.nombre);
+      }
+
+      return {
+        id: p.precio_id,
+        nombre: p.nombre,
+        componente_activo: p.componente_activo,
+        fabricante: p.fabricante,
+        precio: p.precio,
+        sintomas_tratados: {
+          coincidentes_con_usuario: p.sintomas_coincidentes_nombres || [],
+          sobrantes: p.sintomas_sobrantes_nombres || []
+        },
+        score_relevancia: p.score
+      };
+    });
+
+    jsonAsistencia.estado_cobertura.sintomas_cubiertos = Array.from(sintomasCubiertosSet).map(id => {
+      const sintomaObj = datos.sintomas_seleccionados.find(s => s.id === id);
+      return sintomaObj ? sintomaObj.nombre : `Síntoma ID ${id}`;
+    });
+    jsonAsistencia.estado_cobertura.cobertura_completa_lograda = coberturaLograda;
+    jsonAsistencia.estado_cobertura.medicamentos_para_cobertura_completa = medicamentosCobertura;
+  }
+
+  return jsonAsistencia;
+}
+
+function capturarAsistenciaMedica() {
+  const jsonAsistencia = generarJsonAsistenciaMedica();
+
+  const resultado = document.getElementById('resultadoPrueba');
+  resultado.textContent = JSON.stringify(jsonAsistencia, null, 2);
+
+  navigator.clipboard.writeText(JSON.stringify(jsonAsistencia, null, 2));
+  alert("JSON de Asistencia Médica copiado al portapapeles.");
+}
+
+let estadoRecetaActual = 'eficiente';
+let productosOriginales = [];
+let productosEconomicos = [];
+
+function alternarReceta() {
+  if (estadoRecetaActual === 'eficiente') {
+    estadoRecetaActual = 'economica';
+    document.getElementById('boton-toggle-receta').textContent = 'Volver a Receta Eficiente';
+    mostrarRecetaEconomica();
+  } else {
+    estadoRecetaActual = 'eficiente';
+    document.getElementById('boton-toggle-receta').textContent = 'Mostrar Receta Más Económica';
+    mostrarRecetaOriginal();
+  }
+}
+
+function mostrarRecetaOriginal() {
+  if (productosOriginales.length === 0) {
+    console.warn("⚠️ No hay productos originales guardados para mostrar.");
+    return;
+  }
+  procesarYMostrarMedicamentos(productosOriginales, 'original');
+}
+
+function mostrarRecetaEconomica() {
+  if (productosEconomicos.length === 0) {
+    console.log("🔍 Buscando receta económica...");
+    const sintomasObjetivoIds = new Set(sintomasSeleccionados.filter(s => s.id).map(s => s.id));
+    if (sintomasObjetivoIds.size === 0) {
+      alert("No hay síntomas seleccionados para calcular una receta económica.");
+      estadoRecetaActual = 'eficiente';
+      document.getElementById('boton-toggle-receta').textContent = 'Mostrar Receta Más Económica';
+      return;
+    }
+
+    fetch('/api/medicamentos/economicos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids_sintomas_usuario: Array.from(sintomasObjetivoIds) })
+    })
+      .then(response => {
+        if (!response.ok) {
+          alert("La funcionalidad de receta económica aún no está completamente implementada en el backend o ocurrió un error.");
+          console.error("La ruta /api/medicamentos/economicos no está disponible o falló:", response.status, response.statusText);
+          estadoRecetaActual = 'eficiente';
+          document.getElementById('boton-toggle-receta').textContent = 'Mostrar Receta Más Económica';
+          return { ok: false, error: "Ruta no disponible o error", productos: [] };
+        }
+        return response.json();
+      })
+      .then(dataProductosEconomicos => {
+        if (dataProductosEconomicos.ok && dataProductosEconomicos.productos && dataProductosEconomicos.productos.length > 0) {
+          productosEconomicos = dataProductosEconomicos.productos;
+          procesarYMostrarMedicamentos(productosEconomicos, 'economica');
+        } else {
+          console.error("Error o respuesta vacía de /api/medicamentos/economicos:", dataProductosEconomicos);
+          alert("No se pudo obtener la receta económica. Revisa la consola.");
+          estadoRecetaActual = 'eficiente';
+          document.getElementById('boton-toggle-receta').textContent = 'Mostrar Receta Más Económica';
+        }
+      })
+      .catch(error => {
+        console.error('Error obteniendo medicamentos económicos:', error);
+        alert("Error al intentar obtener la receta económica. Revisa la consola.");
+        estadoRecetaActual = 'eficiente';
+        document.getElementById('boton-toggle-receta').textContent = 'Mostrar Receta Más Económica';
+      });
+  } else {
+    procesarYMostrarMedicamentos(productosEconomicos, 'economica');
+  }
+}
+
+function procesarYMostrarMedicamentos(listaProductos, tipoRecetaEtiqueta) {
+  const listaMed = document.getElementById('listaMedicamentos');
+  listaMed.innerHTML = '';
+
+  let costoTotalReceta = 0;
+  let costoTotalAntesLinea = 0;
+  let sintomasCubiertosSet = new Set();
+  let coberturaCompletaAlcanzada = false;
+
+  const idsSintomasObjetivoSet = new Set(sintomasSeleccionados.filter(s => s.id).map(s => s.id));
+  console.log(`🔍 Procesando receta (${tipoRecetaEtiqueta}): Síntomas objetivo (IDs):`, Array.from(idsSintomasObjetivoSet));
+
+  if (listaProductos && listaProductos.length > 0) {
+    for (let i = 0; i < listaProductos.length; i++) {
+      const p = listaProductos[i];
+
+      const idsSintomasDelMedicamento = p.sintomas_ids_asociados || [];
+      const idsCoincidentesDelMedicamento = idsSintomasDelMedicamento.filter(id => idsSintomasObjetivoSet.has(id));
+      const idsSobrantesDelMedicamento = idsSintomasDelMedicamento.filter(id => !idsSintomasObjetivoSet.has(id));
+      const nombresCoincidentesDelMedicamento = p.sintomas_coincidentes_nombres || idsCoincidentesDelMedicamento.map(id => `Síntoma ID ${id}`);
+      const nombresSobrantesDelMedicamento = p.sintomas_sobrantes_nombres || idsSobrantesDelMedicamento.map(id => `Síntoma ID ${id}`);
+
+      idsCoincidentesDelMedicamento.forEach(id => sintomasCubiertosSet.add(id));
+
+      const divMed = document.createElement('div');
+      divMed.className = 'medicamento-item';
+
+      let fabricanteTexto = p.fabricante ? ` - ${esc(p.fabricante)}` : '';
+      let componenteTexto = p.componente_activo ? ` (${esc(p.componente_activo)})` : '';
+
+      let infoSintomas = ` (Trata: `;
+      if (nombresCoincidentesDelMedicamento.length > 0) {
+        infoSintomas += `<strong>${esc(nombresCoincidentesDelMedicamento.join(', '))}</strong>`;
+        if (nombresSobrantesDelMedicamento.length > 0) {
+          infoSintomas += `, también `;
+        }
+      }
+      if (nombresSobrantesDelMedicamento.length > 0) {
+        infoSintomas += `<em>${esc(nombresSobrantesDelMedicamento.join(', '))}</em>`;
+      }
+      infoSintomas += `)`;
+
+      divMed.innerHTML = `- ${esc(p.nombre)} ${componenteTexto}${fabricanteTexto} - $${p.precio} <span class="info-sintomas">${infoSintomas}</span>`;
+
+      listaMed.appendChild(divMed);
+
+      costoTotalReceta += p.precio;
+
+      if (!coberturaCompletaAlcanzada && sintomasCubiertosSet.size === idsSintomasObjetivoSet.size) {
+        coberturaCompletaAlcanzada = true;
+        console.log(`✅ Cobertura completa lograda después del medicamento ${i + 1} (${tipoRecetaEtiqueta}): ${p.nombre}`);
+
+        costoTotalAntesLinea += p.precio;
+
+        const divLinea = document.createElement('div');
+        divLinea.className = 'linea-cobertura-completa';
+        divLinea.textContent = `--- Cobertura de Síntomas Completa (${tipoRecetaEtiqueta === 'economica' ? 'Económica' : 'Eficiente'}) ---`;
+        listaMed.appendChild(divLinea);
+      } else if (!coberturaCompletaAlcanzada) {
+        costoTotalAntesLinea += p.precio;
+      }
+    }
+
+    if (!coberturaCompletaAlcanzada) {
+      console.log(`⚠️ Advertencia: No se logró cubrir todos los síntomas con la receta ${tipoRecetaEtiqueta}.`);
+      const divAdvertencia = document.createElement('div');
+      divAdvertencia.className = 'advertencia-cobertura';
+      divAdvertencia.textContent = `⚠️ No se encontraron medicamentos suficientes para cubrir todos los síntomas ingresados con la receta ${tipoRecetaEtiqueta}.`;
+      listaMed.appendChild(divAdvertencia);
+    }
+
+    const costoAPresentar = coberturaCompletaAlcanzada ? costoTotalAntesLinea : costoTotalReceta;
+    const textoCosto = tipoRecetaEtiqueta === 'economica' ? '(Receta Económica)' : '(Receta Eficiente)';
+    document.getElementById('costo-total-receta').textContent = `Costo Total Estimado ${textoCosto}: $${costoAPresentar}`;
+
+  } else {
+    listaMed.innerHTML = `<p>No se encontraron medicamentos para la receta ${tipoRecetaEtiqueta} con los síntomas ingresados.</p>`;
+    document.getElementById('costo-total-receta').textContent = `Costo Total Estimado (${tipoRecetaEtiqueta}): $0`;
+  }
+}
+
+/* Legado V1 sin llamadas (el botón usa alternarReceta): se conserva tal cual. */
+function reordenarPorEconomia() {
+  const sintomasObjetivoIds = new Set(sintomasSeleccionados.filter(s => s.id).map(s => s.id));
+  if (sintomasObjetivoIds.size === 0) {
+    alert("No hay síntomas seleccionados para calcular una receta económica.");
+    return;
+  }
+
+  fetch('/api/medicamentos/economicos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids_sintomas_usuario: Array.from(sintomasObjetivoIds) })
+  })
+    .then(response => {
+      if (!response.ok) {
+        alert("La funcionalidad de receta económica aún no está completamente implementada en el backend.");
+        console.error("La ruta /api/medicamentos/economicos no está disponible.");
+        return { ok: false, error: "Ruta no disponible", productos: [] };
+      }
+      return response.json();
+    })
+    .then(dataProductosEconomicos => {
+      if (dataProductosEconomicos.ok && dataProductosEconomicos.productos && dataProductosEconomicos.productos.length > 0) {
+        const listaMed = document.getElementById('listaMedicamentos');
+        listaMed.innerHTML = '';
+
+        let costoTotalRecetaEconomica = 0;
+        let costoTotalAntesLineaEconomica = 0;
+        let sintomasCubiertosSet = new Set();
+        let coberturaCompletaAlcanzada = false;
+
+        for (let i = 0; i < dataProductosEconomicos.productos.length; i++) {
+          const p = dataProductosEconomicos.productos[i];
+
+          const sintomasDelMedicamento = p.sintomas_totales || [];
+          const sintomasCoincidentesDelMedicamento = sintomasDelMedicamento.filter(nombre => {
+            const sintomaObj = sintomasSeleccionados.find(s => s.nombre.toLowerCase() === nombre.toLowerCase());
+            return sintomaObj && sintomasObjetivoIds.has(sintomaObj.id);
+          });
+          const sintomasSobrantesDelMedicamento = sintomasDelMedicamento.filter(nombre => {
+            const sintomaObj = sintomasSeleccionados.find(s => s.nombre.toLowerCase() === nombre.toLowerCase());
+            return !sintomaObj || !sintomasObjetivoIds.has(sintomaObj.id);
+          });
+
+          sintomasCoincidentesDelMedicamento.forEach(nombre => {
+            const sintomaObj = sintomasSeleccionados.find(s => s.nombre.toLowerCase() === nombre.toLowerCase());
+            if (sintomaObj) {
+              sintomasCubiertosSet.add(sintomaObj.nombre.toLowerCase());
+            }
+          });
+
+          const divMed = document.createElement('div');
+          divMed.className = 'medicamento-item';
+
+          let fabricanteTexto = p.fabricante ? ` - ${esc(p.fabricante)}` : '';
+          let componenteTexto = p.componente_activo ? ` (${esc(p.componente_activo)})` : '';
+
+          let infoSintomas = ` (Trata: `;
+          if (sintomasCoincidentesDelMedicamento.length > 0) {
+            infoSintomas += `<strong>${esc(sintomasCoincidentesDelMedicamento.join(', '))}</strong>`;
+            if (sintomasSobrantesDelMedicamento.length > 0) {
+              infoSintomas += `, también `;
+            }
+          }
+          if (sintomasSobrantesDelMedicamento.length > 0) {
+            infoSintomas += `<em>${esc(sintomasSobrantesDelMedicamento.join(', '))}</em>`;
+          }
+          infoSintomas += `)`;
+
+          divMed.innerHTML = `- ${esc(p.nombre)} ${componenteTexto}${fabricanteTexto} - $${p.precio} <span class="info-sintomas">${infoSintomas}</span>`;
+
+          listaMed.appendChild(divMed);
+
+          costoTotalRecetaEconomica += p.precio;
+
+          if (!coberturaCompletaAlcanzada && sintomasCubiertosSet.size === sintomasObjetivoIds.size) {
+            coberturaCompletaAlcanzada = true;
+            console.log(`✅ Cobertura completa lograda con la receta económica después del medicamento ${i + 1}: ${p.nombre}`);
+
+            costoTotalAntesLineaEconomica += p.precio;
+
+            const divLinea = document.createElement('div');
+            divLinea.className = 'linea-cobertura-completa';
+            divLinea.textContent = '--- Cobertura de Síntomas Completa (Económica) ---';
+            listaMed.appendChild(divLinea);
+          } else if (!coberturaCompletaAlcanzada) {
+            costoTotalAntesLineaEconomica += p.precio;
+          }
+        }
+
+        if (!coberturaCompletaAlcanzada) {
+          console.log("⚠️ Advertencia: No se logró cubrir todos los síntomas con la receta económica sugerida.");
+          const divAdvertencia = document.createElement('div');
+          divAdvertencia.className = 'advertencia-cobertura';
+          divAdvertencia.textContent = '⚠️ La receta económica no cubrió todos los síntomas ingresados.';
+          listaMed.appendChild(divAdvertencia);
+        }
+
+        document.getElementById('costo-total-receta').textContent = `Costo Total Estimado (Receta Económica): $${costoTotalAntesLineaEconomica}`;
+      } else {
+        console.error("Error o respuesta vacía de /api/medicamentos/economicos:", dataProductosEconomicos);
+        alert("No se pudo obtener la receta económica. Revisa la consola.");
+      }
+    })
+    .catch(error => {
+      console.error('Error obteniendo medicamentos económicos:', error);
+      alert("Error al intentar obtener la receta económica. Revisa la consola.");
+    });
+}
+</script>
+</body>
+</html>

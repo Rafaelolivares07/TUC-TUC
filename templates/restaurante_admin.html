@@ -211,6 +211,8 @@
                         class="border rounded-lg px-3 py-2 text-sm w-28 {{ '' if restaurante.tipo_restaurante == 'menu_dia' else 'hidden' }}">
                     <input id="cat-precio" type="number" placeholder="Precio $" min="0" step="500"
                         class="border rounded-lg px-3 py-2 text-sm w-28 {{ 'hidden' if restaurante.tipo_restaurante == 'menu_dia' }}">
+                    <input id="cat-comision" type="number" placeholder="Comisión %" title="Comisión Tuc-Tuc: mínimo 10%. Solo la ves tú." value="10" min="10" max="99.99" step="0.5"
+                        class="border rounded-lg px-3 py-2 text-sm w-28 {{ 'hidden' if restaurante.tipo_restaurante == 'menu_dia' }}">
                     <label class="inline-flex items-center gap-2 text-sm font-semibold text-gray-700 {{ 'hidden' if restaurante.tipo_restaurante == 'menu_dia' }}">
                         <input id="cat-es-adicion" type="checkbox" class="w-4 h-4 text-amber-600 rounded focus:ring-amber-500">
                         Es adicion
@@ -1573,6 +1575,9 @@ async function guardarOpcion() {
     const nombre = document.getElementById('cat-nombre').value.trim();
     if (!tipo) return toast('Selecciona una categoría', false);
     if (!nombre) return toast('Escribe el nombre', false);
+    const comisionRaw = (document.getElementById('cat-comision') || {}).value;
+    const comision = (comisionRaw === '' || comisionRaw == null) ? 10 : parseFloat(comisionRaw);
+    if (!(comision >= 10) || comision >= 100) return toast('La comisión va de 10% a 99.99%', false);
     if (_guardandoOpcion) return;
 
     document.getElementById('autocomplete-dropdown').classList.add('hidden');
@@ -1610,7 +1615,8 @@ async function guardarOpcion() {
         nombre,
         descripcion: document.getElementById('cat-descripcion').value.trim(),
         tipo_oferta: tipoOferta,
-        es_adicion: Boolean(esAdicionEl && esAdicionEl.checked)
+        es_adicion: Boolean(esAdicionEl && esAdicionEl.checked),
+        comision_pct: comision
     };
     if (TIPO_REST === 'carta' || TIPO_REST === 'ambos') {
         body.precio = parseFloat(document.getElementById('cat-precio').value) || 0;
@@ -1661,6 +1667,7 @@ function editarOpcion(id) {
     if (esAdicionEl) esAdicionEl.checked = Boolean(opcion.es_adicion);
     if (TIPO_REST === 'carta' || TIPO_REST === 'ambos') {
         document.getElementById('cat-precio').value = Number(opcion.precio || 0);
+    const comEl = document.getElementById('cat-comision'); if (comEl) comEl.value = (opcion.comision_pct != null ? opcion.comision_pct : 10);
     } else {
         document.getElementById('cat-recargo').value = Number(opcion.recargo || 0);
     }
@@ -1686,6 +1693,7 @@ function limpiarFormCatalogo() {
         document.getElementById('cat-recargo').value = '0';
     } else {
         document.getElementById('cat-precio').value = '';
+        const comEl = document.getElementById('cat-comision'); if (comEl) comEl.value = '10';
     }
 }
 

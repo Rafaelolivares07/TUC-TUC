@@ -849,6 +849,8 @@ def api_opciones(slug):
         except Exception:
             pass
 
+        from ..marketplace_comisiones import asegurar_comisiones
+        asegurar_comisiones()
         filtro_publico = ""
         if solo_publicos or not mostrar_cero:
             filtro_publico += " AND precio > 0"
@@ -858,7 +860,8 @@ def api_opciones(slug):
         opciones = conn.execute(
             "SELECT id, categoria AS tipo, nombre, recargo, precio, imagen, disponible AS activo, "
             "descripcion, orden, COALESCE(es_adicion, FALSE) AS es_adicion, "
-            f"{TIPO_OFERTA_SQL} AS tipo_oferta FROM productos p "
+            f"{TIPO_OFERTA_SQL} AS tipo_oferta, c.comision_pct FROM productos p "
+            "LEFT JOIN marketplace_condiciones c ON c.producto_id=p.id AND c.negocio_id=p.negocio_id AND c.activa "
             f"WHERE negocio_id = %s AND disponible = TRUE{filtro_publico} ORDER BY orden, id",
             (rest['tercero_id'],)
         ).fetchall()
@@ -874,9 +877,17 @@ def api_opciones(slug):
                 (rest['tercero_id'],)
             ).fetchall()
         conn.close()
+        ops = []
+        for o in opciones:
+            d = dict(o)
+            if solo_publicos:
+                d.pop('comision_pct', None)
+            elif d.get('comision_pct') is not None:
+                d['comision_pct'] = float(d['comision_pct'])
+            ops.append(d)
         return jsonify({
             'ok': True,
-            'opciones': [dict(o) for o in opciones],
+            'opciones': ops,
             'adiciones': [dict(o) for o in adiciones],
             'catalogo': {
                 'mostrar_adiciones_en_carta': bool(rest['mostrar_adiciones_en_carta'])
@@ -1011,6 +1022,13 @@ def api_opcion_crear(slug):
         return jsonify({'ok': False, 'error': 'Categoría requerida'}), 400
     if not nombre:
         return jsonify({'ok': False, 'error': 'Nombre requerido'}), 400
+    from ..marketplace_comisiones import (COMISION_MINIMA_PCT, activar_condiciones,
+                                          asegurar_comisiones, porcentaje_comision)
+    try:
+        comision = porcentaje_comision(data.get('comision_pct')) if data.get('comision_pct') not in (None, '') else COMISION_MINIMA_PCT
+    except ValueError as error:
+        return jsonify({'ok': False, 'error': str(error)}), 400
+    asegurar_comisiones()
     try:
         conn = get_db_connection()
         _asegurar_catalogo_adiciones_restaurante(conn)
@@ -1074,6 +1092,8 @@ def api_opcion_crear(slug):
                 (rest['tercero_id'], tipo, nombre, recargo, precio, descripcion or None, es_adicion, tipo_oferta)
             )
             _sync_precio(conn, rest['tercero_id'], r[0])
+        _opid = opcion_id if opcion_id else r[0]
+        activar_condiciones(conn, _opid, rest['tercero_id'], comision)
         conn.commit()
         grupo_auto = None
         try:

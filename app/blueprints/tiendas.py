@@ -1463,6 +1463,8 @@ def api_tienda_productos(slug):
         solo_publicos = request.args.get('publico') == '1'
         mostrar_cero = negocio.get('mostrar_productos_precio_cero', True)
         asegurar_tipo_oferta(conn)
+        from ..marketplace_comisiones import asegurar_comisiones
+        asegurar_comisiones()
         filtro_adicional = ""
         if solo_publicos or not mostrar_cero:
             filtro_adicional += " AND precio > 0"
@@ -1471,7 +1473,8 @@ def api_tienda_productos(slug):
 
         productos = conn.execute(
             "SELECT id, nombre, categoria, precio, costo, imagen, disponible, orden, descripcion, codigo_barra, catalogo_id, iva_pct, "
-            f"{TIPO_OFERTA_SQL} AS tipo_oferta FROM productos p "
+            f"{TIPO_OFERTA_SQL} AS tipo_oferta, c.comision_pct FROM productos p "
+            "LEFT JOIN marketplace_condiciones c ON c.producto_id=p.id AND c.negocio_id=p.negocio_id AND c.activa "
             f"WHERE negocio_id = %s{filtro_adicional} ORDER BY categoria, orden, nombre",
             (negocio['tercero_id'],)
         ).fetchall()
@@ -1567,7 +1570,7 @@ def api_tienda_productos(slug):
             doc = doc_dict.get(pid)
             comps = te_dict.get(pid, [])
             cat_p = p['categoria'] or ''
-            resultado.append({
+            item = {
                 'id': pid, 'nombre': p['nombre'], 'categoria': cat_p, 'tipo_oferta': p['tipo_oferta'],
                 'precio': float(p['precio']), 'costo': float(p['costo'] or 0), 'imagen': _foto_producto_tienda(p['imagen'], slug, pid),
                 'disponible': p['disponible'], 'orden': p['orden'],
@@ -1583,7 +1586,10 @@ def api_tienda_productos(slug):
                 'es_receta': len(comps) > 0,
                 'es_adicion': cat_p in ad_cats,
                 'componentes': comps
-            })
+            }
+            if not solo_publicos:
+                item['comision_pct'] = float(p['comision_pct']) if p['comision_pct'] is not None else None
+            resultado.append(item)
         if solo_publicos and request.host.split(':', 1)[0] in ('tuc-tuc.co', 'www.tuc-tuc.co'):
             for producto in resultado:
                 producto.pop('costo', None)
@@ -1630,6 +1636,13 @@ def api_tienda_producto_crear(slug):
             return jsonify({'ok': False, 'error': 'Tipo de oferta inválido'}), 400
         if not nombre:
             return jsonify({'ok': False, 'error': 'Nombre requerido'}), 400
+        from ..marketplace_comisiones import (COMISION_MINIMA_PCT, activar_condiciones,
+                                              asegurar_comisiones, porcentaje_comision)
+        try:
+            comision = porcentaje_comision(data.get('comision_pct')) if data.get('comision_pct') not in (None, '') else COMISION_MINIMA_PCT
+        except ValueError as error:
+            return jsonify({'ok': False, 'error': str(error)}), 400
+        asegurar_comisiones()
         conn = get_db_connection()
         asegurar_tipo_oferta(conn)
         tienda = conn.execute("SELECT id, tercero_id, admin_id FROM tiendas WHERE slug = %s", (slug,)).fetchone()
@@ -1670,6 +1683,7 @@ def api_tienda_producto_crear(slug):
             ).fetchone()
             nuevo_id = row['id']
             _sync_precio(conn, tienda['tercero_id'], nuevo_id)
+            activar_condiciones(conn, nuevo_id, tienda['tercero_id'], comision)
         conn.commit()
         grupo_auto = None
         try:

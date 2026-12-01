@@ -75,8 +75,41 @@ def _crear_tablas():
         conn.commit()
 
 
+def _condiciones_p2():
+    # P2 (2026-12-01, orden Rafa): todo lo publico sin condicion queda en 10%.
+    # Idempotente: solo inserta donde no hay condicion activa; respeta desactivadas.
+    with get_db_connection() as conn:
+        conn.execute("""
+            INSERT INTO marketplace_condiciones (producto_id, negocio_id, comision_pct, parte_promotor_pct)
+            SELECT p.id, p.negocio_id, %s, %s
+              FROM productos p
+              JOIN tiendas t ON t.tercero_id = p.negocio_id
+             WHERE t.activo IS TRUE AND (t.fecha_vence IS NULL OR t.fecha_vence >= CURRENT_DATE)
+               AND p.disponible IS TRUE AND p.precio > 0 AND COALESCE(p.es_adicion, FALSE) = FALSE
+               AND NOT EXISTS (SELECT 1 FROM marketplace_condiciones c
+                                WHERE c.producto_id=p.id AND c.negocio_id=p.negocio_id AND c.activa)
+            ON CONFLICT (producto_id) DO NOTHING
+        """, (COMISION_MINIMA_PCT, PARTE_PROMOTOR_PREDETERMINADA))
+        conn.execute("""
+            INSERT INTO marketplace_condiciones (producto_id, negocio_id, comision_pct, parte_promotor_pct)
+            SELECT p.id, p.negocio_id, %s, %s
+              FROM productos p
+              JOIN restaurantes r ON r.tercero_id = p.negocio_id
+             WHERE r.activo IS TRUE AND COALESCE(r.es_ejemplo, FALSE) = FALSE
+               AND r.tipo_restaurante IN ('carta', 'ambos')
+               AND p.disponible IS TRUE AND p.precio > 0 AND COALESCE(p.es_adicion, FALSE) = FALSE
+               AND (r.tipo_restaurante = 'carta' OR lower(btrim(COALESCE(p.categoria, '')))
+                    NOT IN ('sopa', 'proteina', 'proteína', 'principio'))
+               AND NOT EXISTS (SELECT 1 FROM marketplace_condiciones c
+                                WHERE c.producto_id=p.id AND c.negocio_id=p.negocio_id AND c.activa)
+            ON CONFLICT (producto_id) DO NOTHING
+        """, (COMISION_MINIMA_PCT, PARTE_PROMOTOR_PREDETERMINADA))
+        conn.commit()
+
+
 def asegurar_comisiones():
     asegurar_una_vez("marketplace.comisiones", _crear_tablas)
+    asegurar_una_vez("marketplace.comisiones.p2", _condiciones_p2)
 
 
 def activar_condiciones(conn, producto_id, negocio_id, comision, parte_promotor=None):

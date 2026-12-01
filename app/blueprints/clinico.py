@@ -685,7 +685,6 @@ def api_med_imagen(mid):
 
 
 # --- Consulta de sintomas + receta (port V1 /prueba_consulta, F4 01-12) ---
-NEGOCIO_DROGUERIA = 178
 
 
 @bp.get("/consulta")
@@ -814,15 +813,18 @@ def _ofertas_para_sintomas(conn, ids, precio_min="", precio_max=""):
         "p.imagen AS imagen_precio, m.nombre AS medicamento_nombre, m.presentacion, "
         "m.concentracion, m.imagen AS imagen_medicamento, m.componente_activo_id, "
         "ca.nombre AS componente_activo_nombre, f.nombre AS fabricante_nombre, "
+        "t.nombre AS tienda_nombre, t.slug AS tienda_slug, "
         'ms.sintoma_id AS sintoma_id, s.nombre AS sintoma_nombre '
         "FROM productos p "
+        "JOIN tiendas t ON t.tercero_id = p.negocio_id "
         'JOIN "MEDICAMENTOS" m ON m.id = p.medicamento_id '
         'LEFT JOIN "FABRICANTES" f ON f.id = p.fabricante_id '
         'LEFT JOIN "MEDICAMENTOS" ca ON ca.id = m.componente_activo_id '
         'LEFT JOIN "MEDICAMENTO_SINTOMA" ms ON ms.medicamento_id = m.id '
         'LEFT JOIN "SINTOMAS" s ON s.id = ms.sintoma_id '
-        "WHERE p.negocio_id = 178 AND p.medicamento_id IS NOT NULL "
+        "WHERE p.medicamento_id IS NOT NULL "
         "AND p.disponible IS TRUE AND p.precio > 0 AND m.activo IS NOT FALSE "
+        "AND t.activo IS TRUE AND (t.fecha_vence IS NULL OR t.fecha_vence >= CURRENT_DATE) "
         'AND m.id IN (SELECT medicamento_id FROM "MEDICAMENTO_SINTOMA" '
         "WHERE sintoma_id = ANY(%s))"
     )
@@ -868,6 +870,7 @@ def _detalle_productos(grupos, objetivo):
             "fabricante_id": p["fabricante_id"], "nombre": p["medicamento_nombre"],
             "presentacion": p["presentacion"] or "", "concentracion": p["concentracion"] or "",
             "fabricante": p["fabricante_nombre"], "precio": float(p["precio"]),
+            "tienda": p["tienda_nombre"], "tienda_slug": p["tienda_slug"],
             "imagen": p["imagen_precio"] or p["imagen_medicamento"],
             "componente_activo": p["componente_activo_nombre"] or None,
             "sintomas_totales": [s["nombre"] for s in sins],

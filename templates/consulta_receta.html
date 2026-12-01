@@ -367,6 +367,7 @@ function sugerirDiagnosticos() {
 
               let fabricanteTexto = p.fabricante ? ` - ${esc(p.fabricante)}` : '';
               let componenteTexto = p.componente_activo ? ` (${esc(p.componente_activo)})` : '';
+              let tiendaTexto = p.tienda ? ` · ${esc(p.tienda)}` : '';
 
               let infoSintomas = ` (Trata: `;
               if (sintomasCoincidentesDelMedicamento.length > 0) {
@@ -380,7 +381,7 @@ function sugerirDiagnosticos() {
               }
               infoSintomas += `)`;
 
-              divMed.innerHTML = `- ${esc(p.nombre)} ${componenteTexto}${fabricanteTexto} - $${p.precio} <span class="info-sintomas">${infoSintomas}</span>`;
+              divMed.innerHTML = `- ${esc(p.nombre)} ${componenteTexto}${fabricanteTexto} - $${p.precio}${tiendaTexto} <span class="info-sintomas">${infoSintomas}</span>`;
 
               listaMed.appendChild(divMed);
 
@@ -526,6 +527,8 @@ function generarJsonAsistenciaMedica() {
         componente_activo: p.componente_activo,
         fabricante: p.fabricante,
         precio: p.precio,
+        tienda: p.tienda,
+        tienda_slug: p.tienda_slug,
         sintomas_tratados: {
           coincidentes_con_usuario: p.sintomas_coincidentes_nombres || [],
           sobrantes: p.sintomas_sobrantes_nombres || []
@@ -656,6 +659,7 @@ function procesarYMostrarMedicamentos(listaProductos, tipoRecetaEtiqueta) {
 
       let fabricanteTexto = p.fabricante ? ` - ${esc(p.fabricante)}` : '';
       let componenteTexto = p.componente_activo ? ` (${esc(p.componente_activo)})` : '';
+      let tiendaTexto = p.tienda ? ` · ${esc(p.tienda)}` : '';
 
       let infoSintomas = ` (Trata: `;
       if (nombresCoincidentesDelMedicamento.length > 0) {
@@ -669,7 +673,7 @@ function procesarYMostrarMedicamentos(listaProductos, tipoRecetaEtiqueta) {
       }
       infoSintomas += `)`;
 
-      divMed.innerHTML = `- ${esc(p.nombre)} ${componenteTexto}${fabricanteTexto} - $${p.precio} <span class="info-sintomas">${infoSintomas}</span>`;
+      divMed.innerHTML = `- ${esc(p.nombre)} ${componenteTexto}${fabricanteTexto} - $${p.precio}${tiendaTexto} <span class="info-sintomas">${infoSintomas}</span>`;
 
       listaMed.appendChild(divMed);
 
@@ -764,6 +768,7 @@ function reordenarPorEconomia() {
 
           let fabricanteTexto = p.fabricante ? ` - ${esc(p.fabricante)}` : '';
           let componenteTexto = p.componente_activo ? ` (${esc(p.componente_activo)})` : '';
+          let tiendaTexto = p.tienda ? ` · ${esc(p.tienda)}` : '';
 
           let infoSintomas = ` (Trata: `;
           if (sintomasCoincidentesDelMedicamento.length > 0) {
@@ -777,7 +782,7 @@ function reordenarPorEconomia() {
           }
           infoSintomas += `)`;
 
-          divMed.innerHTML = `- ${esc(p.nombre)} ${componenteTexto}${fabricanteTexto} - $${p.precio} <span class="info-sintomas">${infoSintomas}</span>`;
+          divMed.innerHTML = `- ${esc(p.nombre)} ${componenteTexto}${fabricanteTexto} - $${p.precio}${tiendaTexto} <span class="info-sintomas">${infoSintomas}</span>`;
 
           listaMed.appendChild(divMed);
 

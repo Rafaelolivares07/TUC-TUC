@@ -233,6 +233,17 @@ class CatalogoTest(unittest.TestCase):
         html = r.get_data(as_text=True)
         self.assertIn("Algodón peinado, tallas S a XL", html)
 
+    def test_catalogo_encabezado_con_logo(self):
+        conn = Registro()
+        conn.ofertas = [_oferta_row()]
+        with patch.object(marketplace, "get_db_connection", return_value=conn):
+            r = self.client.get("/catalogo")
+        html = r.get_data(as_text=True)
+        self.assertIn('class="logo"', html)
+        self.assertIn("logo-mark", html)
+        self.assertIn("<strong>tuc-tuc</strong>", html)
+        self.assertIn("<em>Catálogo</em>", html)
+
     def test_catalogo_foto_completa_sin_recorte(self):
         conn = Registro()
         conn.ofertas = [_oferta_row()]

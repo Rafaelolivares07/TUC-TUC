@@ -1622,7 +1622,8 @@ def vendedor_dashboard():
 
 def _asegurar_temporal(conn):
     from app.asegurar import asegurar_una_vez
-    return asegurar_una_vez('vendedor.temporal', lambda: _asegurar_temporal_impl(conn))
+    asegurar_una_vez('vendedor.temporal', lambda: _asegurar_temporal_impl(conn))
+    return asegurar_una_vez('vendedor.temporal2', lambda: _asegurar_temporal2_impl(conn))
 
 
 def _asegurar_temporal_impl(conn):
@@ -1654,6 +1655,57 @@ def _asegurar_temporal_impl(conn):
     ]:
         conn.execute(sql)
     conn.commit()
+
+
+def _asegurar_temporal2_impl(conn):
+    conn.execute("ALTER TABLE pedido_vendedor_temporal"
+                 " ADD COLUMN IF NOT EXISTS solicitud_estado VARCHAR(20)")
+    conn.execute("ALTER TABLE pedido_vendedor_temporal"
+                 " ADD COLUMN IF NOT EXISTS solicitud_en TIMESTAMP")
+    conn.commit()
+
+
+_TV_CANCEL_H = 12
+_TV_DESPACHO_H = 48
+
+
+def _tv_limites(conn, ped):
+    # Ventanas evaluadas con NOW() de BD. Abierto: libre. Confirmado: 12h o
+    # reactivado si el negocio incumplio las 48h de despacho.
+    lim = {'cancela_hasta': None, 'despacho_hasta': None,
+           'cancelable': False, 'motivo': None}
+    if ped['estado'] == 'abierto':
+        lim['cancelable'] = True
+        lim['motivo'] = 'abierto'
+        return lim
+    if ped['estado'] != 'confirmado' or not ped.get('confirmado_en'):
+        return lim
+    r = conn.execute(
+        """SELECT (confirmado_en + INTERVAL '1 hour' * %s) AS cancela_hasta,
+                  (confirmado_en + INTERVAL '1 hour' * %s) AS despacho_hasta,
+                  (NOW() < confirmado_en + INTERVAL '1 hour' * %s) AS en_ventana,
+                  (NOW() > confirmado_en + INTERVAL '1 hour' * %s) AS vencido
+             FROM pedido_vendedor_temporal WHERE id=%s""",
+        (_TV_CANCEL_H, _TV_DESPACHO_H, _TV_CANCEL_H, _TV_DESPACHO_H, ped['id'])).fetchone()
+    lim['cancela_hasta'] = str(r['cancela_hasta'])
+    lim['despacho_hasta'] = str(r['despacho_hasta'])
+    if r['en_ventana']:
+        lim['cancelable'] = True
+        lim['motivo'] = 'ventana'
+    elif r['vencido']:
+        lim['cancelable'] = True
+        lim['motivo'] = 'reactivado'
+    return lim
+
+
+def _tv_cascada_anular(conn, pedido_id):
+    reales = conn.execute(
+        "SELECT pedido_real_id FROM pedido_vendedor_temporal_reparto WHERE pedido_id=%s",
+        (pedido_id,)).fetchall()
+    for x in reales:
+        conn.execute("UPDATE pedidos SET estado='anulado' WHERE id=%s", (x['pedido_real_id'],))
+        conn.execute("UPDATE marketplace_comisiones_pedido SET anulada=TRUE WHERE pedido_id=%s",
+                     (x['pedido_real_id'],))
 
 
 def _tv_vendedor():
@@ -1913,9 +1965,45 @@ def api_temporal_eliminar(linea_id):
     conn = get_db_connection()
     try:
         _asegurar_temporal(conn)
-        lin = _tv_linea_de(conn, vendedor_id, linea_id)
+        lin = conn.execute(
+            """SELECT l.*, p.estado, p.confirmado_en, p.id AS pid
+                 FROM pedido_vendedor_temporal_linea l
+                 JOIN pedido_vendedor_temporal p ON p.id=l.pedido_id
+               WHERE l.id=%s AND p.vendedor_id=%s""",
+            (linea_id, vendedor_id)).fetchone()
         if not lin:
             return jsonify({'ok': False, 'error': 'Línea no encontrada.'}), 404
+        if lin['estado'] == 'abierto':
+            ok = True
+        elif lin['estado'] == 'confirmado':
+            ok = _tv_limites(conn, {'id': lin['pid'], 'estado': 'confirmado',
+                                    'confirmado_en': lin['confirmado_en']})['cancelable']
+        else:
+            ok = False
+        if not ok:
+            return jsonify({'ok': False, 'error': 'Ya no se puede modificar.'}), 400
+        if lin['estado'] == 'confirmado':
+            rep = conn.execute(
+                "SELECT pedido_real_id FROM pedido_vendedor_temporal_reparto"
+                " WHERE pedido_id=%s AND negocio_id=%s",
+                (lin['pid'], lin['negocio_id'])).fetchone()
+            if rep:
+                pr = rep['pedido_real_id']
+                conn.execute("DELETE FROM pedido_items WHERE pedido_id=%s AND producto_id=%s",
+                             (pr, lin['producto_id']))
+                conn.execute(
+                    """UPDATE pedidos SET total=(SELECT COALESCE(SUM(cantidad*precio_unitario),0)
+                       FROM pedido_items WHERE pedido_id=%s),
+                       subtotal_productos=(SELECT COALESCE(SUM(cantidad*precio_unitario),0)
+                       FROM pedido_items WHERE pedido_id=%s) WHERE id=%s""",
+                    (pr, pr, pr))
+                conn.execute("UPDATE marketplace_comisiones_pedido SET anulada=TRUE"
+                             " WHERE pedido_id=%s AND producto_id=%s",
+                             (pr, lin['producto_id']))
+                n = conn.execute("SELECT COUNT(*) AS c FROM pedido_items WHERE pedido_id=%s",
+                                 (pr,)).fetchone()['c']
+                if not n:
+                    conn.execute("UPDATE pedidos SET estado='anulado' WHERE id=%s", (pr,))
         conn.execute("DELETE FROM pedido_vendedor_temporal_linea WHERE id=%s", (linea_id,))
         conn.commit()
         return jsonify({'ok': True})
@@ -2033,12 +2121,14 @@ def api_temporal_anular(pedido_id):
             (pedido_id, vendedor_id)).fetchone()
         if not ped:
             return jsonify({'ok': False, 'error': 'Pedido no encontrado.'}), 404
-        if ped['estado'] not in ('abierto', 'confirmado'):
+        lim = _tv_limites(conn, ped)
+        if not lim['cancelable']:
             return jsonify({'ok': False, 'error': 'Ya no se puede anular.'}), 400
         conn.execute(
             "UPDATE pedido_vendedor_temporal SET estado='anulado', anulado_en=CURRENT_TIMESTAMP"
             " WHERE id=%s",
             (pedido_id,))
+        _tv_cascada_anular(conn, pedido_id)
         conn.commit()
         return jsonify({'ok': True})
     except Exception as e:
@@ -2135,7 +2225,12 @@ def api_temporales_historial():
     try:
         _asegurar_temporal(conn)
         filas = conn.execute(
-            """SELECT p.id, p.numero, p.estado, p.creado_en, p.confirmado_en,
+            """SELECT p.id, p.numero, p.estado, p.creado_en, p.confirmado_en, p.solicitud_estado,
+                      (p.confirmado_en + INTERVAL '1 hour' * 12) AS cancela_hasta,
+                      (p.confirmado_en + INTERVAL '1 hour' * 48) AS despacho_hasta,
+                      (p.estado='abierto' OR (p.estado='confirmado'
+                        AND (NOW() < p.confirmado_en + INTERVAL '1 hour' * 12
+                             OR NOW() > p.confirmado_en + INTERVAL '1 hour' * 48))) AS cancelable,
                       (SELECT COUNT(*) FROM pedido_vendedor_temporal_linea l WHERE l.pedido_id=p.id) AS n,
                       (SELECT COALESCE(SUM(precio*cantidad),0)
                          FROM pedido_vendedor_temporal_linea l WHERE l.pedido_id=p.id) AS total
@@ -2167,6 +2262,8 @@ def api_temporal_detalle(pedido_id):
             if not mios.intersection({r['negocio_id'] for r in reps}):
                 return jsonify({'ok': False, 'error': 'Sin permiso.'}), 403
         sal = _tv_pedido_json(conn, ped)
+        sal['limites'] = _tv_limites(conn, ped)
+        sal['solicitud'] = ped.get('solicitud_estado')
         sal['reparto'] = [_tv_fila(r) for r in conn.execute(
             """SELECT r.pedido_real_id, r.negocio_id, COALESCE(t.nombre,'Negocio') AS negocio
                  FROM pedido_vendedor_temporal_reparto r
@@ -2174,6 +2271,81 @@ def api_temporal_detalle(pedido_id):
             (pedido_id,)).fetchall()]
         return jsonify({'ok': True, 'pedido': sal})
     except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.post('/api/vendedor/temporal/<int:pedido_id>/solicitar')
+def api_temporal_solicitar(pedido_id):
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        ped = conn.execute(
+            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s AND vendedor_id=%s",
+            (pedido_id, vendedor_id)).fetchone()
+        if not ped:
+            return jsonify({'ok': False, 'error': 'Pedido no encontrado.'}), 404
+        if ped['estado'] != 'despachado':
+            return jsonify({'ok': False, 'error': 'Solo se solicita sobre lo despachado.'}), 400
+        if ped.get('solicitud_estado'):
+            return jsonify({'ok': False, 'error': 'Ya hay una solicitud en curso.'}), 400
+        conn.execute(
+            "UPDATE pedido_vendedor_temporal SET solicitud_estado='pendiente',"
+            " solicitud_en=CURRENT_TIMESTAMP WHERE id=%s",
+            (pedido_id,))
+        conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.post('/api/vendedor/temporal/<int:pedido_id>/resolver')
+def api_temporal_resolver(pedido_id):
+    data = request.get_json() or {}
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        ped = conn.execute(
+            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s", (pedido_id,)).fetchone()
+        if not ped:
+            return jsonify({'ok': False, 'error': 'Pedido no encontrado.'}), 404
+        if ped.get('solicitud_estado') != 'pendiente':
+            return jsonify({'ok': False, 'error': 'Sin solicitud pendiente.'}), 400
+        if session.get('rol') != 'Administrador':
+            mios = _tv_negocios_admin(conn, session.get('usuario_id'))
+            reps = conn.execute(
+                "SELECT negocio_id FROM pedido_vendedor_temporal_reparto WHERE pedido_id=%s",
+                (pedido_id,)).fetchall()
+            if not mios.intersection({r['negocio_id'] for r in reps}):
+                return jsonify({'ok': False, 'error': 'Sin permiso.'}), 403
+        if data.get('aprueba'):
+            conn.execute(
+                "UPDATE pedido_vendedor_temporal SET estado='anulado', anulado_en=CURRENT_TIMESTAMP,"
+                " solicitud_estado=NULL WHERE id=%s",
+                (pedido_id,))
+            _tv_cascada_anular(conn, pedido_id)
+        else:
+            conn.execute(
+                "UPDATE pedido_vendedor_temporal SET solicitud_estado=NULL, solicitud_en=NULL"
+                " WHERE id=%s",
+                (pedido_id,))
+        conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         return jsonify({'ok': False, 'error': str(e)}), 500
     finally:
         conn.close()
@@ -2192,7 +2364,9 @@ def api_temporales_por_pedidos():
     try:
         _asegurar_temporal(conn)
         filas = conn.execute(
-            """SELECT r.pedido_real_id, r.pedido_id, r.negocio_id, p.numero, p.estado
+            """SELECT r.pedido_real_id, r.pedido_id, r.negocio_id, p.numero, p.estado,
+                      p.solicitud_estado,
+                      (p.confirmado_en + INTERVAL '1 hour' * 48) AS despacho_hasta
                  FROM pedido_vendedor_temporal_reparto r
                  JOIN pedido_vendedor_temporal p ON p.id=r.pedido_id
                 WHERE r.pedido_real_id = ANY(%s)""",
@@ -2206,7 +2380,9 @@ def api_temporales_por_pedidos():
             if mios is not None and r['negocio_id'] not in mios:
                 continue
             mapa[str(r['pedido_real_id'])] = {
-                'temporal_id': r['pedido_id'], 'numero': r['numero'], 'estado': r['estado']}
+                'temporal_id': r['pedido_id'], 'numero': r['numero'], 'estado': r['estado'],
+                'solicitud': r.get('solicitud_estado'),
+                'despacho_hasta': str(r['despacho_hasta']) if r.get('despacho_hasta') else None}
         return jsonify({'ok': True, 'mapa': mapa})
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -3086,7 +3262,7 @@ async function importarContactPicker() {
 }
 
 function fmtCop(n){return '$'+Math.round(n||0).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'.')}
-function fmtFecha(iso){try{var p=iso.slice(0,10).split('-');return p[2]+'/'+p[1]}catch(e){return''}}
+function fmtFecha(iso){try{var p=iso.slice(0,10).split('-');return p[2]+'/'+p[1]}catch(e){return''}}function fmtFechaHora(iso){try{var a=String(iso).split('T');var f=a[0].split('-');return f[2]+'/'+f[1]+' '+(a[1]||'').slice(0,5)}catch(e){return''}}
 var _tvPedido=null,_tvContactos=null;
 async function tvApi(url,body){var o={headers:{'Content-Type':'application/json'}};if(body!==undefined){o.method='POST';o.body=JSON.stringify(body)}var r=await fetch(url,o);var d=await r.json().catch(function(){return{}});if(!r.ok||!d.ok)throw new Error((d&&d.error)||'Error');return d}
 async function tvContactos(){if(_tvContactos)return _tvContactos;try{var t=telVendedor();if(!t)return[];var d=await tvApi('/api/vendedor/contactos?tel='+encodeURIComponent(t));_tvContactos=d.contactos||[]}catch(e){_tvContactos=[]}return _tvContactos}
@@ -3099,7 +3275,7 @@ async function tvVaciar(){if(!_tvPedido)return;try{await tvApi('/api/vendedor/te
 async function tvConfirmar(){if(!_tvPedido)return;try{var d=await tvApi('/api/vendedor/temporal/'+_tvPedido.id+'/confirmar',{});alert('Pedido N° '+d.numero+' confirmado');await tvCargar();await tvHistorial()}catch(e){alert(e.message)}}
 var _tvEst={abierto:'Abierto',confirmado:'Confirmado',despachado:'Despachado',recibido:'Recibido',anulado:'Anulado'};
 async function tvHistorial(){var box=document.getElementById('historial-lista');if(!box)return;box.replaceChildren();try{var d=await tvApi('/api/vendedor/temporales');document.getElementById('historial-vacio').style.display=d.pedidos.length?'none':'';d.pedidos.forEach(function(p){var r=document.createElement('div');r.className='border border-gray-100 rounded-xl p-2';var t=document.createElement('button');t.className='w-full text-left text-sm';var tit=document.createElement('span');tit.className='font-bold';tit.textContent=(p.numero?('N° '+p.numero):'Sin número')+' · '+fmtFecha(p.creado_en||'')+' · '+(_tvEst[p.estado]||p.estado);var sub=document.createElement('span');sub.className='text-gray-500 text-xs ml-2';sub.textContent=(p.n||0)+' ítems · '+fmtCop(p.total||0);t.appendChild(tit);t.appendChild(sub);var det=document.createElement('div');det.className='hidden mt-2 space-y-1';t.onclick=function(){if(det.classList.contains('hidden')){tvDetalle(p.id,det)}else{det.classList.add('hidden')}};r.appendChild(t);r.appendChild(det);box.appendChild(r)})}catch(e){}}
-async function tvDetalle(id,box){try{var d=await tvApi('/api/vendedor/temporal/'+id);box.replaceChildren();box.classList.remove('hidden');(d.pedido.lineas||[]).forEach(function(l){var p=document.createElement('p');p.className='text-xs text-gray-600';p.textContent=(parseFloat(l.cantidad)||0)+' × '+l.nombre+' = '+fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0))+(l.contacto_nombre?(' → '+l.contacto_nombre):'')+((l.entregado||l.pagado)?(' ['+(l.entregado?'entregado':'')+(l.entregado&&l.pagado?'/':'')+(l.pagado?'pagó':'')+']'):'');box.appendChild(p)});(d.pedido.reparto||[]).forEach(function(x){var q=document.createElement('p');q.className='text-xs text-gray-400';q.textContent=x.negocio+' → pedido '+x.pedido_real_id;box.appendChild(q)});var acc=document.createElement('div');acc.className='flex gap-3 mt-1';if(d.pedido.estado==='abierto'||d.pedido.estado==='confirmado'){var an=document.createElement('button');an.className='text-xs underline';an.textContent='Anular';an.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/anular',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(an)}if(d.pedido.estado==='despachado'){var rc=document.createElement('button');rc.className='text-xs font-bold underline';rc.textContent='Marcar recibido';rc.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/recibir',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(rc)}box.appendChild(acc)}catch(e){alert(e.message)}}
+async function tvDetalle(id,box){try{var d=await tvApi('/api/vendedor/temporal/'+id);box.replaceChildren();box.classList.remove('hidden');(d.pedido.lineas||[]).forEach(function(l){var p=document.createElement('p');p.className='text-xs text-gray-600';p.textContent=(parseFloat(l.cantidad)||0)+' × '+l.nombre+' = '+fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0))+(l.contacto_nombre?(' → '+l.contacto_nombre):'')+((l.entregado||l.pagado)?(' ['+(l.entregado?'entregado':'')+(l.entregado&&l.pagado?'/':'')+(l.pagado?'pagó':'')+']'):'');box.appendChild(p)});(d.pedido.reparto||[]).forEach(function(x){var q=document.createElement('p');q.className='text-xs text-gray-400';q.textContent=x.negocio+' → pedido '+x.pedido_real_id;box.appendChild(q)});var lim=d.pedido.limites||{};var info=document.createElement('div');info.className='text-xs text-gray-500 space-y-0.5';function lin(t){var p=document.createElement('p');p.textContent=t;info.appendChild(p)}if(d.pedido.estado==='confirmado'){if(lim.motivo==='ventana'&&lim.cancela_hasta)lin('Puedes anular hasta '+fmtFechaHora(lim.cancela_hasta));else if(lim.motivo==='reactivado')lin('El negocio no despachó a tiempo: puedes anular');else lin('Ventana de anulación cerrada');if(lim.despacho_hasta)lin('Despacho límite: '+fmtFechaHora(lim.despacho_hasta))}if(d.pedido.solicitud==='pendiente')lin('Solicitud de eliminación pendiente');box.appendChild(info);var acc=document.createElement('div');acc.className='flex gap-3 mt-1';if(lim.cancelable){var an=document.createElement('button');an.className='text-xs underline';an.textContent='Anular';an.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/anular',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(an)}if(d.pedido.estado==='despachado'){var rc=document.createElement('button');rc.className='text-xs font-bold underline';rc.textContent='Marcar recibido';rc.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/recibir',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(rc);if(!d.pedido.solicitud){var so=document.createElement('button');so.className='text-xs underline';so.textContent='Solicitar eliminación';so.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/solicitar',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(so)}}box.appendChild(acc)}catch(e){alert(e.message)}}
 function agregarOfertaAlPedido(){var c=document.getElementById('sec-oferta');if(!c)return;tvApi('/api/vendedor/temporal/agregar',{producto_id:c.getAttribute('data-oferta'),cantidad:1}).then(function(){tvCargar()}).catch(function(e){alert(e.message)})}
 function copiarEnlaceOferta(btn){var c=document.getElementById('sec-oferta');if(!c)return;var url=c.getAttribute('data-enlace')||'';if(!url)return;function listo(){btn.textContent='Copiado'}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(listo,listo)}else{listo()}}
 document.addEventListener('DOMContentLoaded',function(){tvCargar();tvHistorial()});

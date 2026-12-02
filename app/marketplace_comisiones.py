@@ -107,9 +107,19 @@ def _condiciones_p2():
         conn.commit()
 
 
+def _anulada_p3():
+    # P3 (2026-12-02, orden Rafa): anular comisiones de pedidos cancelados.
+    with get_db_connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("marketplace.comisiones.p3",))
+        conn.execute("ALTER TABLE marketplace_comisiones_pedido"
+                     " ADD COLUMN IF NOT EXISTS anulada boolean NOT NULL DEFAULT FALSE")
+        conn.commit()
+
+
 def asegurar_comisiones():
     asegurar_una_vez("marketplace.comisiones", _crear_tablas)
     asegurar_una_vez("marketplace.comisiones.p2", _condiciones_p2)
+    asegurar_una_vez("marketplace.comisiones.p3", _anulada_p3)
 
 
 def activar_condiciones(conn, producto_id, negocio_id, comision, parte_promotor=None):

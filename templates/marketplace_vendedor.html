@@ -98,6 +98,32 @@
           desp.disabled = false;
         }
       });
+      if (tv.despacho_hasta) {
+        const dl = texto(articulo, 'p', 'Despachar antes del ' + tv.despacho_hasta.slice(0, 16).replace('T', ' '));
+        dl.className = 'muted';
+      }
+    }
+    if (tv && tv.solicitud === 'pendiente') {
+      const fila = texto(articulo, 'div', '');
+      fila.className = 'row';
+      const lb = texto(fila, 'span', 'El vendedor pide eliminar el pedido N° ' + tv.numero);
+      const ok = texto(fila, 'button', 'Aprobar');
+      ok.className = 'btn dark';
+      ok.type = 'button';
+      const no = texto(fila, 'button', 'Rechazar');
+      no.className = 'btn clear';
+      no.type = 'button';
+      async function resolver(aprueba) {
+        try {
+          await fetch('/api/vendedor/temporal/' + tv.temporal_id + '/resolver',
+            {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({aprueba})});
+          await cargar();
+        } catch {
+          mensaje.textContent = 'No pudimos resolver. Intenta otra vez.';
+        }
+      }
+      ok.addEventListener('click', () => resolver(true));
+      no.addEventListener('click', () => resolver(false));
     }
     return articulo;
   }

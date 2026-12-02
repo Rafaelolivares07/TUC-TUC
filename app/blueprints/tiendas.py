@@ -3115,6 +3115,8 @@ def _puede_ver_pedidos_marketplace(tienda):
 def api_tienda_pedidos(slug):
     if 'usuario_id' not in session:
         return jsonify({'ok': False, 'error': 'No autenticado'}), 401
+    from ..marketplace_comisiones import asegurar_comisiones
+    asegurar_comisiones()
     conn = get_db_connection()
     try:
         tienda = conn.execute("SELECT id, admin_id, plan_marketplace FROM tiendas WHERE slug = %s", (slug,)).fetchone()
@@ -3159,7 +3161,7 @@ def api_tienda_pedidos(slug):
             if tienda['plan_marketplace']:
                 comision = conn.execute("""
                     SELECT SUM(promotor_cop + tuctuc_cop) AS importe FROM marketplace_comisiones_pedido
-                     WHERE pedido_id=%s
+                     WHERE pedido_id=%s AND COALESCE(anulada,FALSE)=FALSE
                 """, (p['id'],)).fetchone()['importe']
             resultado.append({
                 'id': p['id'],

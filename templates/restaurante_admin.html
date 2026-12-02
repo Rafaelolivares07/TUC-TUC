@@ -1198,6 +1198,14 @@ function renderPedidoAdmin(p, esListo) {
                     class="mt-3 w-full bg-indigo-600 hover:bg-indigo-500 text-white py-2.5 rounded-xl font-bold transition">
                     Despachar pedido vendedor N° ${window.__tvMapa[p.id].numero}
                 </button>
+                ${window.__tvMapa[p.id].despacho_hasta ? `<p class="text-xs text-gray-400 mt-1">Despachar antes del ${window.__tvMapa[p.id].despacho_hasta.slice(0,16).replace('T',' ')}</p>` : ''}
+            ` : ''}
+            ${window.__tvMapa && window.__tvMapa[p.id] && window.__tvMapa[p.id].solicitud === 'pendiente' ? `
+                <p class="text-xs font-bold mt-2">El vendedor pide eliminar el pedido N° ${window.__tvMapa[p.id].numero}</p>
+                <div class="flex gap-2 mt-1">
+                    <button onclick="resolverTemporal(${p.id},true)" class="flex-1 bg-indigo-600 text-white py-2 rounded-xl font-bold text-sm">Aprobar</button>
+                    <button onclick="resolverTemporal(${p.id},false)" class="flex-1 bg-gray-100 py-2 rounded-xl font-bold text-sm">Rechazar</button>
+                </div>
             ` : ''}
             ${!esListo ? `
                 <button onclick="marcarListoAdmin(${p.id})"
@@ -1222,6 +1230,17 @@ async function despacharTemporal(pedidoId) {
         const data = await r.json();
         if (data.ok) { toast('Pedido despachado'); cargarPedidosAdmin(); }
         else toast(data.error || 'No se pudo despachar', false);
+    } catch(e) { toast('Error de conexión', false); }
+}
+
+async function resolverTemporal(pedidoId, aprueba) {
+    try {
+        const t = (window.__tvMapa || {})[pedidoId];
+        if (!t) return;
+        const r = await fetch(`/api/vendedor/temporal/${t.temporal_id}/resolver`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({aprueba})});
+        const data = await r.json();
+        if (data.ok) { toast(aprueba ? 'Pedido anulado' : 'Solicitud rechazada'); cargarPedidosAdmin(); }
+        else toast(data.error || 'No se pudo resolver', false);
     } catch(e) { toast('Error de conexión', false); }
 }
 

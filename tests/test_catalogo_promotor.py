@@ -466,5 +466,46 @@ class AutocompraTest(unittest.TestCase):
         self.assertEqual(n, 1)
 
 
+class MisVentasAnuladaTest(unittest.TestCase):
+    # Pin regresion: mis-ventas excluye comisiones anuladas (P3 2026-12-02).
+    def setUp(self):
+        self.app = Flask(__name__, template_folder="../templates")
+        self.app.secret_key = "llave-de-pruebas"
+        self.app.register_blueprint(marketplace.bp)
+        self.client = self.app.test_client()
+        with self.app.test_request_context():
+            self.galleta = marketplace._firma_promotor().dumps(
+                {"nombre": "Pedro", "telefono": "3151112222", "promotor_id": 19})
+        self.client.set_cookie(marketplace.PROMOTOR, self.galleta)
+
+    def test_mis_ventas_filtra_anuladas(self):
+        sqls = []
+
+        class C:
+            def execute(self, sql, params=()):
+                sqls.append(sql)
+                return self
+
+            def fetchone(self):
+                return {"ganado": 0, "ventas": 0}
+
+            def fetchall(self):
+                return []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        with patch.object(marketplace, "get_db_connection", return_value=C()):
+            r = self.client.get("/catalogo/mis-ventas")
+        self.assertEqual(r.status_code, 200)
+        tocadas = [s for s in sqls if "marketplace_comisiones_pedido" in s]
+        self.assertEqual(len(tocadas), 2)
+        for s in tocadas:
+            self.assertIn("anulada", s)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

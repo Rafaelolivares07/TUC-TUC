@@ -1930,13 +1930,16 @@ def mis_ventas_promotor():
     if not promotor:
         return redirect(url_for("marketplace.catalogo_promotor"))
     with get_db_connection() as conn:
+        comercial.asegurar_comisiones()
         enlaces = conn.execute(
             """SELECT c.codigo, c.activa, c.creada_en, p.nombre AS producto,
                       COALESCE(t.nombre, r.nombre, 'Oferta') AS negocio,
                       (SELECT COUNT(*) FROM marketplace_comisiones_pedido m
-                        WHERE m.codigo_campana=c.codigo) AS ventas,
+                        WHERE m.codigo_campana=c.codigo
+                          AND COALESCE(m.anulada,FALSE)=FALSE) AS ventas,
                       (SELECT COALESCE(SUM(m.promotor_cop),0) FROM marketplace_comisiones_pedido m
-                        WHERE m.codigo_campana=c.codigo) AS ganado
+                        WHERE m.codigo_campana=c.codigo
+                          AND COALESCE(m.anulada,FALSE)=FALSE) AS ganado
                  FROM marketplace_campanas c
                  JOIN productos p ON p.id=c.producto_id
                  LEFT JOIN tiendas t ON t.tercero_id=c.negocio_id
@@ -1945,7 +1948,8 @@ def mis_ventas_promotor():
                 ORDER BY c.creada_en DESC LIMIT 50""", (promotor["promotor_id"],)).fetchall()
         total = conn.execute(
             """SELECT COALESCE(SUM(promotor_cop),0) AS ganado, COUNT(*) AS ventas
-                 FROM marketplace_comisiones_pedido WHERE promotor_id=%s""",
+                 FROM marketplace_comisiones_pedido WHERE promotor_id=%s
+                   AND COALESCE(anulada,FALSE)=FALSE""",
             (promotor["promotor_id"],)).fetchone()
     filas = [dict(e, url="https://tuc-tuc.co" + url_for("marketplace.portada", campana=e["codigo"]),
                   ganado_fmt=_precio_visible(e["ganado"])) for e in enlaces]

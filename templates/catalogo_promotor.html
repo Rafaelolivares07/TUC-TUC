@@ -25,6 +25,7 @@
 .catalogo .cats{margin-top:14px}
 .catalogo .subs{margin-top:8px}
 .catalogo .catline{margin:4px 0 0;color:#5b5b55;font-size:.8rem}
+.catalogo .cdesc{margin:4px 0 0;color:#5b5b55;font-size:.85rem}
 .catalogo .csearch{display:flex;gap:8px;margin-top:14px}
 .catalogo .csearch input{flex:1;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 .catalogo h1 a{color:inherit;text-decoration:none}
@@ -71,6 +72,7 @@
 <h2>{{ o.nombre }}</h2>
 <p class="negocio">{{ o.negocio }}</p>
 <p class="catline">{{ categorias[o.ambito] }} · {{ o.categoria }}</p>
+{% if o.descripcion %}<p class="cdesc">{{ o.descripcion|truncate(90) }}</p>{% endif %}
 <p class="precio">{{ o.precio }}</p>
 <p class="ganas">Te ganas {{ o.ganas }}</p>
 {% if promotor %}

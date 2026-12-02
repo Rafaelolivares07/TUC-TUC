@@ -766,7 +766,8 @@ class CompraMarketplaceTest(unittest.TestCase):
         comercial = marketplace.comercial
         ficha = dict(tipo="productos", id=19, negocio_id=61, nombre="Combo de prueba",
                      categoria="Productos", negocio="Tienda", slug="tienda", precio=Decimal("25000"),
-                     imagen="data:image/jpeg;base64,AAA", ambito="productos")
+                     imagen="data:image/jpeg;base64,AAA", ambito="productos",
+                     descripcion="Carga rápida, cable de 1 metro")
         codigo = "B" * 24
         conn = Registro()
         with patch.object(comercial, "asegurar_comisiones"), \
@@ -779,12 +780,14 @@ class CompraMarketplaceTest(unittest.TestCase):
         self.assertEqual(pagina.status_code, 200)
         html = pagina.get_data(as_text=True)
         self.assertIn('property="og:title" content="Combo de prueba · $25.000"', html)
-        self.assertIn('property="og:description" content="Te lo conseguí con cariño en Tienda', html)
+        self.assertIn('property="og:description" content="Para ti: Carga rápida, cable de 1 metro"', html)
         self.assertIn('property="og:image" content="https://tuc-tuc.co/static/marketplace/fotos/productos/19"', html)
         self.assertIn('name="twitter:card" content="summary_large_image"', html)
         for linea in html.splitlines():
             if 'og:title' in linea or 'og:description' in linea:
                 self.assertNotIn(codigo, linea)
+                self.assertNotIn("Tienda", linea)
+                self.assertNotIn("cariño", linea)
         self.assertEqual(html.count(codigo), 1)
 
     def test_busqueda_abre_externa_en_pestana_nueva(self):

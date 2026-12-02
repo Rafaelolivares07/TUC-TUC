@@ -94,11 +94,11 @@ _PLATOS_PUBLICOS = """
 """
 _FICHA_CAMPANA = f"""
     SELECT 'productos' AS tipo, p.id, p.negocio_id, p.nombre, p.categoria, t.nombre AS negocio, t.slug,
-           p.precio, left({_FOTO_PRODUCTO},1501) AS imagen, {_AMBITO_PRODUCTO} AS ambito
+           p.precio, left({_FOTO_PRODUCTO},1501) AS imagen, {_AMBITO_PRODUCTO} AS ambito, p.descripcion
       {_PRODUCTOS_PUBLICOS} AND p.id=%s
     UNION ALL
     SELECT 'platos', p.id, p.negocio_id, p.nombre, p.categoria, r.nombre, r.slug,
-           p.precio, left({_FOTO_PRODUCTO},1501), {_AMBITO_CARTA}
+           p.precio, left({_FOTO_PRODUCTO},1501), {_AMBITO_CARTA}, p.descripcion
       {_PLATOS_PUBLICOS} AND p.id=%s
     ORDER BY tipo, slug LIMIT 1
 """
@@ -160,12 +160,12 @@ SELECT categoria, n, norm FROM mapped ORDER BY n DESC, categoria
 _CATALOGO = f"""
 WITH base AS (
     SELECT 'productos' AS tipo, p.id, p.negocio_id, p.nombre, p.categoria,
-           t.nombre AS negocio, t.slug, p.precio, left({_FOTO_PRODUCTO},1501) AS imagen,
+           t.nombre AS negocio, t.slug, p.precio, left({_FOTO_PRODUCTO},1501) AS imagen, p.descripcion,
            {_AMBITO_PRODUCTO} AS ambito
       {_PRODUCTOS_PUBLICOS}
     UNION ALL
     SELECT 'platos', p.id, p.negocio_id, p.nombre, p.categoria,
-           r.nombre, r.slug, p.precio, left({_FOTO_PRODUCTO},1501),
+           r.nombre, r.slug, p.precio, left({_FOTO_PRODUCTO},1501), p.descripcion,
            {_AMBITO_CARTA}
       {_PLATOS_PUBLICOS}
 )
@@ -177,7 +177,7 @@ SELECT b.*, c.comision_pct, c.parte_promotor_pct
    AND (%s = '' OR NOT EXISTS (
      SELECT 1 FROM unnest(string_to_array(%s, ' ')) AS palabras(palabra)
       WHERE NOT EXISTS (
-         SELECT 1 FROM unnest(string_to_array(tuctuc_sing(concat_ws(' ', b.nombre, b.categoria, b.negocio)), ' ')) AS pool(pp)
+         SELECT 1 FROM unnest(string_to_array(tuctuc_sing(concat_ws(' ', b.nombre, b.categoria, b.negocio, b.descripcion)), ' ')) AS pool(pp)
           WHERE starts_with(pp, palabra))))
  ORDER BY b.negocio, b.nombre, b.tipo, b.id
  LIMIT %s OFFSET %s
@@ -587,6 +587,7 @@ def _oferta(fila, ambito=""):
         precio_num = None
     return dict(
         nombre=fila["nombre"], categoria=fila["categoria"], negocio=fila["negocio"],
+        descripcion=fila.get("descripcion") or "",
         tipo=tipo, enlace=enlace, imagen=imagen, es_servicio=fila.get("ambito") == "servicios",
         precio=_precio_visible(fila["precio"]), externa=externa,
         comprable=tipo in ("productos", "platos"),
@@ -700,16 +701,16 @@ def _ficha_campana(conn, producto_id):
 
 
 def _og_oferta(oferta):
-    # Tarjeta para compartir (WhatsApp): titulo + mensaje carinoso + foto
-    # absoluta. El codigo de campana solo viaja en og:url (atribucion).
+    # Tarjeta para compartir (WhatsApp): titulo + "Para ti" + descripcion + foto
+    # absoluta. Sin tienda ni token visible (codigo solo en og:url).
     nombre = oferta.get("nombre") or "Oferta"
     precio = oferta.get("precio") or ""
     titulo = ("%s · %s" % (nombre, precio)) if precio else nombre
-    negocio = oferta.get("negocio") or ""
-    if negocio:
-        mensaje = "Te lo conseguí con cariño en %s — pídelo aquí en Tuc-Tuc" % negocio
+    desc = " ".join((oferta.get("descripcion") or "").split())[:200]
+    if desc:
+        mensaje = "Para ti: %s" % desc
     else:
-        mensaje = "Te lo conseguí con cariño — pídelo aquí en Tuc-Tuc"
+        mensaje = "Para ti — pídelo aquí en Tuc-Tuc"
     imagen = oferta.get("imagen") or ""
     if imagen.startswith("https://"):
         foto = imagen

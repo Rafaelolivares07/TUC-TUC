@@ -1168,6 +1168,16 @@ def api_vendedor_pedido_guardar(negocio_id):
         
     try:
         conn = get_db_connection()
+        if session.get('rol') != 'Administrador':
+            hab = conn.execute(
+                """SELECT 1 FROM vendedor_negocios
+                    WHERE vendedor_id=%s AND negocio_id=%s AND activo
+                   UNION SELECT 1 FROM tienda_vendedores tv JOIN tiendas t ON t.id=tv.tienda_id
+                    WHERE tv.vendedor_id=%s AND t.tercero_id=%s AND tv.activo LIMIT 1""",
+                (vendedor_id, negocio_id, vendedor_id, negocio_id)).fetchone()
+            if not hab:
+                conn.close()
+                return jsonify({'ok': False, 'error': 'No estás habilitado en este negocio.'}), 403
         # 1. Verificar si el contacto ya existe en contactos para el vendedor
         contact_row = None
         if telefono_cliente:
@@ -2247,7 +2257,7 @@ body{font-family:Inter,Arial,sans-serif}
     </div>
     
     <!-- Botón para ir a Tomar Pedidos -->
-    <div>
+    <div id="bloque-tomar-pedidos">
       <button onclick="irACapturaVentas()" 
               class="w-full bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-700 text-white text-sm font-bold py-3 px-4 rounded-xl shadow-md flex items-center justify-center gap-2 transition active:scale-95">
         <span>🛒</span>
@@ -2281,7 +2291,7 @@ body{font-family:Inter,Arial,sans-serif}
     <div class="flex gap-4 mt-2 text-xs">
       {% if oferta.enlace %}<a href="https://wa.me/?text=Mira%20esta%20oferta%3A%20{{ oferta.enlace|urlencode }}" target="_blank" rel="noopener" class="text-indigo-600 underline">WhatsApp</a>
       <a href="{{ oferta.enlace|e }}" target="_blank" rel="noopener" class="text-indigo-600 underline">Comprar para mí</a>{% endif %}
-      <a href="/vendedor/captura-ventas/{{ oferta.negocio_id }}" class="text-indigo-600 underline">Capturar venta</a>
+      <a id="oferta-captura" href="/vendedor/captura-ventas/{{ oferta.negocio_id }}" class="text-indigo-600 underline">Capturar venta</a>
     </div>
   </div>
 {% endif %}
@@ -2624,6 +2634,13 @@ async function cargarNegocios() {
       : (unicos.find(n => n.id === guardado) || unicos.find(n => n.id !== 0) || unicos[0]);
     sel.value = _negocioActivo.id;
     document.getElementById('bloque-negocio').style.display = '';
+    document.getElementById('bloque-tomar-pedidos').style.display = unicos.length > 1 ? '' : 'none';
+    var cap = document.getElementById('oferta-captura');
+    var ofc = document.getElementById('sec-oferta');
+    if (cap && ofc) {
+      var ids = unicos.map(function(n){ return String(n.id); });
+      cap.style.display = ids.indexOf(ofc.getAttribute('data-negocio')) >= 0 ? '' : 'none';
+    }
   } catch {}
 }
 

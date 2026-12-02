@@ -223,6 +223,14 @@ class CatalogoTest(unittest.TestCase):
         self.assertIn("Mis ventas", html)
         self.assertEqual(r.headers.get("Cache-Control"), "private, no-store")
 
+    def test_catalogo_foto_completa_sin_recorte(self):
+        conn = Registro()
+        conn.ofertas = [_oferta_row()]
+        with patch.object(marketplace, "get_db_connection", return_value=conn):
+            r = self.client.get("/catalogo")
+        html = r.get_data(as_text=True)
+        self.assertIn(".catalogo .card img{width:100%;height:150px;object-fit:contain", html)
+
     def test_catalogo_anonimo_pide_alta(self):
         conn = Registro()
         conn.ofertas = [_oferta_row()]

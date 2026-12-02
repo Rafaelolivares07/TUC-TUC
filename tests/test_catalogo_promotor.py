@@ -291,17 +291,20 @@ class CatalogoTest(unittest.TestCase):
         self.assertIn("Quiero vender", html)
         self.assertNotIn("Mi enlace", html)
 
-    def test_comprar_para_mi_abre_pestana_nueva(self):
+    def test_comprar_para_mi_vive_en_portal(self):
+        # Decision Rafa 2026-12-02: la autocompra se mudó a la ficha del portal.
         conn = Registro()
         conn.ofertas = [_oferta_row()]
         conn.codigo = "N" * 24
         with patch.object(marketplace, "get_db_connection", return_value=conn):
             r = self.client.get("/catalogo", headers=self._headers())
         html = r.get_data(as_text=True)
-        self.assertIn('js-comprar" href="https://tuc-tuc.co/marketplace?campana='
-                      + "N" * 24 + '" target="_blank" rel="noopener"', html)
+        self.assertNotIn("Comprar para mí", html)
+        self.assertNotIn("js-comprar", html)
 
     def test_tarjeta_dos_acciones_homogenea(self):
+        # Decision Rafa 2026-12-02: Compartir navega al portal (?oferta=&t=);
+        # el menu de redes vive en el portal (pin test_vendedor_portal_oferta).
         for codigo in (None, "H" * 24):
             conn = Registro()
             conn.ofertas = [_oferta_row()]
@@ -311,16 +314,13 @@ class CatalogoTest(unittest.TestCase):
             html = r.get_data(as_text=True)
             self.assertIn("js-copiar-enlace", html)
             self.assertIn("js-compartir", html)
-            self.assertIn("compartir-menu", html)
-            self.assertIn('data-red="whatsapp"', html)
-            self.assertIn('data-red="telegram"', html)
-            self.assertIn('data-red="facebook"', html)
-            self.assertIn('data-red="x"', html)
-            self.assertIn("Comprar para mí", html)
+            self.assertIn("/vendedor?oferta=", html)
             self.assertIn("cAsegurar", html)
             self.assertNotIn("Mi enlace", html)
             self.assertNotIn("linkzone", html)
             self.assertNotIn("js-enlace", html)
+            self.assertNotIn("compartir-menu", html)
+            self.assertNotIn("Comprar para mí", html)
 
     def test_mis_ventas_redirige_anonimo(self):
         r = self.client.get("/catalogo/mis-ventas")

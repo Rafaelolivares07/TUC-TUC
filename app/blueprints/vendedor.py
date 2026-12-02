@@ -1521,6 +1521,64 @@ def vendedor_dashboard():
                 except Exception:
                     pass
 
+    oferta = None
+    if (request.args.get('oferta') or '').strip().isdigit():
+        try:
+            from .marketplace import (_ficha_campana, _firma, _ganas_promotor,
+                                      _oferta, VIGENCIA_CATALOGO)
+            from ..marketplace_comisiones import obtener_o_crear_campana
+            from itsdangerous import BadData
+            promotor_id = None
+            tok = (request.args.get('t') or '').strip()
+            if tok:
+                try:
+                    promotor_id = _firma("catalogo-csrf").loads(tok, max_age=VIGENCIA_CATALOGO)
+                except BadData:
+                    promotor_id = None
+            conn = get_db_connection()
+            try:
+                ficha = _ficha_campana(conn, int(request.args.get('oferta')))
+                if ficha:
+                    cond = conn.execute(
+                        """SELECT comision_pct, parte_promotor_pct FROM marketplace_condiciones
+                            WHERE producto_id=%s AND negocio_id=%s AND activa""",
+                        (ficha["id"], ficha["negocio_id"])).fetchone()
+                    enlace = ""
+                    if promotor_id and session.get('rol') not in (
+                            'Administrador', 'ClienteVFP', 'Restaurante', 'Tienda'):
+                        ven = conn.execute(
+                            "SELECT id, nombre, telefono FROM terceros WHERE id=%s",
+                            (promotor_id,)).fetchone()
+                        if ven:
+                            session['usuario_id'] = ven['id']
+                            session['chat_tercero_id'] = ven['id']
+                            session['nombre'] = ven['nombre']
+                            session['rol'] = 'Vendedor'
+                            session.permanent = True
+                            session.modified = True
+                            codigo, _nuevo = obtener_o_crear_campana(
+                                conn, ficha["id"], ficha["negocio_id"], "promotor", ven["id"])
+                            conn.commit()
+                            enlace = "https://tuc-tuc.co" + url_for(
+                                "marketplace.portada", campana=codigo)
+                    of = _oferta(ficha)
+                    ganas_num = 0
+                    try:
+                        if cond:
+                            ganas_num = round(float(ficha["precio"]) * float(cond["comision_pct"]) / 100
+                                              * float(cond["parte_promotor_pct"]) / 100)
+                    except (TypeError, ValueError):
+                        ganas_num = 0
+                    oferta = dict(id=ficha["id"], nombre=of["nombre"], negocio=of["negocio"],
+                                  precio=of["precio"], precio_num=of["precio_num"],
+                                  imagen=of["imagen"], enlace=enlace, negocio_id=ficha["negocio_id"],
+                                  ganas=_ganas_promotor(ficha["precio"], cond["comision_pct"],
+                                                        cond["parte_promotor_pct"]) if cond else "",
+                                  ganas_num=ganas_num)
+            finally:
+                conn.close()
+        except Exception:
+            oferta = None
     uid = session.get('usuario_id')
     vendedor_pre = {'nombre': '', 'telefono': ''}
     if uid:
@@ -1543,7 +1601,8 @@ def vendedor_dashboard():
             
     return render_template_string(_HTML,
         vd_nombre=vendedor_pre['nombre'],
-        vd_telefono=vendedor_pre['telefono'])
+        vd_telefono=vendedor_pre['telefono'],
+        oferta=oferta)
 
 
 _HTML = r"""<!DOCTYPE html>
@@ -1551,29 +1610,38 @@ _HTML = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Vendedor TUC TUC</title>
 <script src="/static/js/tailwind.js"></script>
+<script>tailwind.config={theme:{extend:{colors:{indigo:{50:'#f2f7ee',100:'#e3edda',200:'#c9dcbd',300:'#a4c795',400:'#7fae6d',500:'#5c8f4c',600:'#3f6b34',700:'#2c4f27',800:'#1d3a20',900:'#123324'}}}}}</script>
+<style>
+@font-face{font-family:Inter;src:url("{{ url_for('static',filename='fonts/Inter-400.woff2') }}") format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Inter;src:url("{{ url_for('static',filename='fonts/Inter-700.woff2') }}") format("woff2");font-weight:600 700;font-display:swap}
+@font-face{font-family:Inter;src:url("{{ url_for('static',filename='fonts/Inter-800.woff2') }}") format("woff2");font-weight:800;font-display:swap}
+body{font-family:Inter,Arial,sans-serif}
+.vd-logo{display:inline-flex;align-items:center;gap:10px;font:800 22px/1 Inter,Arial,sans-serif;letter-spacing:-.06em;color:#fff}
+.vd-logo-mark{display:grid;flex:none;width:34px;height:34px;place-items:center;background:#16372c;border-radius:10px;color:#d6f45f}
+.vd-logo-mark svg{display:block;width:74%;height:auto}
+.vd-logo em{color:#d6f45f;font-style:normal}
+#sec-oferta img{width:100%;height:150px;object-fit:contain;background:#fff;border-radius:8px}
+</style>
 </head>
-<body class="bg-gray-50 min-h-screen">
+<body class="min-h-screen" style="background:#f8f8f0">
 
-<div class="bg-indigo-700 text-white px-4 py-4">
+<div style="background:#123c2e" class="text-white px-4 py-4">
   <div class="max-w-2xl mx-auto flex items-center justify-between">
     <div class="flex items-center gap-3">
-      <div class="text-2xl">🚗</div>
-      <div>
-        <div class="flex items-center gap-2">
-          <h1 class="text-lg font-extrabold tracking-tight">TUC TUC — Vendedor</h1>
-          <span class="bg-indigo-900/60 text-indigo-100 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-indigo-400/40">{{ APP_VERSION|default('v2.4.2') }}</span>
-        </div>
-        <p class="text-indigo-200 text-xs" id="txt-vendedor-nombre">Cargando...</p>
-      </div>
+      <a class="vd-logo" href="/vendedor"><span class="vd-logo-mark" aria-hidden="true"><svg viewBox="0 0 88 69" focusable="false" fill="currentColor"><path d="M19 0H35.5Q38.5 0 37.5 3L33.7 15.5H39.5Q42.3 15.5 42.3 18.3V25.5Q42.3 28.3 39.5 28.3H30.2L25.6 44.2 C23.5 51.5 26 54.1 34.5 54.1C40.4 54.1 42.8 51.7 44.5 46.4L49.5 28.3H47.4Q44.5 28.3 44.8 25.5L45.5 18.5Q45.8 15.5 49 15.5H51.3 L55.3 3.3Q56.5 0 60 0H73.9Q77 0 75.8 3.3L72 15.5H84.4Q88 15.5 87.4 19L85.5 25.2Q84.6 28.3 81.6 28.3H69.6 L62.2 55.8C59.6 65.2 52.7 69 43 69H24.7C11.1 69 3.8 62.3 3.8 52.1C3.8 48.3 4.7 45 5.8 41.4L9.2 28.3H3.2Q0 28.3 .6 25L2.9 18.2Q3.7 15.5 6.8 15.5H12.7L16.1 3.2Q17.1 0 19 0Z"/></svg></span><span><strong>tuc-tuc</strong> <em>Vendedor</em></span></a>
+      <span class="bg-indigo-900/60 text-indigo-100 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border border-indigo-400/40">{{ APP_VERSION|default('v2.4.2') }}</span>
     </div>
-    <button onclick="cambiarCodigo()" class="text-indigo-200 text-xs underline">Cerrar sesión</button>
+    <div class="text-right">
+      <p class="text-xs" style="color:#d6e7d8" id="txt-vendedor-nombre">Cargando...</p>
+      <button onclick="cambiarCodigo()" class="text-xs underline" style="color:#d6e7d8">Cerrar sesión</button>
+    </div>
   </div>
   <div class="max-w-2xl mx-auto mt-3 space-y-2" id="bloque-negocio" style="display:none">
     <div class="bg-indigo-800 rounded-xl px-3 py-2 flex items-center gap-2">
       <span class="text-indigo-300 text-xs font-bold uppercase tracking-wide">Vendiendo para:</span>
       <div class="relative flex-1">
         <select id="sel-negocio" onchange="cambiarNegocioActivo()"
-                style="background:#312e81;color:white;height:28px"
+                style="background:#123324;color:white;height:28px"
                 class="w-full text-sm font-bold cursor-pointer focus:outline-none pr-4 rounded"></select>
         <span class="pointer-events-none absolute right-0 top-0 text-indigo-300 text-xs">▾</span>
       </div>
@@ -1600,6 +1668,36 @@ _HTML = r"""<!DOCTYPE html>
 </div>
 
 <div class="max-w-2xl mx-auto px-4 py-4 space-y-4">
+
+{% if oferta %}
+  <div id="sec-oferta" class="bg-white rounded-2xl shadow border p-4" data-oferta="{{ oferta.id }}" data-nombre="{{ oferta.nombre|e }}" data-precio="{{ oferta.precio_num if oferta.precio_num is not none else '' }}" data-ganasnum="{{ oferta.ganas_num }}" data-enlace="{{ oferta.enlace|e }}" data-negocio="{{ oferta.negocio_id }}">
+    {% if oferta.imagen %}<img src="{{ oferta.imagen|e }}" alt="">{% endif %}
+    <p class="font-bold text-gray-800 text-sm mt-2">{{ oferta.nombre|e }}</p>
+    <p class="text-xs text-gray-500">{{ oferta.negocio|e }}</p>
+    <p class="font-bold text-gray-800">{{ oferta.precio|e }}{% if oferta.ganas %} · <span style="color:#2e7d32">Te ganas {{ oferta.ganas|e }}</span>{% endif %}</p>
+    <div class="flex gap-2 mt-2">
+      <button onclick="agregarOfertaAlPedido()" class="flex-1 bg-indigo-600 text-white text-sm font-bold py-2.5 rounded-xl">Agregar al pedido</button>
+      <button onclick="copiarEnlaceOferta(this)" class="bg-gray-100 text-gray-700 text-sm font-bold py-2.5 px-3 rounded-xl">Copiar enlace</button>
+    </div>
+    <div class="flex gap-4 mt-2 text-xs">
+      {% if oferta.enlace %}<a href="https://wa.me/?text=Mira%20esta%20oferta%3A%20{{ oferta.enlace|urlencode }}" target="_blank" rel="noopener" class="text-indigo-600 underline">WhatsApp</a>
+      <a href="{{ oferta.enlace|e }}" target="_blank" rel="noopener" class="text-indigo-600 underline">Comprar para mí</a>{% endif %}
+      <a href="/vendedor/captura-ventas/{{ oferta.negocio_id }}" class="text-indigo-600 underline">Capturar venta</a>
+    </div>
+  </div>
+{% endif %}
+  <div id="sec-pedido" class="bg-white rounded-2xl shadow border p-4">
+    <div class="flex items-center justify-between mb-2 px-1">
+      <p class="text-xs font-bold text-gray-500 uppercase tracking-wide">Mi pedido (<span id="pedido-n">0</span>)</p>
+      <button onclick="vaciarPedido()" class="text-xs text-gray-400 underline">Vaciar</button>
+    </div>
+    <div id="pedido-lineas" class="space-y-2"></div>
+    <p id="pedido-vacio" class="text-xs text-gray-400 text-center py-2">Aún no sumas nada. Sin cliente todavía.</p>
+    <div id="pedido-totales" class="hidden border-t border-gray-100 pt-2 mt-2">
+      <p class="font-bold text-gray-800 text-sm">Total <span id="pedido-total"></span></p>
+      <p class="text-xs font-bold" style="color:#2e7d32">Te ganas <span id="pedido-ganas"></span></p>
+    </div>
+  </div>
 
   <div>
     <div class="flex items-center justify-between mb-2 px-1">
@@ -2354,6 +2452,17 @@ async function importarContactPicker() {
   if(!('contacts' in navigator&&'ContactsManager' in window)){alert('Solo disponible en Chrome para Android.');return;}
   try{const sel=await navigator.contacts.select(['name','tel'],{multiple:true}); await _subirContactos(sel.map(c=>({nombre:(c.name||[])[0]||'',telefono:(c.tel||[])[0]||''})).filter(c=>c.nombre||c.telefono));}catch(e){if(e.name!=='AbortError')alert('Error: '+e.message);}
 }
+
+var PED_KEY='tuctuc_pedido_vendedor';
+function leerPedido(){try{var v=JSON.parse(localStorage.getItem(PED_KEY));return Array.isArray(v)?v:[]}catch(e){return[]}}
+function guardarPedido(it){try{localStorage.setItem(PED_KEY,JSON.stringify(it))}catch(e){}pintarPedido()}
+function fmtCop(n){return '$'+Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'.')}
+function agregarOfertaAlPedido(){var c=document.getElementById('sec-oferta');if(!c)return;var it=leerPedido();var id=c.getAttribute('data-oferta');var ex=null;it.forEach(function(l){if(String(l.id)===String(id))ex=l});if(ex){ex.cant+=1}else{it.push({id:id,nombre:c.getAttribute('data-nombre')||'',precio:parseFloat(c.getAttribute('data-precio'))||0,ganas:parseFloat(c.getAttribute('data-ganasnum'))||0,cant:1})}guardarPedido(it)}
+function cambiarCant(id,d){var it=leerPedido();it.forEach(function(l){if(String(l.id)===String(id))l.cant+=d});it=it.filter(function(l){return l.cant>0});guardarPedido(it)}
+function vaciarPedido(){guardarPedido([])}
+function pintarPedido(){var it=leerPedido();var n=0,tot=0,gan=0;it.forEach(function(l){n+=l.cant;tot+=l.precio*l.cant;gan+=l.ganas*l.cant});document.getElementById('pedido-n').textContent=n;var box=document.getElementById('pedido-lineas');box.replaceChildren();it.forEach(function(l){var r=document.createElement('div');r.className='flex items-center gap-2 text-sm';var nm=document.createElement('span');nm.className='flex-1 font-bold text-gray-800';nm.textContent=l.nombre;var menos=document.createElement('button');menos.className='bg-gray-100 rounded-full w-7 h-7 font-bold';menos.textContent='-';menos.setAttribute('aria-label','Quitar uno');menos.onclick=function(){cambiarCant(l.id,-1)};var ct=document.createElement('span');ct.className='w-6 text-center font-bold';ct.textContent=l.cant;var mas=document.createElement('button');mas.className='bg-gray-100 rounded-full w-7 h-7 font-bold';mas.textContent='+';mas.setAttribute('aria-label','Agregar uno');mas.onclick=function(){cambiarCant(l.id,1)};var sub=document.createElement('span');sub.className='font-bold';sub.textContent=fmtCop(l.precio*l.cant);r.appendChild(nm);r.appendChild(menos);r.appendChild(ct);r.appendChild(mas);r.appendChild(sub);box.appendChild(r)});document.getElementById('pedido-vacio').style.display=it.length?'none':'';document.getElementById('pedido-totales').classList.toggle('hidden',!it.length);if(it.length){document.getElementById('pedido-total').textContent=fmtCop(tot);document.getElementById('pedido-ganas').textContent=fmtCop(gan)}}
+function copiarEnlaceOferta(btn){var c=document.getElementById('sec-oferta');if(!c)return;var url=c.getAttribute('data-enlace')||'';if(!url)return;function listo(){btn.textContent='Copiado'}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(listo,listo)}else{listo()}}
+document.addEventListener('DOMContentLoaded',pintarPedido);
 </script>
 <!-- Botón flotante para regresar a Mi Menú (Tailwind) -->
 <script>

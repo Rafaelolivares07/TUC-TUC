@@ -16,9 +16,7 @@
 .catalogo .card .precio{margin:6px 0 0;font-weight:700}
 .catalogo .card .ganas{margin:2px 0 0;font-weight:700;color:#2e7d32}
 .catalogo .card .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-.catalogo .compartir-menu{display:flex;flex-direction:column;gap:6px;margin-top:8px}
-.catalogo .compartir-menu[hidden]{display:none}
-.catalogo .compartir-menu .btn{text-align:center}
+
 .catalogo .alta{border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:14px}
 .catalogo .alta .row{display:flex;gap:8px;flex-wrap:wrap}
 .catalogo .alta label{flex:1 1 200px}
@@ -85,14 +83,7 @@
 {% if promotor %}
 <div class="row js-acciones" data-producto="{{ o.oferta_id }}" data-enlace="{{ o.mi_enlace }}">
 <button class="btn dark js-copiar-enlace" type="button">Copiar enlace</button>
-<button class="btn clear js-compartir" type="button" aria-expanded="false">Compartir</button>
-</div>
-<div class="compartir-menu" hidden>
-<a class="btn clear js-red" data-red="whatsapp" target="_blank" rel="noopener" href="{% if o.mi_enlace %}https://wa.me/?text=Mira%20esta%20oferta%3A%20{{ o.mi_enlace|urlencode }}{% endif %}">WhatsApp</a>
-<a class="btn clear js-red" data-red="telegram" target="_blank" rel="noopener" href="{% if o.mi_enlace %}https://t.me/share/url?url={{ o.mi_enlace|urlencode }}&text=Mira%20esta%20oferta{% endif %}">Telegram</a>
-<a class="btn clear js-red" data-red="facebook" target="_blank" rel="noopener" href="{% if o.mi_enlace %}https://www.facebook.com/sharer/sharer.php?u={{ o.mi_enlace|urlencode }}{% endif %}">Facebook</a>
-<a class="btn clear js-red" data-red="x" target="_blank" rel="noopener" href="{% if o.mi_enlace %}https://twitter.com/intent/tweet?text=Mira%20esta%20oferta%3A%20{{ o.mi_enlace|urlencode }}{% endif %}">X</a>
-<a class="btn clear js-comprar" href="{{ o.mi_enlace }}" target="_blank" rel="noopener">Comprar para mí</a>
+<button class="btn clear js-compartir" type="button">Compartir</button>
 </div>
 {% else %}
 <div class="row"><a class="btn dark" href="#alta-form">Quiero vender esto</a></div>
@@ -140,17 +131,6 @@
         function (msg) { btn.disabled = false; btn.textContent = msg; rej(new Error(msg)); });
     });
   }
-  function cHrefs(card, url) {
-    var txt = 'Mira esta oferta: ' + url;
-    var mapa = {
-      whatsapp: 'https://wa.me/?text=' + encodeURIComponent(txt),
-      telegram: 'https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent('Mira esta oferta'),
-      facebook: 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(url),
-      x: 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(txt)
-    };
-    card.querySelectorAll('.js-red').forEach(function (a) { a.href = mapa[a.getAttribute('data-red')]; });
-    card.querySelector('.js-comprar').href = url;
-  }
   document.querySelector('section.publication.catalogo').addEventListener('click', function (ev) {
     var cp = ev.target.closest('.js-copiar-enlace');
     if (cp) {
@@ -174,12 +154,11 @@
     }
     var sh = ev.target.closest('.js-compartir');
     if (sh) {
-      var card = sh.closest('.card');
-      cAsegurar(sh.closest('.js-acciones'), sh).then(function (url) {
-        var menu = card.querySelector('.compartir-menu');
-        cHrefs(card, url);
-        menu.hidden = !menu.hidden;
-        sh.setAttribute('aria-expanded', String(!menu.hidden));
+      var fila = sh.closest('.js-acciones');
+      cAsegurar(fila, sh).then(function () {
+        window.location.href = 'https://admin.tuc-tuc.co/vendedor?oferta='
+          + encodeURIComponent(fila.getAttribute('data-producto'))
+          + '&t=' + encodeURIComponent(token);
       }, function () {});
       return;
     }

@@ -8,6 +8,7 @@ from io import BytesIO
 import re
 import secrets
 from time import time
+import urllib.request
 from urllib.parse import quote, urlencode, urlsplit
 
 from flask import Blueprint, abort, current_app, jsonify, make_response, redirect, render_template, request, session, url_for
@@ -526,6 +527,109 @@ def _servir_imagen(fila, max_age=300):
     return respuesta.make_conditional(request)
 
 
+_OG_ANCHO, _OG_ALTO, _OG_CINTA = 1200, 630, 130
+
+
+def _og_bytes_foto(tipo, oferta_id):
+    consulta = _CONSULTAS_FOTO.get(tipo)
+    if consulta is None:
+        return None
+    conn = _conexion_publicaciones() if tipo in ("publicaciones", "ofertantes") else get_db_connection()
+    try:
+        fila = conn.execute(consulta, (oferta_id,)).fetchone()
+    finally:
+        conn.close()
+    imagen = (fila["imagen"] if fila else None) or ""
+    if not imagen or len(imagen) > _LIMITE_FOTO:
+        return None
+    if imagen.startswith("data:"):
+        encabezado, sep, contenido = imagen.partition(",")
+        if not sep or encabezado.lower() not in _FORMATOS_FOTO:
+            return None
+        try:
+            return b64decode(contenido, validate=True) or None
+        except ErrorBase64:
+            return None
+    nombre = imagen.strip()
+    if nombre.startswith("https://"):
+        try:
+            partes = urlsplit(nombre)
+        except ValueError:
+            return None
+        if not partes.hostname or partes.username or partes.password:
+            return None
+        try:
+            req = urllib.request.Request(nombre, headers={"User-Agent": "TucTuc-OG/1.0"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                if not (r.headers.get_content_type() or "").startswith("image/"):
+                    return None
+                datos = r.read(_LIMITE_FOTO + 1)
+                return datos if datos and len(datos) <= _LIMITE_FOTO else None
+        except Exception:
+            return None
+    if "\\" in nombre or nombre in (".", ".."):
+        return None
+    if nombre.startswith("/static/"):
+        rel = nombre[len("/static/"):]
+    elif nombre.startswith("/uploads/"):
+        rel = "uploads/" + nombre[len("/uploads/"):]
+    elif "/" in nombre or ":" in nombre:
+        return None
+    else:
+        rel = "uploads/" + nombre
+    base = os.path.normpath(current_app.static_folder)
+    ruta = os.path.normpath(os.path.join(base, rel))
+    if not ruta.startswith(base + os.sep):
+        return None
+    try:
+        with open(ruta, "rb") as f:
+            datos = f.read(_LIMITE_FOTO + 1)
+            return datos if datos and len(datos) <= _LIMITE_FOTO else None
+    except OSError:
+        return None
+
+
+def _og_compuesta(foto_bytes):
+    from PIL import Image
+    try:
+        with open(os.path.join(current_app.static_folder, "marketplace", "og_cinta.png"), "rb") as f:
+            cinta = Image.open(BytesIO(f.read())).convert("RGB")
+    except OSError:
+        cinta = Image.new("RGB", (_OG_ANCHO, _OG_CINTA), (22, 55, 44))
+    lienzo = Image.new("RGB", (_OG_ANCHO, _OG_ALTO), (255, 255, 255))
+    if foto_bytes:
+        try:
+            foto = Image.open(BytesIO(foto_bytes)).convert("RGB")
+        except Exception:
+            foto = None
+        if foto is not None:
+            foto.thumbnail((_OG_ANCHO, _OG_ALTO - _OG_CINTA), Image.LANCZOS)
+            lienzo.paste(foto, ((_OG_ANCHO - foto.width) // 2, (_OG_ALTO - _OG_CINTA - foto.height) // 2))
+    lienzo.paste(cinta.resize((_OG_ANCHO, _OG_CINTA)), (0, _OG_ALTO - _OG_CINTA))
+    salida = BytesIO()
+    lienzo.save(salida, "PNG")
+    return salida.getvalue()
+
+
+@bp.get("/static/marketplace/og/<tipo>/<int:oferta_id>")
+def foto_og(tipo, oferta_id):
+    if tipo not in _CONSULTAS_FOTO or not 1 <= oferta_id <= 2_147_483_647:
+        abort(404)
+    datos = _og_bytes_foto(tipo, oferta_id)
+    if not datos:
+        try:
+            with open(os.path.join(current_app.static_folder, "marketplace", "comercios-zona.webp"), "rb") as f:
+                datos = f.read(_LIMITE_FOTO + 1)
+        except OSError:
+            datos = None
+    respuesta = make_response(_og_compuesta(datos))
+    respuesta.mimetype = "image/png"
+    respuesta.headers["X-Content-Type-Options"] = "nosniff"
+    respuesta.cache_control.public = True
+    respuesta.cache_control.max_age = 3600
+    return respuesta
+
+
 def _precio_visible(precio):
     return ("$" + f"{precio:,.2f}".rstrip("0").rstrip(".").replace(",", "X").replace(".", ",").replace("X", ".")) if precio is not None else ""
 
@@ -711,11 +815,9 @@ def _og_oferta(oferta):
         mensaje = "Para ti: %s" % desc
     else:
         mensaje = "Para ti — pídelo aquí en Tuc-Tuc"
-    imagen = oferta.get("imagen") or ""
-    if imagen.startswith("https://"):
-        foto = imagen
-    elif imagen.startswith("/"):
-        foto = request.host_url.rstrip("/") + imagen
+    if oferta.get("tipo") in _CONSULTAS_FOTO and oferta.get("oferta_id"):
+        foto = url_for("marketplace.foto_og", tipo=oferta["tipo"],
+                       oferta_id=oferta["oferta_id"], _external=True)
     else:
         foto = url_for("static", filename="marketplace/comercios-zona.webp", _external=True)
     return {"titulo": titulo, "mensaje": mensaje, "foto": foto, "url": request.url}

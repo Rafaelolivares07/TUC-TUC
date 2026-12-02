@@ -781,7 +781,7 @@ class CompraMarketplaceTest(unittest.TestCase):
         html = pagina.get_data(as_text=True)
         self.assertIn('property="og:title" content="Combo de prueba · $25.000"', html)
         self.assertIn('property="og:description" content="Para ti: Carga rápida, cable de 1 metro"', html)
-        self.assertIn('property="og:image" content="https://tuc-tuc.co/static/marketplace/fotos/productos/19"', html)
+        self.assertIn('property="og:image" content="https://tuc-tuc.co/static/marketplace/og/productos/19"', html)
         self.assertIn('name="twitter:card" content="summary_large_image"', html)
         for linea in html.splitlines():
             if 'og:title' in linea or 'og:description' in linea:
@@ -789,6 +789,18 @@ class CompraMarketplaceTest(unittest.TestCase):
                 self.assertNotIn("Tienda", linea)
                 self.assertNotIn("cariño", linea)
         self.assertEqual(html.count(codigo), 1)
+
+    def test_foto_og_compuesta_1200(self):
+        from io import BytesIO
+        from PIL import Image
+        self.app.static_folder = "../static"
+        tiny = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+        with patch.object(marketplace, "get_db_connection") as db:
+            db.return_value.execute.return_value.fetchone.return_value = {"imagen": tiny}
+            r = self.client.get("/static/marketplace/og/productos/19", base_url="https://tuc-tuc.co")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["Content-Type"], "image/png")
+        self.assertEqual(Image.open(BytesIO(r.data)).size, (1200, 630))
 
     def test_busqueda_abre_externa_en_pestana_nueva(self):
         with open("../static/marketplace/busqueda.js", encoding="utf-8") as f:

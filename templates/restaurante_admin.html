@@ -1128,6 +1128,14 @@ async function cargarPedidosAdmin() {
         const r = await fetch(`${BASE}/pedidos?estado=pendiente,listo`);
         const data = await r.json();
         if (!data.ok || !Array.isArray(data.pedidos)) return;
+        try {
+            const rids = data.pedidos.map(p => p.id);
+            if (rids.length) {
+                const rm = await fetch('/api/vendedor/temporales-por-pedidos', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids: rids})});
+                const dm = await rm.json();
+                window.__tvMapa = (dm.ok && dm.mapa) || {};
+            } else window.__tvMapa = {};
+        } catch(e) { window.__tvMapa = {}; }
         const pendientes = data.pedidos.filter(p => p.estado === 'pendiente');
         const listos = data.pedidos.filter(p => p.estado === 'listo');
         const badge = document.getElementById('pedidos-badge');
@@ -1185,6 +1193,12 @@ function renderPedidoAdmin(p, esListo) {
                 ${items.map(i => `<p class="text-gray-600">${i}</p>`).join('')}
                 ${p.notas ? `<p class="text-amber-700 text-sm font-semibold mt-1">${p.notas}</p>` : ''}
             </div>
+            ${window.__tvMapa && window.__tvMapa[p.id] && window.__tvMapa[p.id].estado === 'confirmado' ? `
+                <button onclick="despacharTemporal(${p.id})"
+                    class="mt-3 w-full bg-indigo-600 hover:bg-indigo-500 text-white py-2.5 rounded-xl font-bold transition">
+                    Despachar pedido vendedor N° ${window.__tvMapa[p.id].numero}
+                </button>
+            ` : ''}
             ${!esListo ? `
                 <button onclick="marcarListoAdmin(${p.id})"
                     class="mt-3 w-full bg-green-600 hover:bg-green-500 text-white py-2.5 rounded-xl font-bold transition">
@@ -1198,6 +1212,17 @@ function renderPedidoAdmin(p, esListo) {
             `}
         </div>
     `;
+}
+
+async function despacharTemporal(pedidoId) {
+    try {
+        const t = (window.__tvMapa || {})[pedidoId];
+        if (!t) return;
+        const r = await fetch(`/api/vendedor/temporal/${t.temporal_id}/despachar`, {method: 'POST'});
+        const data = await r.json();
+        if (data.ok) { toast('Pedido despachado'); cargarPedidosAdmin(); }
+        else toast(data.error || 'No se pudo despachar', false);
+    } catch(e) { toast('Error de conexión', false); }
 }
 
 async function marcarListoAdmin(id) {

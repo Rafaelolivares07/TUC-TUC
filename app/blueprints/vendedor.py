@@ -1605,6 +1605,605 @@ def vendedor_dashboard():
         oferta=oferta)
 
 
+"""Backend pedido temporal vendedor. Se inserta en vendedor.py antes de _HTML. Revisar sintaxis con py_compile."""
+# ---------------------------------------------------------------------------
+# Pedido temporal del vendedor (multi-dispositivo, por confirmar)
+# ---------------------------------------------------------------------------
+
+def _asegurar_temporal(conn):
+    from app.asegurar import asegurar_una_vez
+    return asegurar_una_vez('vendedor.temporal', lambda: _asegurar_temporal_impl(conn))
+
+
+def _asegurar_temporal_impl(conn):
+    for sql in [
+        """CREATE TABLE IF NOT EXISTS pedido_vendedor_temporal (
+            id SERIAL PRIMARY KEY, vendedor_id INTEGER NOT NULL,
+            estado VARCHAR(20) NOT NULL DEFAULT 'abierto',
+            numero INTEGER UNIQUE,
+            creado_en TIMESTAMP DEFAULT NOW(),
+            confirmado_en TIMESTAMP, despachado_en TIMESTAMP,
+            recibido_en TIMESTAMP, anulado_en TIMESTAMP)""",
+        """CREATE TABLE IF NOT EXISTS pedido_vendedor_temporal_linea (
+            id SERIAL PRIMARY KEY,
+            pedido_id INTEGER NOT NULL REFERENCES pedido_vendedor_temporal(id) ON DELETE CASCADE,
+            producto_id INTEGER NOT NULL, negocio_id INTEGER NOT NULL,
+            nombre VARCHAR(200) NOT NULL, precio NUMERIC(14,2) NOT NULL DEFAULT 0,
+            cantidad NUMERIC(12,2) NOT NULL DEFAULT 1,
+            campana_codigo VARCHAR(32),
+            contacto_id INTEGER, contacto_nombre VARCHAR(200), contacto_telefono VARCHAR(20),
+            entregado BOOLEAN NOT NULL DEFAULT FALSE,
+            pagado BOOLEAN NOT NULL DEFAULT FALSE,
+            ganas NUMERIC(14,2) NOT NULL DEFAULT 0)""",
+        """CREATE TABLE IF NOT EXISTS pedido_vendedor_temporal_reparto (
+            id SERIAL PRIMARY KEY,
+            pedido_id INTEGER NOT NULL REFERENCES pedido_vendedor_temporal(id) ON DELETE CASCADE,
+            negocio_id INTEGER NOT NULL, pedido_real_id INTEGER NOT NULL UNIQUE,
+            UNIQUE(pedido_id, negocio_id))""",
+        "CREATE SEQUENCE IF NOT EXISTS pedido_vendedor_seq",
+    ]:
+        conn.execute(sql)
+    conn.commit()
+
+
+def _tv_vendedor():
+    return session.get('chat_tercero_id')
+
+
+def _tv_fila(r):
+    from decimal import Decimal
+    from datetime import datetime, date
+    sal = {}
+    for k, v in dict(r).items():
+        if isinstance(v, Decimal):
+            v = float(v)
+        elif isinstance(v, (datetime, date)):
+            v = v.isoformat()
+        sal[k] = v
+    return sal
+
+
+def _tv_abierto(conn, vendedor_id):
+    return conn.execute(
+        "SELECT * FROM pedido_vendedor_temporal WHERE vendedor_id=%s AND estado='abierto'"
+        " ORDER BY id DESC LIMIT 1",
+        (vendedor_id,)).fetchone()
+
+
+def _tv_lineas(conn, pedido_id):
+    return conn.execute(
+        "SELECT * FROM pedido_vendedor_temporal_linea WHERE pedido_id=%s ORDER BY id",
+        (pedido_id,)).fetchall()
+
+
+def _tv_pedido_json(conn, ped):
+    sal = _tv_fila(ped)
+    lineas = [_tv_fila(r) for r in _tv_lineas(conn, ped['id'])]
+    sal['lineas'] = lineas
+    sal['total'] = sum(float(l['precio'] or 0) * float(l['cantidad'] or 0) for l in lineas)
+    sal['n'] = len(lineas)
+    return sal
+
+
+@bp.get('/api/vendedor/temporal/actual')
+def api_temporal_actual():
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        ped = _tv_abierto(conn, vendedor_id)
+        return jsonify({'ok': True, 'pedido': _tv_pedido_json(conn, ped) if ped else None})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.post('/api/vendedor/temporal/agregar')
+def api_temporal_agregar():
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    data = request.get_json() or {}
+    try:
+        producto_id = int(data.get('producto_id') or 0)
+        cantidad = float(data.get('cantidad') or 1)
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Oferta inválida.'}), 400
+    if not producto_id or cantidad <= 0:
+        return jsonify({'ok': False, 'error': 'Oferta inválida.'}), 400
+    from .marketplace import _ficha_campana, _oferta
+    from ..marketplace_comisiones import obtener_o_crear_campana
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        ficha = _ficha_campana(conn, producto_id)
+        if not ficha:
+            return jsonify({'ok': False, 'error': 'La oferta ya no está disponible.'}), 404
+        if ficha['negocio_id'] == vendedor_id:
+            return jsonify({'ok': False, 'error': 'Esa oferta es de tu propio negocio.'}), 400
+        cond = conn.execute(
+            """SELECT comision_pct, parte_promotor_pct FROM marketplace_condiciones
+                WHERE producto_id=%s AND negocio_id=%s AND activa""",
+            (producto_id, ficha['negocio_id'])).fetchone()
+        if not cond:
+            return jsonify({'ok': False, 'error': 'La oferta ya no tiene comisión.'}), 400
+        ped = _tv_abierto(conn, vendedor_id)
+        if not ped:
+            ped = conn.execute(
+                "INSERT INTO pedido_vendedor_temporal (vendedor_id, estado)"
+                " VALUES (%s,'abierto') RETURNING *",
+                (vendedor_id,)).fetchone()
+        codigo, _nuevo = obtener_o_crear_campana(
+            conn, producto_id, ficha['negocio_id'], 'promotor', vendedor_id)
+        of = _oferta(ficha)
+        try:
+            _g = round(float(ficha['precio']) * float(cond['comision_pct']) / 100
+                       * float(cond['parte_promotor_pct']) / 100)
+        except (TypeError, ValueError):
+            _g = 0
+        misma = conn.execute(
+            """SELECT * FROM pedido_vendedor_temporal_linea
+                WHERE pedido_id=%s AND producto_id=%s AND negocio_id=%s
+                  AND contacto_id IS NULL LIMIT 1""",
+            (ped['id'], producto_id, ficha['negocio_id'])).fetchone()
+        if misma:
+            conn.execute(
+                "UPDATE pedido_vendedor_temporal_linea SET cantidad=cantidad+%s WHERE id=%s",
+                (cantidad, misma['id']))
+        else:
+            conn.execute(
+                """INSERT INTO pedido_vendedor_temporal_linea
+                   (pedido_id, producto_id, negocio_id, nombre, precio, cantidad, campana_codigo, ganas)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (ped['id'], producto_id, ficha['negocio_id'], of['nombre'],
+                 ficha['precio'], cantidad, codigo, _g))
+        conn.commit()
+        ped = conn.execute(
+            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s", (ped['id'],)).fetchone()
+        return jsonify({'ok': True, 'pedido': _tv_pedido_json(conn, ped)})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+def _tv_linea_de(conn, vendedor_id, linea_id, estados=('abierto',)):
+    return conn.execute(
+        """SELECT l.* FROM pedido_vendedor_temporal_linea l
+             JOIN pedido_vendedor_temporal p ON p.id=l.pedido_id
+           WHERE l.id=%s AND p.vendedor_id=%s AND p.estado = ANY(%s)""",
+        (linea_id, vendedor_id, list(estados))).fetchone()
+
+
+@bp.post('/api/vendedor/temporal/linea/<int:linea_id>/cantidad')
+def api_temporal_cantidad(linea_id):
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    try:
+        cantidad = float((request.get_json() or {}).get('cantidad') or 0)
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Cantidad inválida.'}), 400
+    if cantidad <= 0:
+        return jsonify({'ok': False, 'error': 'Cantidad inválida.'}), 400
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        lin = _tv_linea_de(conn, vendedor_id, linea_id)
+        if not lin:
+            return jsonify({'ok': False, 'error': 'Línea no encontrada.'}), 404
+        conn.execute(
+            "UPDATE pedido_vendedor_temporal_linea SET cantidad=%s WHERE id=%s",
+            (cantidad, linea_id))
+        conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.post('/api/vendedor/temporal/linea/<int:linea_id>/contacto')
+def api_temporal_contacto(linea_id):
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    contacto_id = (request.get_json() or {}).get('contacto_id')
+    try:
+        contacto_id = int(contacto_id) if contacto_id else None
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Contacto inválido.'}), 400
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        lin = _tv_linea_de(conn, vendedor_id, linea_id, ('abierto', 'confirmado'))
+        if not lin:
+            return jsonify({'ok': False, 'error': 'Línea no encontrada.'}), 404
+        nombre, telefono = None, None
+        if contacto_id:
+            c = conn.execute(
+                "SELECT id, nombre, telefono FROM contactos WHERE id=%s AND tercero_id=%s",
+                (contacto_id, vendedor_id)).fetchone()
+            if not c:
+                return jsonify({'ok': False, 'error': 'Contacto inválido.'}), 400
+            nombre, telefono = c['nombre'], c['telefono']
+        conn.execute(
+            """UPDATE pedido_vendedor_temporal_linea
+                  SET contacto_id=%s, contacto_nombre=%s, contacto_telefono=%s WHERE id=%s""",
+            (contacto_id, nombre, telefono, linea_id))
+        conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.post('/api/vendedor/temporal/linea/<int:linea_id>/marca')
+def api_temporal_marca(linea_id):
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    data = request.get_json() or {}
+    sets, params = [], []
+    if 'entregado' in data:
+        sets.append('entregado=%s')
+        params.append(bool(data['entregado']))
+    if 'pagado' in data:
+        sets.append('pagado=%s')
+        params.append(bool(data['pagado']))
+    if not sets:
+        return jsonify({'ok': False, 'error': 'Nada que marcar.'}), 400
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        lin = conn.execute(
+            """SELECT l.* FROM pedido_vendedor_temporal_linea l
+                 JOIN pedido_vendedor_temporal p ON p.id=l.pedido_id
+               WHERE l.id=%s AND p.vendedor_id=%s AND p.estado <> 'anulado'""",
+            (linea_id, vendedor_id)).fetchone()
+        if not lin:
+            return jsonify({'ok': False, 'error': 'Línea no encontrada.'}), 404
+        params.append(linea_id)
+        conn.execute(
+            "UPDATE pedido_vendedor_temporal_linea SET %s WHERE id=%%s" % ",".join(sets),
+            tuple(params))
+        conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.post('/api/vendedor/temporal/linea/<int:linea_id>/eliminar')
+def api_temporal_eliminar(linea_id):
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        lin = _tv_linea_de(conn, vendedor_id, linea_id)
+        if not lin:
+            return jsonify({'ok': False, 'error': 'Línea no encontrada.'}), 404
+        conn.execute("DELETE FROM pedido_vendedor_temporal_linea WHERE id=%s", (linea_id,))
+        conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.post('/api/vendedor/temporal/<int:pedido_id>/vaciar')
+def api_temporal_vaciar(pedido_id):
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        ped = conn.execute(
+            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s AND vendedor_id=%s AND estado='abierto'",
+            (pedido_id, vendedor_id)).fetchone()
+        if not ped:
+            return jsonify({'ok': False, 'error': 'Pedido no encontrado.'}), 404
+        conn.execute("DELETE FROM pedido_vendedor_temporal_linea WHERE pedido_id=%s", (pedido_id,))
+        conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.post('/api/vendedor/temporal/<int:pedido_id>/confirmar')
+def api_temporal_confirmar(pedido_id):
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    from ..marketplace_comisiones import registrar_comisiones
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        ped = conn.execute(
+            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s AND vendedor_id=%s",
+            (pedido_id, vendedor_id)).fetchone()
+        if not ped:
+            return jsonify({'ok': False, 'error': 'Pedido no encontrado.'}), 404
+        if ped['estado'] != 'abierto':
+            return jsonify({'ok': False, 'error': 'El pedido ya fue procesado.'}), 400
+        lineas = _tv_lineas(conn, pedido_id)
+        if not lineas:
+            return jsonify({'ok': False, 'error': 'El pedido no tiene productos.'}), 400
+        ven = conn.execute(
+            "SELECT id, nombre, telefono FROM terceros WHERE id=%s", (vendedor_id,)).fetchone()
+        numero = conn.execute("SELECT nextval('pedido_vendedor_seq') AS n").fetchone()['n']
+        grupos = {}
+        for lin in lineas:
+            grupos.setdefault(lin['negocio_id'], []).append(lin)
+        creados = []
+        for negocio_id, items in grupos.items():
+            total = sum(float(i['precio'] or 0) * float(i['cantidad'] or 0) for i in items)
+            nuevo = conn.execute(
+                """INSERT INTO pedidos (negocio_id, cliente_id, nombre_cliente, telefono_cliente,
+                    estado, total, subtotal_productos, fecha, tipo)
+                   VALUES (%s,%s,%s,%s,'premontado',%s,%s,CURRENT_TIMESTAMP,'pedido_vendedor')
+                   RETURNING id""",
+                (negocio_id, vendedor_id, ven['nombre'], ven['telefono'], total, total)).fetchone()
+            pid = nuevo['id']
+            for it in items:
+                conn.execute(
+                    """INSERT INTO pedido_items (pedido_id, producto_id, nombre_producto, cantidad, precio_unitario)
+                       VALUES (%s,%s,%s,%s,%s)""",
+                    (pid, it['producto_id'], it['nombre'], it['cantidad'], it['precio']))
+            conn.execute(
+                """INSERT INTO pedido_vendedor_temporal_reparto (pedido_id, negocio_id, pedido_real_id)
+                   VALUES (%s,%s,%s)""",
+                (pedido_id, negocio_id, pid))
+            origenes = {str(it['producto_id']): it['campana_codigo']
+                        for it in items if it['campana_codigo']}
+            if origenes:
+                registrar_comisiones(conn, pid, origenes)
+            creados.append(pid)
+        conn.execute(
+            """UPDATE pedido_vendedor_temporal SET estado='confirmado', numero=%s,
+               confirmado_en=CURRENT_TIMESTAMP WHERE id=%s""",
+            (numero, pedido_id))
+        conn.commit()
+        return jsonify({'ok': True, 'numero': numero, 'pedidos': creados})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.post('/api/vendedor/temporal/<int:pedido_id>/anular')
+def api_temporal_anular(pedido_id):
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        ped = conn.execute(
+            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s AND vendedor_id=%s",
+            (pedido_id, vendedor_id)).fetchone()
+        if not ped:
+            return jsonify({'ok': False, 'error': 'Pedido no encontrado.'}), 404
+        if ped['estado'] not in ('abierto', 'confirmado'):
+            return jsonify({'ok': False, 'error': 'Ya no se puede anular.'}), 400
+        conn.execute(
+            "UPDATE pedido_vendedor_temporal SET estado='anulado', anulado_en=CURRENT_TIMESTAMP"
+            " WHERE id=%s",
+            (pedido_id,))
+        conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+def _tv_negocios_admin(conn, usuario_id):
+    if not usuario_id:
+        return set()
+    filas = conn.execute(
+        """SELECT tercero_id FROM tiendas WHERE admin_id=%s
+           UNION SELECT tercero_id FROM restaurantes WHERE admin_id=%s""",
+        (usuario_id, usuario_id)).fetchall()
+    return {r['tercero_id'] for r in filas}
+
+
+@bp.post('/api/vendedor/temporal/<int:pedido_id>/despachar')
+def api_temporal_despachar(pedido_id):
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        ped = conn.execute(
+            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s", (pedido_id,)).fetchone()
+        if not ped:
+            return jsonify({'ok': False, 'error': 'Pedido no encontrado.'}), 404
+        if ped['estado'] != 'confirmado':
+            return jsonify({'ok': False, 'error': 'Solo se despacha lo confirmado.'}), 400
+        if session.get('rol') != 'Administrador':
+            mios = _tv_negocios_admin(conn, session.get('usuario_id'))
+            reps = conn.execute(
+                "SELECT negocio_id FROM pedido_vendedor_temporal_reparto WHERE pedido_id=%s",
+                (pedido_id,)).fetchall()
+            if not mios.intersection({r['negocio_id'] for r in reps}):
+                return jsonify({'ok': False, 'error': 'Sin permiso.'}), 403
+        conn.execute(
+            "UPDATE pedido_vendedor_temporal SET estado='despachado', despachado_en=CURRENT_TIMESTAMP"
+            " WHERE id=%s",
+            (pedido_id,))
+        conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.post('/api/vendedor/temporal/<int:pedido_id>/recibir')
+def api_temporal_recibir(pedido_id):
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        ped = conn.execute(
+            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s AND vendedor_id=%s",
+            (pedido_id, vendedor_id)).fetchone()
+        if not ped:
+            return jsonify({'ok': False, 'error': 'Pedido no encontrado.'}), 404
+        if ped['estado'] != 'despachado':
+            return jsonify({'ok': False, 'error': 'Solo se recibe lo despachado.'}), 400
+        conn.execute(
+            "UPDATE pedido_vendedor_temporal SET estado='recibido', recibido_en=CURRENT_TIMESTAMP"
+            " WHERE id=%s",
+            (pedido_id,))
+        conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.get('/api/vendedor/temporales')
+def api_temporales_historial():
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        filas = conn.execute(
+            """SELECT p.id, p.numero, p.estado, p.creado_en, p.confirmado_en,
+                      (SELECT COUNT(*) FROM pedido_vendedor_temporal_linea l WHERE l.pedido_id=p.id) AS n,
+                      (SELECT COALESCE(SUM(precio*cantidad),0)
+                         FROM pedido_vendedor_temporal_linea l WHERE l.pedido_id=p.id) AS total
+                 FROM pedido_vendedor_temporal p
+                WHERE p.vendedor_id=%s AND p.estado <> 'abierto'
+                ORDER BY p.creado_en DESC""",
+            (vendedor_id,)).fetchall()
+        return jsonify({'ok': True, 'pedidos': [_tv_fila(r) for r in filas]})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.get('/api/vendedor/temporal/<int:pedido_id>')
+def api_temporal_detalle(pedido_id):
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        ped = conn.execute(
+            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s", (pedido_id,)).fetchone()
+        if not ped:
+            return jsonify({'ok': False, 'error': 'Pedido no encontrado.'}), 404
+        if ped['vendedor_id'] != _tv_vendedor() and session.get('rol') != 'Administrador':
+            mios = _tv_negocios_admin(conn, session.get('usuario_id'))
+            reps = conn.execute(
+                "SELECT negocio_id FROM pedido_vendedor_temporal_reparto WHERE pedido_id=%s",
+                (pedido_id,)).fetchall()
+            if not mios.intersection({r['negocio_id'] for r in reps}):
+                return jsonify({'ok': False, 'error': 'Sin permiso.'}), 403
+        sal = _tv_pedido_json(conn, ped)
+        sal['reparto'] = [_tv_fila(r) for r in conn.execute(
+            """SELECT r.pedido_real_id, r.negocio_id, COALESCE(t.nombre,'Negocio') AS negocio
+                 FROM pedido_vendedor_temporal_reparto r
+                 LEFT JOIN terceros t ON t.id=r.negocio_id WHERE r.pedido_id=%s""",
+            (pedido_id,)).fetchall()]
+        return jsonify({'ok': True, 'pedido': sal})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.post('/api/vendedor/temporales-por-pedidos')
+def api_temporales_por_pedidos():
+    data = request.get_json() or {}
+    try:
+        ids = [int(i) for i in (data.get('ids') or [])][:50]
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Pedidos inválidos.'}), 400
+    if not ids:
+        return jsonify({'ok': True, 'mapa': {}})
+    conn = get_db_connection()
+    try:
+        _asegurar_temporal(conn)
+        filas = conn.execute(
+            """SELECT r.pedido_real_id, r.pedido_id, r.negocio_id, p.numero, p.estado
+                 FROM pedido_vendedor_temporal_reparto r
+                 JOIN pedido_vendedor_temporal p ON p.id=r.pedido_id
+                WHERE r.pedido_real_id = ANY(%s)""",
+            (ids,)).fetchall()
+        mapa = {}
+        if session.get('rol') == 'Administrador':
+            mios = None
+        else:
+            mios = _tv_negocios_admin(conn, session.get('usuario_id'))
+        for r in filas:
+            if mios is not None and r['negocio_id'] not in mios:
+                continue
+            mapa[str(r['pedido_real_id'])] = {
+                'temporal_id': r['pedido_id'], 'numero': r['numero'], 'estado': r['estado']}
+        return jsonify({'ok': True, 'mapa': mapa})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
 _HTML = r"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1689,14 +2288,20 @@ body{font-family:Inter,Arial,sans-serif}
   <div id="sec-pedido" class="bg-white rounded-2xl shadow border p-4">
     <div class="flex items-center justify-between mb-2 px-1">
       <p class="text-xs font-bold text-gray-500 uppercase tracking-wide">Mi pedido (<span id="pedido-n">0</span>)</p>
-      <button onclick="vaciarPedido()" class="text-xs text-gray-400 underline">Vaciar</button>
+      <button onclick="tvVaciar()" class="text-xs text-gray-400 underline">Vaciar</button>
     </div>
     <div id="pedido-lineas" class="space-y-2"></div>
     <p id="pedido-vacio" class="text-xs text-gray-400 text-center py-2">Aún no sumas nada. Sin cliente todavía.</p>
     <div id="pedido-totales" class="hidden border-t border-gray-100 pt-2 mt-2">
       <p class="font-bold text-gray-800 text-sm">Total <span id="pedido-total"></span></p>
       <p class="text-xs font-bold" style="color:#2e7d32">Te ganas <span id="pedido-ganas"></span></p>
+      <button onclick="tvConfirmar()" id="btn-confirmar-pedido" class="mt-2 w-full bg-indigo-600 text-white text-sm font-bold py-2.5 rounded-xl">Confirmar pedido</button>
     </div>
+  </div>
+  <div id="sec-historial-pedidos" class="bg-white rounded-2xl shadow border p-4">
+    <p class="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2 px-1">Mis pedidos</p>
+    <div id="historial-lista" class="space-y-2"></div>
+    <p id="historial-vacio" class="text-xs text-gray-400 text-center py-2">Sin pedidos confirmados todavía.</p>
   </div>
 
   <div>
@@ -2453,16 +3058,24 @@ async function importarContactPicker() {
   try{const sel=await navigator.contacts.select(['name','tel'],{multiple:true}); await _subirContactos(sel.map(c=>({nombre:(c.name||[])[0]||'',telefono:(c.tel||[])[0]||''})).filter(c=>c.nombre||c.telefono));}catch(e){if(e.name!=='AbortError')alert('Error: '+e.message);}
 }
 
-var PED_KEY='tuctuc_pedido_vendedor';
-function leerPedido(){try{var v=JSON.parse(localStorage.getItem(PED_KEY));return Array.isArray(v)?v:[]}catch(e){return[]}}
-function guardarPedido(it){try{localStorage.setItem(PED_KEY,JSON.stringify(it))}catch(e){}pintarPedido()}
-function fmtCop(n){return '$'+Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'.')}
-function agregarOfertaAlPedido(){var c=document.getElementById('sec-oferta');if(!c)return;var it=leerPedido();var id=c.getAttribute('data-oferta');var ex=null;it.forEach(function(l){if(String(l.id)===String(id))ex=l});if(ex){ex.cant+=1}else{it.push({id:id,nombre:c.getAttribute('data-nombre')||'',precio:parseFloat(c.getAttribute('data-precio'))||0,ganas:parseFloat(c.getAttribute('data-ganasnum'))||0,cant:1})}guardarPedido(it)}
-function cambiarCant(id,d){var it=leerPedido();it.forEach(function(l){if(String(l.id)===String(id))l.cant+=d});it=it.filter(function(l){return l.cant>0});guardarPedido(it)}
-function vaciarPedido(){guardarPedido([])}
-function pintarPedido(){var it=leerPedido();var n=0,tot=0,gan=0;it.forEach(function(l){n+=l.cant;tot+=l.precio*l.cant;gan+=l.ganas*l.cant});document.getElementById('pedido-n').textContent=n;var box=document.getElementById('pedido-lineas');box.replaceChildren();it.forEach(function(l){var r=document.createElement('div');r.className='flex items-center gap-2 text-sm';var nm=document.createElement('span');nm.className='flex-1 font-bold text-gray-800';nm.textContent=l.nombre;var menos=document.createElement('button');menos.className='bg-gray-100 rounded-full w-7 h-7 font-bold';menos.textContent='-';menos.setAttribute('aria-label','Quitar uno');menos.onclick=function(){cambiarCant(l.id,-1)};var ct=document.createElement('span');ct.className='w-6 text-center font-bold';ct.textContent=l.cant;var mas=document.createElement('button');mas.className='bg-gray-100 rounded-full w-7 h-7 font-bold';mas.textContent='+';mas.setAttribute('aria-label','Agregar uno');mas.onclick=function(){cambiarCant(l.id,1)};var sub=document.createElement('span');sub.className='font-bold';sub.textContent=fmtCop(l.precio*l.cant);r.appendChild(nm);r.appendChild(menos);r.appendChild(ct);r.appendChild(mas);r.appendChild(sub);box.appendChild(r)});document.getElementById('pedido-vacio').style.display=it.length?'none':'';document.getElementById('pedido-totales').classList.toggle('hidden',!it.length);if(it.length){document.getElementById('pedido-total').textContent=fmtCop(tot);document.getElementById('pedido-ganas').textContent=fmtCop(gan)}}
+function fmtCop(n){return '$'+Math.round(n||0).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'.')}
+function fmtFecha(iso){try{var p=iso.slice(0,10).split('-');return p[2]+'/'+p[1]}catch(e){return''}}
+var _tvPedido=null,_tvContactos=null;
+async function tvApi(url,body){var o={headers:{'Content-Type':'application/json'}};if(body!==undefined){o.method='POST';o.body=JSON.stringify(body)}var r=await fetch(url,o);var d=await r.json().catch(function(){return{}});if(!r.ok||!d.ok)throw new Error((d&&d.error)||'Error');return d}
+async function tvContactos(){if(_tvContactos)return _tvContactos;try{var t=telVendedor();if(!t)return[];var d=await tvApi('/api/vendedor/contactos?tel='+encodeURIComponent(t));_tvContactos=d.contactos||[]}catch(e){_tvContactos=[]}return _tvContactos}
+function tvSelContacto(l,contacts){var s=document.createElement('select');s.className='text-xs border border-gray-200 rounded-lg px-1 py-1 max-w-full';var o0=document.createElement('option');o0.value='';o0.textContent='Sin contacto';s.appendChild(o0);contacts.forEach(function(c){var o=document.createElement('option');o.value=c.id;o.textContent=(c.nombre||'')+(c.telefono?' · '+c.telefono:'');if(l.contacto_id&&String(c.id)===String(l.contacto_id))o.selected=true;s.appendChild(o)});s.onchange=function(){tvContacto(l.id,s.value)};return s}
+function tvBtnMarca(l,campo,txt){var b=document.createElement('button');var on=!!l[campo];b.className='text-xs font-bold px-2 py-1 rounded-full '+(on?'text-white':'bg-gray-100 text-gray-500');if(on)b.style.background='#2e7d32';b.textContent=txt;b.onclick=function(){var p={};p[campo]=!on;tvApi('/api/vendedor/temporal/linea/'+l.id+'/marca',p).then(tvCargar).catch(function(e){alert(e.message)})};return b}
+async function tvPintar(p){_tvPedido=p;var box=document.getElementById('pedido-lineas');box.replaceChildren();var it=(p&&p.lineas)||[];var n=0,gan=0;it.forEach(function(l){n+=parseFloat(l.cantidad)||0;gan+=(parseFloat(l.ganas)||0)*(parseFloat(l.cantidad)||0)});document.getElementById('pedido-n').textContent=n;var contacts=it.length?await tvContactos():[];it.forEach(function(l){var r=document.createElement('div');r.className='border border-gray-100 rounded-xl p-2 space-y-1';var top=document.createElement('div');top.className='flex items-center gap-2 text-sm';var nm=document.createElement('span');nm.className='flex-1 font-bold text-gray-800';nm.textContent=l.nombre;var menos=document.createElement('button');menos.className='bg-gray-100 rounded-full w-7 h-7 font-bold';menos.textContent='-';menos.onclick=function(){var v=(parseFloat(l.cantidad)||0)-1;if(v<=0){tvApi('/api/vendedor/temporal/linea/'+l.id+'/eliminar',{}).then(tvCargar).catch(function(e){alert(e.message)})}else{tvApi('/api/vendedor/temporal/linea/'+l.id+'/cantidad',{cantidad:v}).then(tvCargar).catch(function(e){alert(e.message)})}};var ct=document.createElement('span');ct.className='w-8 text-center font-bold';ct.textContent=l.cantidad;var mas=document.createElement('button');mas.className='bg-gray-100 rounded-full w-7 h-7 font-bold';mas.textContent='+';mas.onclick=function(){tvApi('/api/vendedor/temporal/linea/'+l.id+'/cantidad',{cantidad:(parseFloat(l.cantidad)||0)+1}).then(tvCargar).catch(function(e){alert(e.message)})};var sub=document.createElement('span');sub.className='font-bold';sub.textContent=fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0));top.appendChild(nm);top.appendChild(menos);top.appendChild(ct);top.appendChild(mas);top.appendChild(sub);r.appendChild(top);var row2=document.createElement('div');row2.className='flex items-center gap-2 flex-wrap';row2.appendChild(tvSelContacto(l,contacts));row2.appendChild(tvBtnMarca(l,'entregado','Entregado'));row2.appendChild(tvBtnMarca(l,'pagado','Pagó'));var del=document.createElement('button');del.className='text-xs text-gray-400 underline ml-auto';del.textContent='Quitar';del.onclick=function(){tvApi('/api/vendedor/temporal/linea/'+l.id+'/eliminar',{}).then(tvCargar).catch(function(e){alert(e.message)})};row2.appendChild(del);r.appendChild(row2);box.appendChild(r)});document.getElementById('pedido-vacio').style.display=it.length?'none':'';document.getElementById('pedido-totales').classList.toggle('hidden',!it.length);if(it.length){document.getElementById('pedido-total').textContent=fmtCop(p.total||0);document.getElementById('pedido-ganas').textContent=fmtCop(gan)}}
+async function tvCargar(){try{var d=await tvApi('/api/vendedor/temporal/actual');await tvPintar(d.pedido)}catch(e){await tvPintar(null)}}
+async function tvContacto(id,v){try{await tvApi('/api/vendedor/temporal/linea/'+id+'/contacto',{contacto_id:v||null});await tvCargar()}catch(e){alert(e.message)}}
+async function tvVaciar(){if(!_tvPedido)return;try{await tvApi('/api/vendedor/temporal/'+_tvPedido.id+'/vaciar',{});await tvCargar()}catch(e){alert(e.message)}}
+async function tvConfirmar(){if(!_tvPedido)return;try{var d=await tvApi('/api/vendedor/temporal/'+_tvPedido.id+'/confirmar',{});alert('Pedido N° '+d.numero+' confirmado');await tvCargar();await tvHistorial()}catch(e){alert(e.message)}}
+var _tvEst={abierto:'Abierto',confirmado:'Confirmado',despachado:'Despachado',recibido:'Recibido',anulado:'Anulado'};
+async function tvHistorial(){var box=document.getElementById('historial-lista');if(!box)return;box.replaceChildren();try{var d=await tvApi('/api/vendedor/temporales');document.getElementById('historial-vacio').style.display=d.pedidos.length?'none':'';d.pedidos.forEach(function(p){var r=document.createElement('div');r.className='border border-gray-100 rounded-xl p-2';var t=document.createElement('button');t.className='w-full text-left text-sm';var tit=document.createElement('span');tit.className='font-bold';tit.textContent=(p.numero?('N° '+p.numero):'Sin número')+' · '+fmtFecha(p.creado_en||'')+' · '+(_tvEst[p.estado]||p.estado);var sub=document.createElement('span');sub.className='text-gray-500 text-xs ml-2';sub.textContent=(p.n||0)+' ítems · '+fmtCop(p.total||0);t.appendChild(tit);t.appendChild(sub);var det=document.createElement('div');det.className='hidden mt-2 space-y-1';t.onclick=function(){if(det.classList.contains('hidden')){tvDetalle(p.id,det)}else{det.classList.add('hidden')}};r.appendChild(t);r.appendChild(det);box.appendChild(r)})}catch(e){}}
+async function tvDetalle(id,box){try{var d=await tvApi('/api/vendedor/temporal/'+id);box.replaceChildren();box.classList.remove('hidden');(d.pedido.lineas||[]).forEach(function(l){var p=document.createElement('p');p.className='text-xs text-gray-600';p.textContent=(parseFloat(l.cantidad)||0)+' × '+l.nombre+' = '+fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0))+(l.contacto_nombre?(' → '+l.contacto_nombre):'')+((l.entregado||l.pagado)?(' ['+(l.entregado?'entregado':'')+(l.entregado&&l.pagado?'/':'')+(l.pagado?'pagó':'')+']'):'');box.appendChild(p)});(d.pedido.reparto||[]).forEach(function(x){var q=document.createElement('p');q.className='text-xs text-gray-400';q.textContent=x.negocio+' → pedido '+x.pedido_real_id;box.appendChild(q)});var acc=document.createElement('div');acc.className='flex gap-3 mt-1';if(d.pedido.estado==='abierto'||d.pedido.estado==='confirmado'){var an=document.createElement('button');an.className='text-xs underline';an.textContent='Anular';an.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/anular',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(an)}if(d.pedido.estado==='despachado'){var rc=document.createElement('button');rc.className='text-xs font-bold underline';rc.textContent='Marcar recibido';rc.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/recibir',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(rc)}box.appendChild(acc)}catch(e){alert(e.message)}}
+function agregarOfertaAlPedido(){var c=document.getElementById('sec-oferta');if(!c)return;tvApi('/api/vendedor/temporal/agregar',{producto_id:c.getAttribute('data-oferta'),cantidad:1}).then(function(){tvCargar()}).catch(function(e){alert(e.message)})}
 function copiarEnlaceOferta(btn){var c=document.getElementById('sec-oferta');if(!c)return;var url=c.getAttribute('data-enlace')||'';if(!url)return;function listo(){btn.textContent='Copiado'}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(listo,listo)}else{listo()}}
-document.addEventListener('DOMContentLoaded',pintarPedido);
+document.addEventListener('DOMContentLoaded',function(){tvCargar();tvHistorial()});
 </script>
 <!-- Botón flotante para regresar a Mi Menú (Tailwind) -->
 <script>

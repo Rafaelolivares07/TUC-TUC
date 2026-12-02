@@ -35,6 +35,7 @@
   const estados = {nuevo: 'Nuevo', preparando: 'En preparación', listo: 'Listo', entregado: 'Entregado'};
   const siguiente = {nuevo: 'preparando', preparando: 'listo', listo: 'entregado'};
   const monedas = new Intl.NumberFormat('es-CO', {style: 'currency', currency: 'COP'});
+  let mapaTemporal = {};
   function texto(elemento, etiqueta, contenido) {
     const nodo = document.createElement(etiqueta);
     nodo.textContent = contenido;
@@ -80,6 +81,24 @@
         }
       });
     }
+    const tv = mapaTemporal[pedido.id];
+    if (tv && tv.estado === 'confirmado') {
+      const desp = texto(articulo, 'button', 'Despachar pedido vendedor N° ' + tv.numero);
+      desp.className = 'btn dark';
+      desp.type = 'button';
+      desp.addEventListener('click', async () => {
+        desp.disabled = true;
+        try {
+          const res = await fetch('/api/vendedor/temporal/' + tv.temporal_id + '/despachar', {method: 'POST'});
+          if (!res.ok) throw new Error();
+          await cargar();
+        } catch {
+          mensaje.textContent = 'No pudimos despachar. Intenta otra vez.';
+        } finally {
+          desp.disabled = false;
+        }
+      });
+    }
     return articulo;
   }
   async function cargar() {
@@ -87,7 +106,15 @@
     try {
       const res = await fetch(url, {cache: 'no-store'});
       if (!res.ok) throw new Error();
-      const datos = await res.json();
+      const datos = await r.json();
+      try {
+        const ids = datos.pedidos.map(p => p.id);
+        if (ids.length) {
+          const rm = await fetch('/api/vendedor/temporales-por-pedidos', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids})});
+          const dm = await rm.json();
+          mapaTemporal = (dm.ok && dm.mapa) || {};
+        } else mapaTemporal = {};
+      } catch { mapaTemporal = {}; }
       lista.replaceChildren(...datos.pedidos.map(mostrar));
       mensaje.textContent = datos.pedidos.length ? '' : 'Todavía no tienes pedidos para atender.';
     } catch {

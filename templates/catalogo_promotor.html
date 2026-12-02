@@ -218,10 +218,10 @@
     }
     a.appendChild(th);
     a.appendChild(tx);
-    if (item.ganas) {
-      var g = document.createElement('b');
-      g.textContent = 'Te ganas ' + item.ganas;
-      a.appendChild(g);
+    if (item.precio) {
+      var b = document.createElement('b');
+      b.textContent = 'Precio ' + item.precio + (item.ganas ? ' · Te ganas ' + item.ganas : '');
+      a.appendChild(b);
     }
     return a;
   }

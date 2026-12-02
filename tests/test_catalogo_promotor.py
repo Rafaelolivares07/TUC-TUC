@@ -261,6 +261,7 @@ class CatalogoTest(unittest.TestCase):
         self.assertIn('id="cbusq"', html)
         self.assertIn('id="csub-menu"', html)
         self.assertIn("marketplace/busqueda.css", html)
+        self.assertIn("'Precio ' + item.precio", html)
 
     def test_catalogo_encabezado_con_logo(self):
         conn = Registro()

@@ -1785,6 +1785,30 @@ def sugerencia_categoria():
         conn.close()
 
 
+@bp.get("/api/catalogo/sugerencias")
+def sugerencias_catalogo():
+    busqueda = _texto(request.args.get("q"), 100)
+    if len(_normalizar_busqueda(busqueda)) < 2:
+        return jsonify(ok=True, sugerencias=[])
+    categoria = _texto(request.args.get("categoria"), 20)
+    categoria = categoria if categoria in CATEGORIAS else ""
+    rubro = _texto(request.args.get("rubro"), 100)
+    with get_db_connection() as conn:
+        asegurar_busqueda(conn)
+        canon = _rubro_canon(conn, rubro)
+        sing = _singularizar(busqueda)
+        filas = conn.execute(_CATALOGO, (categoria, categoria, canon, canon,
+                                         sing, sing, 7, 0)).fetchall()
+    items = []
+    for fila in filas:
+        oferta = _oferta(fila)
+        items.append({"nombre": oferta["nombre"], "negocio": oferta["negocio"],
+                      "imagen": oferta["imagen"], "precio": oferta["precio"],
+                      "ganas": _ganas_promotor(fila["precio"], fila["comision_pct"],
+                                              fila["parte_promotor_pct"])})
+    return jsonify(ok=True, sugerencias=items)
+
+
 @bp.get("/catalogo")
 def catalogo_promotor():
     comercial.asegurar_comisiones()

@@ -233,6 +233,35 @@ class CatalogoTest(unittest.TestCase):
         html = r.get_data(as_text=True)
         self.assertIn("Algodón peinado, tallas S a XL", html)
 
+    def test_sugerencias_devuelven_foto_y_ganas(self):
+        conn = Registro()
+        fila = _oferta_row()
+        fila["imagen"] = "foto.jpg"
+        conn.ofertas = [fila]
+        with patch.object(marketplace, "get_db_connection", return_value=conn):
+            r = self.client.get("/api/catalogo/sugerencias?q=cable")
+        self.assertEqual(r.status_code, 200)
+        data = r.get_json()
+        self.assertTrue(data["ok"])
+        (s,) = data["sugerencias"]
+        self.assertEqual(s["nombre"], "Cable USB-C")
+        self.assertEqual(s["imagen"], "/static/uploads/foto.jpg")
+        self.assertEqual(s["ganas"], "$16.000")
+        with patch.object(marketplace, "get_db_connection", return_value=conn):
+            r = self.client.get("/api/catalogo/sugerencias?q=x")
+        self.assertEqual(r.get_json()["sugerencias"], [])
+
+    def test_catalogo_dropdown_hooks(self):
+        conn = Registro()
+        conn.ofertas = [_oferta_row()]
+        with patch.object(marketplace, "get_db_connection", return_value=conn):
+            r = self.client.get("/catalogo")
+        html = r.get_data(as_text=True)
+        self.assertIn('data-sugerencias="/api/catalogo/sugerencias"', html)
+        self.assertIn('id="cbusq"', html)
+        self.assertIn('id="csub-menu"', html)
+        self.assertIn("marketplace/busqueda.css", html)
+
     def test_catalogo_encabezado_con_logo(self):
         conn = Registro()
         conn.ofertas = [_oferta_row()]

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Catálogo Tuc-Tuc · Vende y gana</title>
 {% include 'marketplace_estilos.html' %}
+<link rel="stylesheet" href="{{ url_for('static', filename='marketplace/busqueda.css', v=3) }}">
 <style>
 .catalogo{max-width:960px}
 .catalogo .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));margin-top:16px}
@@ -28,6 +29,7 @@
 .catalogo .cdesc{margin:4px 0 0;color:#5b5b55;font-size:.85rem}
 .catalogo .csearch{display:flex;gap:8px;margin-top:14px}
 .catalogo .csearch input{flex:1;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.catalogo .csearch-box{position:relative;flex:1;display:flex}
 .catalogo h1 a{color:inherit;text-decoration:none}
 .catalogo .logo em{color:#4c7329;font-style:normal}
 </style>
@@ -49,8 +51,11 @@
 <button class="btn dark" type="submit">Empezar a vender</button>
 </form>
 {% endif %}
-<form class="csearch" role="search" action="{{ url_for('marketplace.catalogo_promotor') }}">
-<input name="q" type="search" aria-label="Buscar en el catálogo" placeholder="Busca ofertas" value="{{ busqueda }}" maxlength="100" autocomplete="off" onfocus="if (/(categoria|rubro)=/.test(location.search)) location.href=this.form.action">
+<form class="csearch" role="search" action="{{ url_for('marketplace.catalogo_promotor') }}" data-sugerencias="{{ url_for('marketplace.sugerencias_catalogo') }}">
+<div class="csearch-box">
+<input name="q" id="cbusq" type="search" aria-label="Buscar en el catálogo" placeholder="Busca ofertas" value="{{ busqueda }}" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="csub-list" onfocus="if (/(categoria|rubro)=/.test(location.search)) location.href=this.form.action">
+<div class="market-suggestions" id="csub-menu" hidden><div id="csub-list" role="listbox"></div></div>
+</div>
 <button class="btn dark" type="submit">Buscar</button>
 </form>
 <div class="cats market-tabs" aria-label="Categorías">
@@ -122,26 +127,27 @@
         function (msg) { err.textContent = msg; btn.disabled = false; });
     });
   }
-  document.querySelectorAll('.js-enlace').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var card = btn.closest('.card');
+  document.querySelector('section.publication.catalogo').addEventListener('click', function (ev) {
+    var enl = ev.target.closest('.js-enlace');
+    if (enl) {
+      var card = enl.closest('.card');
       var zone = card.querySelector('.linkzone');
-      btn.disabled = true;
-      post('/api/catalogo/enlace', {producto_id: parseInt(btn.getAttribute('data-producto'), 10), token: token},
+      enl.disabled = true;
+      post('/api/catalogo/enlace', {producto_id: parseInt(enl.getAttribute('data-producto'), 10), token: token},
         function (j) {
           zone.hidden = false;
           zone.querySelector('input').value = j.url;
           zone.querySelector('.js-wa').href = 'https://wa.me/?text=' + encodeURIComponent('Mira esta oferta: ' + j.url);
           zone.querySelector('.js-comprar').href = j.url;
-          btn.disabled = false;
+          enl.disabled = false;
         },
-        function (msg) { btn.textContent = msg; });
-    });
-  });
-  document.querySelectorAll('.js-copiar').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var input = btn.closest('.linkzone').querySelector('input');
-      function listo() { btn.textContent = 'Copiado'; }
+        function (msg) { enl.textContent = msg; });
+      return;
+    }
+    var cop = ev.target.closest('.js-copiar');
+    if (cop) {
+      var input = cop.closest('.linkzone').querySelector('input');
+      function listo() { cop.textContent = 'Copiado'; }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(input.value).then(listo, function () { input.select(); document.execCommand('copy'); listo(); });
       } else {
@@ -149,7 +155,160 @@
         document.execCommand('copy');
         listo();
       }
+    }
+  });
+  /* Dropdown con fotos + tarjetas en vivo */
+  var cform = document.querySelector('form.csearch');
+  var cinput = document.getElementById('cbusq');
+  var cmenu = document.getElementById('csub-menu');
+  var clist = document.getElementById('csub-list');
+  var cgrid = document.querySelector('.catalogo .grid');
+  var cpag = document.querySelector('.catalogo .paginacion');
+  var copciones = [];
+  var cactivo = -1;
+  var ctimer = null, ctempo = null, cpend = null;
+  function cScope() {
+    var p = new URLSearchParams(window.location.search);
+    return {categoria: p.get('categoria') || '', rubro: p.get('rubro') || ''};
+  }
+  function cCerrar() {
+    if (cpend) { try { cpend.abort(); } catch (e) {} cpend = null; }
+    cmenu.hidden = true;
+    cinput.setAttribute('aria-expanded', 'false');
+    cinput.removeAttribute('aria-activedescendant');
+    cactivo = -1;
+  }
+  function cElegir(i) {
+    cactivo = i;
+    copciones.forEach(function (op, j) { op.setAttribute('aria-selected', String(i === j)); });
+    cinput.setAttribute('aria-activedescendant', copciones[i].id);
+    copciones[i].scrollIntoView({block: 'nearest'});
+  }
+  function cFila(item, i) {
+    var a = document.createElement('a');
+    a.className = 'market-option';
+    a.id = 'csub-opcion-' + i;
+    a.setAttribute('role', 'option');
+    a.setAttribute('aria-selected', 'false');
+    var u = new URL(cform.action, window.location.href);
+    u.searchParams.set('q', item.nombre);
+    a.href = u.href;
+    var th = document.createElement('span');
+    th.className = 'market-thumb';
+    th.setAttribute('aria-hidden', 'true');
+    th.textContent = '\u00b7';
+    if (item.imagen) {
+      var img = document.createElement('img');
+      img.alt = '';
+      img.width = 35;
+      img.height = 35;
+      img.referrerPolicy = 'no-referrer';
+      img.addEventListener('error', function () { img.remove(); }, {once: true});
+      th.replaceChildren(img, '\u00b7');
+      img.src = item.imagen;
+    }
+    var tx = document.createElement('span');
+    var nm = document.createElement('strong');
+    nm.textContent = item.nombre;
+    tx.appendChild(nm);
+    if (item.negocio) {
+      var sub = document.createElement('small');
+      sub.textContent = item.negocio;
+      tx.appendChild(sub);
+    }
+    a.appendChild(th);
+    a.appendChild(tx);
+    if (item.ganas) {
+      var g = document.createElement('b');
+      g.textContent = 'Te ganas ' + item.ganas;
+      a.appendChild(g);
+    }
+    return a;
+  }
+  function cMostrar(items) {
+    clist.replaceChildren();
+    copciones = [];
+    cactivo = -1;
+    cinput.removeAttribute('aria-activedescendant');
+    var sec = document.createElement('div');
+    sec.className = 'market-group';
+    sec.setAttribute('role', 'group');
+    sec.setAttribute('aria-label', 'Ofertas');
+    items.forEach(function (item) {
+      var f = cFila(item, copciones.length);
+      copciones.push(f);
+      sec.appendChild(f);
     });
+    clist.appendChild(sec);
+    cmenu.hidden = false;
+    cinput.setAttribute('aria-expanded', 'true');
+  }
+  async function cSugerir(q) {
+    var ctl = new AbortController();
+    cpend = ctl;
+    try {
+      var s = cScope();
+      var u = new URL(cform.getAttribute('data-sugerencias'), window.location.href);
+      u.searchParams.set('q', q);
+      if (s.categoria) u.searchParams.set('categoria', s.categoria);
+      if (s.rubro) u.searchParams.set('rubro', s.rubro);
+      var r = await fetch(u, {signal: ctl.signal});
+      if (!r.ok) return;
+      var d = await r.json();
+      if (!ctl.signal.aborted && q === cinput.value.trim() && d.ok && d.sugerencias.length) cMostrar(d.sugerencias);
+    } catch (e) { /* el formulario sigue disponible */ }
+  }
+  async function cVivo(q) {
+    try {
+      var s = cScope();
+      var u = new URL(cform.action, window.location.href);
+      if (q) u.searchParams.set('q', q);
+      if (s.categoria) u.searchParams.set('categoria', s.categoria);
+      if (s.rubro) u.searchParams.set('rubro', s.rubro);
+      u.searchParams.delete('pagina');
+      var r = await fetch(u, {headers: {'X-Requested-With': 'fetch'}});
+      if (!r.ok) return;
+      var doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+      var g = doc.querySelector('.catalogo .grid');
+      if (g) cgrid.replaceWith(g);
+      cgrid = document.querySelector('.catalogo .grid');
+      var p = doc.querySelector('.catalogo .paginacion');
+      if (p && cpag) cpag.replaceWith(p);
+      cpag = document.querySelector('.catalogo .paginacion');
+      window.history.replaceState(null, '', u);
+    } catch (e) { /* se queda lo pintado */ }
+  }
+  function cAgenda() {
+    clearTimeout(ctimer);
+    clearTimeout(ctempo);
+    cCerrar();
+    var q = cinput.value.trim();
+    if (q.length >= 2) {
+      ctimer = setTimeout(function () { cSugerir(q); }, 280);
+      ctempo = setTimeout(function () { cVivo(q); }, 380);
+    } else if (!q.length) {
+      ctempo = setTimeout(function () { cVivo(''); }, 380);
+    }
+  }
+  cinput.addEventListener('input', cAgenda);
+  cinput.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && !cmenu.hidden) { event.preventDefault(); cCerrar(); return; }
+    if (cmenu.hidden || !copciones.length) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      var step = event.key === 'ArrowDown' ? 1 : -1;
+      var idx = cactivo === -1 && step === -1 ? copciones.length - 1 : (cactivo + step + copciones.length) % copciones.length;
+      cElegir(idx);
+    }
+  });
+  cform.addEventListener('submit', function (event) {
+    if (!cmenu.hidden && copciones[cactivo]) { event.preventDefault(); copciones[cactivo].click(); }
+  });
+  document.addEventListener('pointerdown', function (event) {
+    if (!cform.contains(event.target)) cCerrar();
+  });
+  cform.addEventListener('focusout', function (event) {
+    if (!cform.contains(event.relatedTarget)) cCerrar();
   });
 })();
 </script>

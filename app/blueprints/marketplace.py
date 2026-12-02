@@ -699,10 +699,32 @@ def _ficha_campana(conn, producto_id):
     return conn.execute(_FICHA_CAMPANA, (producto_id, producto_id)).fetchone()
 
 
+def _og_oferta(oferta):
+    # Tarjeta para compartir (WhatsApp): titulo + mensaje carinoso + foto
+    # absoluta. El codigo de campana solo viaja en og:url (atribucion).
+    nombre = oferta.get("nombre") or "Oferta"
+    precio = oferta.get("precio") or ""
+    titulo = ("%s · %s" % (nombre, precio)) if precio else nombre
+    negocio = oferta.get("negocio") or ""
+    if negocio:
+        mensaje = "Te lo conseguí con cariño en %s — pídelo aquí en Tuc-Tuc" % negocio
+    else:
+        mensaje = "Te lo conseguí con cariño — pídelo aquí en Tuc-Tuc"
+    imagen = oferta.get("imagen") or ""
+    if imagen.startswith("https://"):
+        foto = imagen
+    elif imagen.startswith("/"):
+        foto = request.host_url.rstrip("/") + imagen
+    else:
+        foto = url_for("static", filename="marketplace/comercios-zona.webp", _external=True)
+    return {"titulo": titulo, "mensaje": mensaje, "foto": foto, "url": request.url}
+
+
 def _render_oferta_compra(ficha):
     oferta = _oferta(ficha)
+    og = _og_oferta(oferta)
     return render_template("marketplace.html", ofertas=[oferta], campana=oferta, pagina=1,
-                           comprador=datos_comprador(), usuario=usuario_sesion())
+                           comprador=datos_comprador(), usuario=usuario_sesion(), og=og)
 
 
 def _portada_campana(codigo):

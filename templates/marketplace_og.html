@@ -1,0 +1,9 @@
+{% if og %}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Tuc-Tuc">
+<meta property="og:title" content="{{ og.titulo }}">
+<meta property="og:description" content="{{ og.mensaje }}">
+<meta property="og:url" content="{{ og.url }}">
+<meta property="og:image" content="{{ og.foto }}">
+<meta name="twitter:card" content="summary_large_image">
+{% endif %}

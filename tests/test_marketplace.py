@@ -762,6 +762,31 @@ class CompraMarketplaceTest(unittest.TestCase):
         with self.app.test_request_context(headers={"Cookie": f"{comercial.COOKIE_CAMPANA}={codigo}"}):
             self.assertEqual(marketplace.origenes_campana(), {})
 
+    def test_campana_trae_og_con_foto_y_sin_token(self):
+        comercial = marketplace.comercial
+        ficha = dict(tipo="productos", id=19, negocio_id=61, nombre="Combo de prueba",
+                     categoria="Productos", negocio="Tienda", slug="tienda", precio=Decimal("25000"),
+                     imagen="data:image/jpeg;base64,AAA", ambito="productos")
+        codigo = "B" * 24
+        conn = Registro()
+        with patch.object(comercial, "asegurar_comisiones"), \
+             patch.object(marketplace, "get_db_connection") as db, \
+             patch.object(comercial, "buscar_campana", return_value={"producto_id": 19, "negocio_id": 61}), \
+             patch.object(marketplace, "_ficha_campana", return_value=ficha):
+            db.return_value.__enter__.return_value = conn
+            pagina = self.client.get("/marketplace", query_string={"campana": codigo},
+                                     base_url="https://tuc-tuc.co")
+        self.assertEqual(pagina.status_code, 200)
+        html = pagina.get_data(as_text=True)
+        self.assertIn('property="og:title" content="Combo de prueba · $25.000"', html)
+        self.assertIn('property="og:description" content="Te lo conseguí con cariño en Tienda', html)
+        self.assertIn('property="og:image" content="https://tuc-tuc.co/static/marketplace/fotos/productos/19"', html)
+        self.assertIn('name="twitter:card" content="summary_large_image"', html)
+        for linea in html.splitlines():
+            if 'og:title' in linea or 'og:description' in linea:
+                self.assertNotIn(codigo, linea)
+        self.assertEqual(html.count(codigo), 1)
+
     def test_busqueda_abre_externa_en_pestana_nueva(self):
         with open("../static/marketplace/busqueda.js", encoding="utf-8") as f:
             js = f.read()

@@ -301,6 +301,27 @@ class CatalogoTest(unittest.TestCase):
         self.assertIn('js-comprar" href="https://tuc-tuc.co/marketplace?campana='
                       + "N" * 24 + '" target="_blank" rel="noopener"', html)
 
+    def test_tarjeta_dos_acciones_homogenea(self):
+        for codigo in (None, "H" * 24):
+            conn = Registro()
+            conn.ofertas = [_oferta_row()]
+            conn.codigo = codigo
+            with patch.object(marketplace, "get_db_connection", return_value=conn):
+                r = self.client.get("/catalogo", headers=self._headers())
+            html = r.get_data(as_text=True)
+            self.assertIn("js-copiar-enlace", html)
+            self.assertIn("js-compartir", html)
+            self.assertIn("compartir-menu", html)
+            self.assertIn('data-red="whatsapp"', html)
+            self.assertIn('data-red="telegram"', html)
+            self.assertIn('data-red="facebook"', html)
+            self.assertIn('data-red="x"', html)
+            self.assertIn("Comprar para mí", html)
+            self.assertIn("cAsegurar", html)
+            self.assertNotIn("Mi enlace", html)
+            self.assertNotIn("linkzone", html)
+            self.assertNotIn("js-enlace", html)
+
     def test_mis_ventas_redirige_anonimo(self):
         r = self.client.get("/catalogo/mis-ventas")
         self.assertEqual(r.status_code, 302)

@@ -16,8 +16,9 @@
 .catalogo .card .precio{margin:6px 0 0;font-weight:700}
 .catalogo .card .ganas{margin:2px 0 0;font-weight:700;color:#2e7d32}
 .catalogo .card .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-.catalogo .card .linkzone{margin-top:10px}
-.catalogo .card .linkzone input{width:100%;font-size:.8rem}
+.catalogo .compartir-menu{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.catalogo .compartir-menu[hidden]{display:none}
+.catalogo .compartir-menu .btn{text-align:center}
 .catalogo .alta{border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:14px}
 .catalogo .alta .row{display:flex;gap:8px;flex-wrap:wrap}
 .catalogo .alta label{flex:1 1 200px}
@@ -82,14 +83,16 @@
 <p class="precio">{{ o.precio }}</p>
 <p class="ganas">Te ganas {{ o.ganas }}</p>
 {% if promotor %}
-<div class="row"><button class="btn dark js-enlace" type="button" data-producto="{{ o.oferta_id }}">Mi enlace</button></div>
-<div class="linkzone" {% if not o.mi_enlace %}hidden{% endif %}>
-<input type="url" readonly value="{{ o.mi_enlace }}">
-<div class="row">
-<button class="btn clear js-copiar" type="button">Copiar</button>
-<a class="btn clear js-wa" href="{% if o.mi_enlace %}https://wa.me/?text=Mira%20esta%20oferta%3A%20{{ o.mi_enlace|urlencode }}{% endif %}" target="_blank" rel="noopener">WhatsApp</a>
-<a class="btn clear js-comprar" href="{{ o.mi_enlace }}" target="_blank" rel="noopener">Comprar para mí</a>
+<div class="row js-acciones" data-producto="{{ o.oferta_id }}" data-enlace="{{ o.mi_enlace }}">
+<button class="btn dark js-copiar-enlace" type="button">Copiar enlace</button>
+<button class="btn clear js-compartir" type="button" aria-expanded="false">Compartir</button>
 </div>
+<div class="compartir-menu" hidden>
+<a class="btn clear js-red" data-red="whatsapp" target="_blank" rel="noopener" href="{% if o.mi_enlace %}https://wa.me/?text=Mira%20esta%20oferta%3A%20{{ o.mi_enlace|urlencode }}{% endif %}">WhatsApp</a>
+<a class="btn clear js-red" data-red="telegram" target="_blank" rel="noopener" href="{% if o.mi_enlace %}https://t.me/share/url?url={{ o.mi_enlace|urlencode }}&text=Mira%20esta%20oferta{% endif %}">Telegram</a>
+<a class="btn clear js-red" data-red="facebook" target="_blank" rel="noopener" href="{% if o.mi_enlace %}https://www.facebook.com/sharer/sharer.php?u={{ o.mi_enlace|urlencode }}{% endif %}">Facebook</a>
+<a class="btn clear js-red" data-red="x" target="_blank" rel="noopener" href="{% if o.mi_enlace %}https://twitter.com/intent/tweet?text=Mira%20esta%20oferta%3A%20{{ o.mi_enlace|urlencode }}{% endif %}">X</a>
+<a class="btn clear js-comprar" href="{{ o.mi_enlace }}" target="_blank" rel="noopener">Comprar para mí</a>
 </div>
 {% else %}
 <div class="row"><a class="btn dark" href="#alta-form">Quiero vender esto</a></div>
@@ -127,34 +130,58 @@
         function (msg) { err.textContent = msg; btn.disabled = false; });
     });
   }
+  function cAsegurar(fila, btn) {
+    var ya = fila.getAttribute('data-enlace');
+    if (ya) return Promise.resolve(ya);
+    btn.disabled = true;
+    return new Promise(function (res, rej) {
+      post('/api/catalogo/enlace', {producto_id: parseInt(fila.getAttribute('data-producto'), 10), token: token},
+        function (j) { fila.setAttribute('data-enlace', j.url); btn.disabled = false; res(j.url); },
+        function (msg) { btn.disabled = false; btn.textContent = msg; rej(new Error(msg)); });
+    });
+  }
+  function cHrefs(card, url) {
+    var txt = 'Mira esta oferta: ' + url;
+    var mapa = {
+      whatsapp: 'https://wa.me/?text=' + encodeURIComponent(txt),
+      telegram: 'https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent('Mira esta oferta'),
+      facebook: 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(url),
+      x: 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(txt)
+    };
+    card.querySelectorAll('.js-red').forEach(function (a) { a.href = mapa[a.getAttribute('data-red')]; });
+    card.querySelector('.js-comprar').href = url;
+  }
   document.querySelector('section.publication.catalogo').addEventListener('click', function (ev) {
-    var enl = ev.target.closest('.js-enlace');
-    if (enl) {
-      var card = enl.closest('.card');
-      var zone = card.querySelector('.linkzone');
-      enl.disabled = true;
-      post('/api/catalogo/enlace', {producto_id: parseInt(enl.getAttribute('data-producto'), 10), token: token},
-        function (j) {
-          zone.hidden = false;
-          zone.querySelector('input').value = j.url;
-          zone.querySelector('.js-wa').href = 'https://wa.me/?text=' + encodeURIComponent('Mira esta oferta: ' + j.url);
-          zone.querySelector('.js-comprar').href = j.url;
-          enl.disabled = false;
-        },
-        function (msg) { enl.textContent = msg; });
+    var cp = ev.target.closest('.js-copiar-enlace');
+    if (cp) {
+      var fila = cp.closest('.js-acciones');
+      cAsegurar(fila, cp).then(function (url) {
+        function listo() { cp.textContent = 'Copiado'; }
+        function alterno() {
+          var ta = document.createElement('textarea');
+          ta.value = url;
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } catch (e) {}
+          ta.remove();
+          listo();
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(listo, alterno);
+        } else { alterno(); }
+      }, function () {});
       return;
     }
-    var cop = ev.target.closest('.js-copiar');
-    if (cop) {
-      var input = cop.closest('.linkzone').querySelector('input');
-      function listo() { cop.textContent = 'Copiado'; }
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(input.value).then(listo, function () { input.select(); document.execCommand('copy'); listo(); });
-      } else {
-        input.select();
-        document.execCommand('copy');
-        listo();
-      }
+    var sh = ev.target.closest('.js-compartir');
+    if (sh) {
+      var card = sh.closest('.card');
+      cAsegurar(sh.closest('.js-acciones'), sh).then(function (url) {
+        var menu = card.querySelector('.compartir-menu');
+        cHrefs(card, url);
+        menu.hidden = !menu.hidden;
+        sh.setAttribute('aria-expanded', String(!menu.hidden));
+      }, function () {});
+      return;
     }
   });
   /* Dropdown con fotos + tarjetas en vivo */

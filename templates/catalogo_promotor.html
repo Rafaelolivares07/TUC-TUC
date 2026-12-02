@@ -83,7 +83,7 @@
 {% if promotor %}
 <div class="row js-acciones" data-producto="{{ o.oferta_id }}" data-enlace="{{ o.mi_enlace }}">
 <button class="btn dark js-copiar-enlace" type="button">Copiar enlace</button>
-<button class="btn clear js-compartir" type="button">Compartir</button>
+<button class="btn clear js-compartir" type="button">Mi tablero</button>
 </div>
 {% else %}
 <div class="row"><a class="btn dark" href="#alta-form">Quiero vender esto</a></div>
@@ -156,9 +156,9 @@
     if (sh) {
       var fila = sh.closest('.js-acciones');
       cAsegurar(fila, sh).then(function () {
-        window.location.href = 'https://admin.tuc-tuc.co/vendedor?oferta='
+        window.open('https://admin.tuc-tuc.co/vendedor?oferta='
           + encodeURIComponent(fila.getAttribute('data-producto'))
-          + '&t=' + encodeURIComponent(token);
+          + '&t=' + encodeURIComponent(token), '_blank', 'noopener');
       }, function () {});
       return;
     }

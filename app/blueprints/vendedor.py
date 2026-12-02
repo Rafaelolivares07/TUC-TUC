@@ -2606,18 +2606,22 @@ const _medioLabel = { whatsapp: '💬 WhatsApp', telegram: '✈️ Telegram', ot
 function telVendedor()    { return localStorage.getItem('vd_tel') || ''; }
 function nombreVendedor() { return localStorage.getItem('vd_nombre') || ''; }
 
+const LLEGO_CATALOGO = {{ 1 if oferta else 0 }};
 async function cargarNegocios() {
   const tel = telVendedor(); if (!tel) return;
   try {
     const r = await fetch('/api/vendedor/mis-negocios?tel=' + encodeURIComponent(tel));
     const d = await r.json();
-    if (!d.ok || !d.negocios.length) return;
+    if (!d.ok) return;
     const vistos = new Set();
-    const unicos = d.negocios.filter(n => { if (vistos.has(n.id)) return false; vistos.add(n.id); return true; });
+    const unicos = (d.negocios || []).filter(n => { if (vistos.has(n.id)) return false; vistos.add(n.id); return true; });
+    unicos.unshift({id: 0, nombre: 'MARKETPLACE'});
     const sel = document.getElementById('sel-negocio');
-    sel.innerHTML = unicos.map(n => `<option value="${n.id}" style="background:#312e81;color:white">${n.nombre}</option>`).join('');
-    const guardado = parseInt(localStorage.getItem('vd_negocio_id') || '0');
-    _negocioActivo = unicos.find(n => n.id === guardado) || unicos[0];
+    sel.innerHTML = unicos.map(n => `<option value="${n.id}" style="background:#123324;color:white">${n.nombre}</option>`).join('');
+    const guardado = parseInt(localStorage.getItem('vd_negocio_id') || 'NaN');
+    _negocioActivo = LLEGO_CATALOGO
+      ? unicos[0]
+      : (unicos.find(n => n.id === guardado) || unicos.find(n => n.id !== 0) || unicos[0]);
     sel.value = _negocioActivo.id;
     document.getElementById('bloque-negocio').style.display = '';
   } catch {}
@@ -2633,6 +2637,12 @@ function cambiarNegocioActivo() {
 
 function irACapturaVentas() {
   if (!_negocioActivo || !_negocioActivo.id) {
+    const of = document.getElementById('sec-oferta');
+    const nb = of && of.getAttribute('data-negocio');
+    if (_negocioActivo && _negocioActivo.id === 0 && nb) {
+      window.location.href = '/vendedor/captura-ventas/' + nb;
+      return;
+    }
     alert('Por favor, selecciona un negocio primero.');
     return;
   }

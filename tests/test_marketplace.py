@@ -780,7 +780,7 @@ class CompraMarketplaceTest(unittest.TestCase):
         self.assertEqual(pagina.status_code, 200)
         html = pagina.get_data(as_text=True)
         self.assertIn('property="og:title" content="Combo de prueba · $25.000"', html)
-        self.assertIn('property="og:description" content="Para ti: Carga rápida, cable de 1 metro"', html)
+        self.assertIn('property="og:description" content="Pídelo aquí en Tuc-Tuc: Carga rápida, cable de 1 metro"', html)
         self.assertIn('property="og:image" content="https://tuc-tuc.co/static/marketplace/og/productos/19"', html)
         self.assertIn('name="twitter:card" content="summary_large_image"', html)
         for linea in html.splitlines():

@@ -805,16 +805,16 @@ def _ficha_campana(conn, producto_id):
 
 
 def _og_oferta(oferta):
-    # Tarjeta para compartir (WhatsApp): titulo + "Para ti" + descripcion + foto
+    # Tarjeta para compartir (WhatsApp): titulo + "Pídelo aquí en Tuc-Tuc" + foto
     # absoluta. Sin tienda ni token visible (codigo solo en og:url).
     nombre = oferta.get("nombre") or "Oferta"
     precio = oferta.get("precio") or ""
     titulo = ("%s · %s" % (nombre, precio)) if precio else nombre
     desc = " ".join((oferta.get("descripcion") or "").split())[:200]
     if desc:
-        mensaje = "Para ti: %s" % desc
+        mensaje = "Pídelo aquí en Tuc-Tuc: %s" % desc
     else:
-        mensaje = "Para ti — pídelo aquí en Tuc-Tuc"
+        mensaje = "Pídelo aquí en Tuc-Tuc"
     if oferta.get("tipo") in _CONSULTAS_FOTO and oferta.get("oferta_id"):
         foto = url_for("marketplace.foto_og", tipo=oferta["tipo"],
                        oferta_id=oferta["oferta_id"], _external=True)

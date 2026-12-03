@@ -1638,8 +1638,9 @@ def api_tienda_producto_crear(slug):
             return jsonify({'ok': False, 'error': 'Nombre requerido'}), 400
         from ..marketplace_comisiones import (COMISION_MINIMA_PCT, activar_condiciones,
                                               asegurar_comisiones, porcentaje_comision)
+        comision_raw = data.get('comision_pct')
         try:
-            comision = porcentaje_comision(data.get('comision_pct')) if data.get('comision_pct') not in (None, '') else COMISION_MINIMA_PCT
+            comision = porcentaje_comision(comision_raw) if comision_raw not in (None, '') else COMISION_MINIMA_PCT
         except ValueError as error:
             return jsonify({'ok': False, 'error': str(error)}), 400
         asegurar_comisiones()
@@ -1683,6 +1684,9 @@ def api_tienda_producto_crear(slug):
             ).fetchone()
             nuevo_id = row['id']
             _sync_precio(conn, tienda['tercero_id'], nuevo_id)
+        if not producto_id or comision_raw not in (None, ''):
+            # En edicion solo toca condiciones si el formulario mando el campo:
+            # no pisar un valor previo cuando otro cliente edita sin el campo.
             activar_condiciones(conn, nuevo_id, tienda['tercero_id'], comision)
         conn.commit()
         grupo_auto = None

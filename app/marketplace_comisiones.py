@@ -33,9 +33,51 @@ def porcentaje(valor):
 
 def porcentaje_comision(valor):
     comision = porcentaje(valor)
-    if comision < COMISION_MINIMA_PCT:
-        raise ValueError(f"La comisión mínima es del {COMISION_MINIMA_PCT}%.")
+    minimo = comision_minima_db(None)
+    if comision < minimo:
+        raise ValueError(f"La comisión mínima es del {minimo}%.")
     return comision
+
+
+PARAM_COMISION_MIN = "comision_minima_pct"
+PARAM_PARTE_PROMOTOR = "parte_promotor_pct"
+PARAM_MARGEN_MIN = "margen_minimo_entrega"
+PARAM_DESPACHO_MIN = "despacho_minimo_tuctuc"
+
+
+def _leer_param_numerico(conn, nombre):
+    try:
+        row = conn.execute("SELECT valor_numerico FROM parametros_sistema WHERE nombre = %s",
+                           (nombre,)).fetchone()
+        if row and row["valor_numerico"] is not None:
+            return float(row["valor_numerico"])
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+    return None
+
+
+def _param_o_const(conn, nombre, const):
+    if conn is None:
+        try:
+            with get_db_connection() as propia:
+                valor = _leer_param_numerico(propia, nombre)
+        except Exception:
+            return const
+        return Decimal(str(valor)) if valor is not None else const
+    valor = _leer_param_numerico(conn, nombre)
+    return Decimal(str(valor)) if valor is not None else const
+
+
+def comision_minima_db(conn=None):
+    """Minimo desde params (defecto: const). conn None = conexion propia corta."""
+    return _param_o_const(conn, PARAM_COMISION_MIN, COMISION_MINIMA_PCT)
+
+
+def parte_promotor_db(conn=None):
+    return _param_o_const(conn, PARAM_PARTE_PROMOTOR, PARTE_PROMOTOR_PREDETERMINADA)
 
 
 def _crear_tablas():
@@ -136,11 +178,30 @@ def _seguimiento_p4():
         conn.commit()
 
 
+def _params_p5():
+    # P5: params marketplace editables (inicial = consts; NULL = sin definir).
+    with get_db_connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("marketplace.comisiones.p5",))
+        for nombre, valor in ((PARAM_COMISION_MIN, "10"), (PARAM_PARTE_PROMOTOR, "80")):
+            conn.execute("""
+                INSERT INTO parametros_sistema (nombre, tipo, valor_numerico)
+                SELECT %s, 'numerico', %s
+                WHERE NOT EXISTS (SELECT 1 FROM parametros_sistema WHERE nombre = %s)
+            """, (nombre, valor, nombre))
+        for nombre in (PARAM_MARGEN_MIN, PARAM_DESPACHO_MIN):
+            conn.execute("""
+                INSERT INTO parametros_sistema (nombre, tipo)
+                SELECT %s, 'numerico' WHERE NOT EXISTS (SELECT 1 FROM parametros_sistema WHERE nombre = %s)
+            """, (nombre, nombre))
+        conn.commit()
+
+
 def asegurar_comisiones():
     asegurar_una_vez("marketplace.comisiones", _crear_tablas)
     asegurar_una_vez("marketplace.comisiones.p2", _condiciones_p2)
     asegurar_una_vez("marketplace.comisiones.p3", _anulada_p3)
     asegurar_una_vez("marketplace.comisiones.p4", _seguimiento_p4)
+    asegurar_una_vez("marketplace.comisiones.p5", _params_p5)
 
 
 def activar_condiciones(conn, producto_id, negocio_id, comision, parte_promotor=None):
@@ -153,7 +214,7 @@ def activar_condiciones(conn, producto_id, negocio_id, comision, parte_promotor=
                     THEN COALESCE(%s, marketplace_condiciones.parte_promotor_pct)
                     ELSE excluded.parte_promotor_pct END, activa=TRUE
     """, (producto_id, negocio_id, comision,
-          parte_promotor or PARTE_PROMOTOR_PREDETERMINADA, parte_promotor))
+          parte_promotor or parte_promotor_db(conn), parte_promotor))
 
 
 def crear_campana(conn, producto_id, negocio_id, canal, promotor_id):

@@ -1311,7 +1311,7 @@ def _formulario_publicacion(token, datos, error=None, solicitudes=(), aviso=Fals
         error=error, limite_fotos=LIMITE_FOTOS_PUBLICACION, limite_foto=LIMITE_FOTO_PUBLICACION,
         solicitudes=solicitudes, aviso=aviso, limite_icono=LIMITE_ICONO_OFERTANTE,
         dimension_icono=DIMENSION_ICONO_OFERTANTE, negocios=negocios,
-        comision_minima=comercial.COMISION_MINIMA_PCT,
+        comision_minima=comercial.comision_minima_db(),
     )
 
 
@@ -1660,8 +1660,8 @@ def campanas_marketplace():
             """, (producto_id, ficha["negocio_id"])).fetchall()
     return render_template("marketplace_campanas.html", ficha=ficha, condiciones=condiciones,
                            campanas=campanas, ventas=ventas, canales=comercial.CANALES,
-                           parte_promotor=comercial.PARTE_PROMOTOR_PREDETERMINADA,
-                           comision_minima=comercial.COMISION_MINIMA_PCT,
+                           parte_promotor=comercial.parte_promotor_db(conn),
+                           comision_minima=comercial.comision_minima_db(conn),
                            token=_firma("campanas-csrf").dumps(moderador), enlace_nuevo=request.args.get("enlace"))
 
 

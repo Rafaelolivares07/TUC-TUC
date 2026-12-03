@@ -568,3 +568,108 @@ def coords_desde_texto(texto):
             if abs(lat) <= 90 and abs(lon) <= 180:
                 return (lat, lon)
     return None
+
+
+def _jsonable(fila):
+    from datetime import date, datetime as _dt
+    from decimal import Decimal as _Dec
+    out = {}
+    for k in fila.keys():
+        v = fila[k]
+        if isinstance(v, _Dec):
+            out[k] = float(v)
+        elif isinstance(v, (_dt, date)):
+            out[k] = v.isoformat()
+        else:
+            out[k] = v
+    return out
+
+
+def stats_conexiones(conn):
+    row = conn.execute("""
+        SELECT COUNT(*) AS total_conexiones,
+               COALESCE(SUM(distancia_metros), 0) AS distancia_total_metros,
+               AVG(veces_transitado) AS promedio_transitado,
+               MAX(veces_transitado) AS max_transitado,
+               COUNT(DISTINCT CONCAT(origen_lat, ',', origen_lon)) AS nodos_unicos
+        FROM conexiones_via
+    """).fetchone()
+    return _jsonable(row) if row else {}
+
+
+def distribucion_conexiones(conn):
+    row = conn.execute("""
+        SELECT COUNT(*) AS total,
+               MIN(veces_transitado) AS min_vt,
+               MAX(veces_transitado) AS max_vt,
+               percentile_disc(0.95) WITHIN GROUP (ORDER BY veces_transitado) AS p95,
+               percentile_disc(0.80) WITHIN GROUP (ORDER BY veces_transitado) AS p80,
+               percentile_disc(0.60) WITHIN GROUP (ORDER BY veces_transitado) AS p60,
+               percentile_disc(0.30) WITHIN GROUP (ORDER BY veces_transitado) AS p30
+        FROM conexiones_via
+    """).fetchone()
+    d = _jsonable(row) if row else {}
+    return {"total": d.get("total"), "min": d.get("min_vt"), "max": d.get("max_vt"),
+            "percentiles": {"p95": d.get("p95"), "p80": d.get("p80"),
+                            "p60": d.get("p60"), "p30": d.get("p30")}}
+
+
+def listar_conexiones(conn, min_vt=1, max_vt=0, fuente=None, limite=0):
+    sql = """SELECT id, origen_lat, origen_lon, destino_lat, destino_lon,
+                    distancia_metros, veces_transitado, fuente, fecha_creacion
+             FROM conexiones_via WHERE veces_transitado >= %s"""
+    params = [min_vt]
+    if max_vt and max_vt > 0:
+        sql += " AND veces_transitado <= %s"
+        params.append(max_vt)
+    if fuente:
+        sql += " AND (fuente = %s OR fuente IS NULL)"
+        params.append(fuente)
+    sql += " ORDER BY id ASC"
+    if limite and limite > 0:
+        sql += " LIMIT %s"
+        params.append(limite)
+    return [_jsonable(c) for c in conn.execute(sql, tuple(params)).fetchall()]
+
+
+def eliminar_conexion(conn, cid):
+    cur = conn.execute("DELETE FROM conexiones_via WHERE id = %s", (cid,))
+    conn.commit()
+    return cur.rowcount
+
+
+def listar_peajes(conn):
+    return [_jsonable(p) for p in conn.execute("""
+        SELECT id, nombre, lat, lon, tarifa, direccion, radio_deteccion, activo, created_at
+        FROM peajes ORDER BY nombre
+    """).fetchall()]
+
+
+def crear_peaje(conn, nombre, lat, lon, tarifa=0, direccion=0, radio=50):
+    nombre = (nombre or "").strip()
+    if not nombre or lat is None or lon is None:
+        raise ValueError("Nombre y coordenadas son requeridos.")
+    row = conn.execute("""
+        INSERT INTO peajes (nombre, lat, lon, tarifa, direccion, radio_deteccion)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        RETURNING id, nombre, lat, lon, tarifa, direccion, radio_deteccion, activo
+    """, (nombre, lat, lon, tarifa or 0, direccion or 0, radio or 50)).fetchone()
+    conn.commit()
+    return _jsonable(row)
+
+
+def actualizar_peaje(conn, pid, campos):
+    permitidos = {"nombre", "lat", "lon", "tarifa", "direccion", "radio_deteccion", "activo"}
+    sets = [f"{k} = %s" for k in campos if k in permitidos]
+    if not sets:
+        raise ValueError("No hay campos para actualizar.")
+    vals = [campos[k] for k in campos if k in permitidos] + [pid]
+    conn.execute(f"UPDATE peajes SET {', '.join(sets)} WHERE id = %s", tuple(vals))
+    conn.commit()
+    return True
+
+
+def eliminar_peaje(conn, pid):
+    cur = conn.execute("DELETE FROM peajes WHERE id = %s", (pid,))
+    conn.commit()
+    return cur.rowcount

@@ -79,9 +79,9 @@
 <label>Título<input name="titulo" maxlength="120" required value="{{ datos.get('titulo','') }}"></label>
 <label>Precio (COP)<input name="precio" type="number" min="0.01" max="99999999.99" step="0.01" inputmode="decimal" required value="{{ datos.get('precio') or '' }}"></label>
 <p class="photo-help">El precio publicado excluye el envío urbano y entre ciudades. El envío se cotiza por separado.</p>
-<label>Comisión por venta completada
+<label>Comisión Marketplace por promocionar y vender
 <span class="comision-porcentaje"><input name="comision_pct" type="number" min="{{ comision_minima }}" max="99.99" step="0.01" inputmode="decimal" required aria-describedby="comision-ayuda" placeholder="{{ comision_minima }}" value="{{ datos.get('comision_pct') or '' }}"><span aria-hidden="true">%</span></span>
-<span class="photo-help" id="comision-ayuda">Mínimo {{ comision_minima }}%. La comisión se reparte entre Tuc-Tuc y el promotor cuando corresponda.</span>
+<span class="photo-help" id="comision-ayuda">Mínimo {{ comision_minima }}%. La pagas por promocionar y vender aquí; se reparte entre Tuc-Tuc y el promotor cuando corresponda.</span>
 </label>
 <dl class="comision-resumen" aria-live="polite">
 <div><dt>Comisión por unidad</dt><dd id="comision-importe">—</dd></div>

@@ -21,14 +21,16 @@
 <h1>Mis ventas</h1>
 <p>Hola {{ promotor.nombre }}</p>
 <div class="resumen">
-<div>Ventas<br><strong>{{ ventas }}</strong></div>
-<div>Ganado<br><strong>{{ ganado_fmt }}</strong></div>
+{% for estado in resumen %}
+<div>{{ estado.etiqueta }}<br><strong>{{ estado.valor }}</strong><br><small>{{ estado.pedidos }} pedidos</small></div>
+{% endfor %}
 </div>
-<p>El pago de tu saldo se coordina con Tuc-Tuc.</p>
+<p>Los pedidos del tablero cuentan en tus comisiones. En cada enlace se muestran las visitas y los pedidos hechos desde ese enlace con cobro verificado.</p>
 {% for e in enlaces %}
 <article>
 <h2>{{ e.producto }}</h2>
-<p>{{ e.negocio }} · {{ 'Activo' if e.activa else 'Pausado' }} · {{ e.ventas }} ventas · {{ e.ganado_fmt }}</p>
+<p>{{ e.negocio }} · {{ 'Activo' if e.activa else 'Pausado' }} · {{ e.visitas }} visitas · {{ e.pagos_por_enlace }} pedidos pagados
+{% if e.visitas %} · {{ '%.1f'|format(100 * e.pagos_por_enlace / e.visitas) }}% de conversión{% endif %}</p>
 <div class="row"><input type="url" readonly value="{{ e.url }}">
 <button class="btn clear js-copiar" type="button">Copiar</button></div>
 </article>

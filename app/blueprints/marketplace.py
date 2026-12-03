@@ -29,8 +29,6 @@ LIMITE_FOTO_PUBLICACION = 450_000
 LIMITE_ICONO_OFERTANTE = 160_000
 DIMENSION_ICONO_OFERTANTE = 320
 VIGENCIA_COMPRADOR = 90 * 24 * 60 * 60
-PROMOTOR = "__Host-tuctuc_promotor"
-VIGENCIA_PROMOTOR = 90 * 24 * 60 * 60
 VIGENCIA_CATALOGO = 2 * 60 * 60
 CATEGORIAS = {"": "Todo", "restaurantes": "Comida y bebidas",
               "productos": "Productos", "servicios": "Servicios",
@@ -832,6 +830,7 @@ def _render_oferta_compra(ficha):
 
 def _portada_campana(codigo):
     comercial.asegurar_comisiones()
+    origenes = _campanas_navegador()
     with get_db_connection() as conn:
         campana = comercial.buscar_campana(conn, codigo)
         if not campana:
@@ -839,14 +838,21 @@ def _portada_campana(codigo):
         ficha = _ficha_campana(conn, campana["producto_id"])
         if not ficha or ficha["negocio_id"] != campana["negocio_id"]:
             abort(404)
+        previo = origenes.get(str(ficha["id"]))
+        if (request.method == "GET" and request.headers.get("Sec-Fetch-Mode") == "navigate"
+                and request.headers.get("Sec-Fetch-Dest") == "document"
+                and not (previo and previo[0] == codigo)):
+            conn.execute("UPDATE marketplace_campanas SET visitas=visitas+1 WHERE codigo=%s", (codigo,))
+            conn.commit()
     respuesta = make_response(_render_oferta_compra(ficha))
-    origenes = _campanas_navegador()
+    respuesta.headers["Cache-Control"] = "private, no-store"
+    if request.method == "HEAD":
+        return respuesta
     origenes[str(ficha["id"])] = [codigo, int(time())]
     recientes = dict(sorted(origenes.items(), key=lambda item: item[1][1], reverse=True)[:10])
     respuesta.set_cookie(comercial.COOKIE_CAMPANA, _firma("campanas-origen").dumps(recientes),
                          max_age=comercial.VIGENCIA_CAMPANA,
                          secure=True, httponly=True, samesite="Lax")
-    respuesta.headers["Cache-Control"] = "private, no-store"
     return respuesta
 
 
@@ -1013,55 +1019,80 @@ def datos_pedido(data, *, restaurante=False):
 
 @bp.post("/api/marketplace/identificar")
 def identificar_comprador():
-    """Entrada con celular + PIN (mismo molde que rockola/identificar).
+    return _entrar_con_pin(request.get_json(silent=True))
 
-    Con PIN correcto abre sesión de Cliente; en primer uso fija el PIN
-    (tercero existente sin PIN) o crea el tercero invitado (con nombre).
-    """
+
+def _asegurar_intentos_pin():
+    with get_db_connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('marketplace.pin.esquema'))")
+        conn.execute("""
+            ALTER TABLE terceros ADD COLUMN IF NOT EXISTS pin_fallos integer NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS pin_reintentar_en timestamptz
+        """)
+        conn.commit()
+
+
+def _entrar_con_pin(data, *, catalogo=False):
     from werkzeug.security import check_password_hash, generate_password_hash
-    data = request.get_json(silent=True) or {}
-    telefono = (data.get("telefono") or "").strip()
-    nombre = (data.get("nombre") or "").strip()
-    pin = (data.get("pin") or "").strip()
-    tel_limpio = "".join(c for c in telefono if c.isdigit())
-    if not tel_limpio:
-        return jsonify(ok=False, error="Celular requerido."), 400
-    if len(pin) != 4 or not pin.isdigit():
+    from ..asegurar import asegurar_una_vez
+
+    data = data if isinstance(data, dict) else {}
+    telefono = _telefono(data.get("telefono"))
+    nombre = _texto(data.get("nombre"), 100)
+    pin = _texto(data.get("pin"), 10)
+    if not telefono:
+        return jsonify(ok=False, error="Escribe un celular colombiano válido."), 400
+    if not re.fullmatch(r"[0-9]{4}", pin):
         return jsonify(ok=False, error="El PIN debe tener 4 números."), 400
-    conn = get_db_connection()
-    try:
-        tercero = conn.execute(
-            "SELECT id, nombre, pin_seguridad FROM terceros "
-            "WHERE REGEXP_REPLACE(COALESCE(telefono, ''), '[^0-9]', '', 'g') = %s LIMIT 1",
-            (tel_limpio,),
-        ).fetchone()
-        if tercero:
-            if tercero["pin_seguridad"]:
-                if not check_password_hash(tercero["pin_seguridad"], pin):
-                    return jsonify(ok=False, error="PIN incorrecto."), 401
-            else:
-                conn.execute("UPDATE terceros SET pin_seguridad = %s WHERE id = %s",
-                             (generate_password_hash(pin), tercero["id"]))
+    if session.get("rol") in ("Administrador", "ClienteVFP", "Restaurante", "Tienda"):
+        return jsonify(ok=False, error="Ya tienes una sesión de trabajo abierta."), 409
+    asegurar_una_vez("marketplace.pin", _asegurar_intentos_pin)
+    with get_db_connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("comprador:" + telefono,))
+        cuentas = conn.execute("""
+            SELECT id,nombre,pin_seguridad,pin_fallos,pin_reintentar_en > NOW() AS bloqueado,
+                   pin_reintentar_en IS NOT NULL AND pin_reintentar_en <= NOW() AS vencido
+              FROM terceros
+             WHERE regexp_replace(COALESCE(telefono,''),'[^0-9]','','g') IN (%s,%s)
+               AND es_empresa IS NOT TRUE AND COALESCE(tipo_tercero,'') <> 'negocio'
+             ORDER BY id LIMIT 2 FOR UPDATE
+        """, (telefono, "57" + telefono)).fetchall()
+        if len(cuentas) > 1:
+            return jsonify(ok=False, error="Hay varias cuentas con ese celular. Usa tu dispositivo reconocido o pide ayuda a Tuc-Tuc."), 409
+        if cuentas:
+            tercero = cuentas[0]
+            if tercero["bloqueado"]:
+                return jsonify(ok=False, error="Intenta nuevamente en 15 minutos o usa tu dispositivo reconocido."), 429
+            if not tercero["pin_seguridad"]:
+                if session.get("chat_tercero_id") != tercero["id"]:
+                    return jsonify(ok=False, error="Esta cuenta ya existe. Abre Tuc-Tuc en un dispositivo reconocido o solicita un enlace de acceso."), 401
+                conn.execute("UPDATE terceros SET pin_seguridad=%s WHERE id=%s", (generate_password_hash(pin), tercero["id"]))
+            elif not check_password_hash(tercero["pin_seguridad"], pin):
+                fallos = (0 if tercero["vencido"] else tercero["pin_fallos"]) + 1
+                conn.execute("""
+                    UPDATE terceros SET pin_fallos=%s,
+                        pin_reintentar_en=CASE WHEN %s >= 5 THEN NOW() + INTERVAL '15 minutes' END
+                     WHERE id=%s
+                """, (fallos, fallos, tercero["id"]))
                 conn.commit()
-            tercero_id, nombre_final = tercero["id"], tercero["nombre"]
+                return jsonify(ok=False, error="PIN incorrecto."), 401
+            conn.execute("UPDATE terceros SET pin_fallos=0,pin_reintentar_en=NULL WHERE id=%s", (tercero["id"],))
         else:
             if not nombre:
                 return jsonify(ok=False, error="Escribe tu nombre para crear tu cuenta."), 400
-            cur = conn.execute(
-                "INSERT INTO terceros (nombre, telefono, pin_seguridad, tipo_tercero) "
-                "VALUES (%s, %s, %s, 'invitado') RETURNING id",
-                (nombre, telefono, generate_password_hash(pin)),
-            )
-            tercero_id = cur.fetchone()["id"]
-            conn.commit()
-            nombre_final = nombre
-        session["usuario_id"] = tercero_id
-        session["nombre"] = nombre_final
-        session["telefono"] = telefono
-        session["rol"] = "Cliente"
-        return jsonify(ok=True, tercero_id=tercero_id, nombre=nombre_final)
-    finally:
-        conn.close()
+            tercero = conn.execute("""
+                INSERT INTO terceros (nombre,telefono,pin_seguridad,tipo_tercero)
+                VALUES (%s,%s,%s,'invitado') RETURNING id,nombre
+            """, (nombre, telefono, generate_password_hash(pin))).fetchone()
+        conn.commit()
+    session.update(usuario_id=tercero["id"], nombre=tercero["nombre"], telefono=telefono,
+                   rol="Cliente", marketplace_pin_id=tercero["id"])
+    session.pop("chat_tercero_id", None)
+    session.permanent = True
+    datos = dict(ok=True, tercero_id=tercero["id"], nombre=tercero["nombre"])
+    if catalogo:
+        datos["promotor_id"] = tercero["id"]
+    return jsonify(datos)
 
 
 @bp.post("/api/marketplace/comprador")
@@ -1596,7 +1627,17 @@ def campanas_marketplace():
             abort(403)
         ficha = _ficha_campana(conn, producto_id) if producto_id else None
         if producto_id and not ficha:
-            abort(404, "La oferta debe estar disponible para comprar en el Marketplace.")
+            ficha = conn.execute("""
+                SELECT c.producto_id AS id,c.negocio_id,TRUE AS historica,
+                       COALESCE(p.nombre,'Producto #' || c.producto_id::text) AS nombre,
+                       t.nombre AS negocio
+                  FROM marketplace_comisiones_pedido c
+                  LEFT JOIN productos p ON p.id=c.producto_id
+                  JOIN terceros t ON t.id=c.negocio_id
+                 WHERE c.producto_id=%s ORDER BY c.pedido_id DESC LIMIT 1
+            """, (producto_id,)).fetchone()
+            if not ficha:
+                abort(404, "No hay una oferta ni comisiones registradas para ese producto.")
         condiciones = None
         if ficha:
             condiciones = conn.execute("""
@@ -1606,12 +1647,13 @@ def campanas_marketplace():
             return _guardar_campana(conn, ficha, condiciones, moderador)
         campanas = []
         ventas = []
-        if condiciones:
+        if condiciones and not ficha.get("historica"):
             campanas = conn.execute("""
                 SELECT c.*, t.nombre AS promotor FROM marketplace_campanas c
                   LEFT JOIN terceros t ON t.id=c.promotor_id
                  WHERE c.producto_id=%s AND c.negocio_id=%s ORDER BY creada_en DESC LIMIT 30
             """, (producto_id, ficha["negocio_id"])).fetchall()
+        if ficha:
             ventas = conn.execute("""
                 SELECT c.*, p.estado FROM marketplace_comisiones_pedido c JOIN pedidos p ON p.id=c.pedido_id
                  WHERE c.producto_id=%s AND c.negocio_id=%s ORDER BY c.pedido_id DESC LIMIT 30
@@ -1634,6 +1676,8 @@ def _guardar_campana(conn, ficha, condiciones, moderador):
         abort(400)
     producto_id, negocio_id = ficha["id"], ficha["negocio_id"]
     accion = request.form.get("accion")
+    if ficha.get("historica") and accion not in ("verificar_cobro", "registrar_liquidacion"):
+        abort(409, "La oferta se encuentra fuera del catálogo.")
     codigo = None
     if accion == "condiciones":
         try:
@@ -1657,6 +1701,33 @@ def _guardar_campana(conn, ficha, condiciones, moderador):
             ).fetchone()):
                 abort(400, "Selecciona el ID de un tercero particular distinto del ofertante.")
         codigo = comercial.crear_campana(conn, producto_id, negocio_id, canal, promotor_id)
+    elif accion in ("verificar_cobro", "registrar_liquidacion"):
+        pedido_id = request.form.get("pedido", type=int)
+        if not _entero(pedido_id):
+            abort(400, "Selecciona un pedido válido.")
+        if accion == "verificar_cobro":
+            fila = conn.execute("""
+                UPDATE marketplace_comisiones_pedido c
+                   SET cobro_verificado_en=COALESCE(c.cobro_verificado_en,NOW()),
+                       cobro_verificado_por=COALESCE(c.cobro_verificado_por,%s)
+                  FROM pedidos p
+                 WHERE c.pedido_id=p.id AND c.pedido_id=%s AND c.producto_id=%s AND c.negocio_id=%s
+                   AND NOT c.anulada AND p.estado NOT IN ('anulado','cancelado')
+                 RETURNING c.pedido_id
+            """, (moderador, pedido_id, producto_id, negocio_id)).fetchone()
+        else:
+            fila = conn.execute("""
+                UPDATE marketplace_comisiones_pedido c
+                   SET liquidada_en=COALESCE(c.liquidada_en,NOW()),
+                       liquidada_por=COALESCE(c.liquidada_por,%s)
+                  FROM pedidos p
+                 WHERE c.pedido_id=p.id AND c.pedido_id=%s AND c.producto_id=%s AND c.negocio_id=%s
+                   AND NOT c.anulada AND p.estado NOT IN ('anulado','cancelado')
+                   AND c.cobro_verificado_en IS NOT NULL AND c.promotor_cop > 0
+                 RETURNING c.pedido_id
+            """, (moderador, pedido_id, producto_id, negocio_id)).fetchone()
+        if not fila:
+            abort(409, "La comisión cambió de estado. Revisa el pedido.")
     elif accion == "pausar_condiciones":
         conn.execute("""
             UPDATE marketplace_condiciones SET activa=FALSE WHERE producto_id=%s AND negocio_id=%s
@@ -1676,34 +1747,11 @@ def _guardar_campana(conn, ficha, condiciones, moderador):
 # Mundo aparte del comprador: aqui SI se ven comisiones y enlaces propios.
 # ---------------------------------------------------------------------------
 
-def _firma_promotor():
-    return _firma("promotor")
-
-
-def _perfil_promotor():
-    token = request.cookies.get(PROMOTOR)
-    if not token:
-        return None
-    try:
-        return _firma_promotor().loads(token, max_age=VIGENCIA_PROMOTOR)
-    except BadData:
-        return None
-
-
 def datos_promotor():
-    perfil = _perfil_promotor()
-    if not perfil or not _entero(perfil.get("promotor_id")):
+    if not _sesion_con_candidatos():
         return None
-    return {"promotor_id": perfil["promotor_id"],
-            "nombre": perfil.get("nombre") or "",
-            "telefono": perfil.get("telefono") or ""}
-
-
-def _recordar_promotor(respuesta, nombre, telefono, promotor_id):
-    respuesta.set_cookie(PROMOTOR, _firma_promotor().dumps(
-        dict(nombre=nombre, telefono=telefono, promotor_id=promotor_id)),
-        max_age=VIGENCIA_PROMOTOR, secure=True, httponly=True, samesite="Lax")
-    return respuesta
+    with get_db_connection() as conn:
+        return _promotor_por_sesion(conn)
 
 
 def _promotor_por_sesion(conn):
@@ -1732,8 +1780,7 @@ def _sesion_con_candidatos():
 
 def _ganas_promotor(precio, comision_pct, parte_pct):
     try:
-        ganas = (Decimal(str(precio)) * Decimal(str(comision_pct)) / 100
-                 * Decimal(str(parte_pct)) / 100).quantize(Decimal("1"))
+        ganas = comercial.importe_promotor(precio, Decimal(str(comision_pct)), Decimal(str(parte_pct)))
     except Exception:
         return ""
     return _precio_visible(ganas)
@@ -1741,38 +1788,7 @@ def _ganas_promotor(precio, comision_pct, parte_pct):
 
 @bp.post("/api/catalogo/promotor")
 def registrar_promotor():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify(ok=False, error="Envía tu nombre y celular."), 400
-    nombre = _texto(data.get("nombre"), 100)
-    telefono = _telefono(data.get("telefono"))
-    if not nombre or not telefono:
-        return jsonify(ok=False, error="Escribe tu nombre y un celular colombiano válido."), 400
-    conn = get_db_connection()
-    try:
-        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("promotor:" + telefono,))
-        tercero = conn.execute(
-            """SELECT id, nombre FROM terceros
-                WHERE telefono IN (%s, %s, %s)
-                  AND COALESCE(tipo_tercero, '') <> 'negocio' AND es_empresa IS NOT TRUE
-                ORDER BY CASE WHEN telefono = %s THEN 0 ELSE 1 END, id LIMIT 1""",
-            (telefono, "57" + telefono, "+57" + telefono, telefono),
-        ).fetchone()
-        if not tercero:
-            tercero = conn.execute(
-                """INSERT INTO terceros (nombre, telefono, tipo_tercero, fecha_creacion)
-                   VALUES (%s, %s, 'cliente', NOW()) RETURNING id, nombre""",
-                (nombre, telefono),
-            ).fetchone()
-        conn.commit()
-    except Exception:
-        current_app.logger.exception("Error al registrar promotor del catálogo")
-        conn.rollback()
-        return jsonify(ok=False, error="No pudimos registrarte. Intenta otra vez."), 503
-    finally:
-        conn.close()
-    return _recordar_promotor(jsonify(ok=True, promotor_id=tercero["id"], nombre=tercero["nombre"]),
-                              tercero["nombre"], telefono, tercero["id"])
+    return _entrar_con_pin(request.get_json(silent=True), catalogo=True)
 
 
 @bp.get("/api/marketplace/categoria-sugerencia")
@@ -1813,12 +1829,6 @@ def sugerencias_catalogo():
 def catalogo_promotor():
     comercial.asegurar_comisiones()
     promotor = datos_promotor()
-    vincular = None
-    if not promotor and _sesion_con_candidatos():
-        with get_db_connection() as conn_sesion:
-            vincular = _promotor_por_sesion(conn_sesion)
-        if vincular:
-            promotor = vincular
     categoria = _texto(request.args.get("categoria"), 20)
     categoria = categoria if categoria in CATEGORIAS else ""
     rubro = _texto(request.args.get("rubro"), 100)
@@ -1833,7 +1843,7 @@ def catalogo_promotor():
         asegurar_busqueda(conn)
         rubro_norm = _rubro_canon(conn, rubro)
         filas = conn.execute(_CATALOGO, (categoria, categoria, rubro_norm, rubro_norm,
-                                         q_sing, q_sing, LIMITE, (pagina - 1) * LIMITE)).fetchall()
+                                         q_sing, q_sing, LIMITE + 1, (pagina - 1) * LIMITE)).fetchall()
         subs = conn.execute(_CATALOGO_SUBS, (categoria, categoria)).fetchall()
         codigos = {}
         if promotor:
@@ -1843,7 +1853,7 @@ def catalogo_promotor():
                     (promotor["promotor_id"],)).fetchall():
                 codigos.setdefault(enlace["producto_id"], enlace["codigo"])
     ofertas = []
-    for fila in filas:
+    for fila in filas[:LIMITE]:
         oferta = _oferta(fila)
         oferta["ganas"] = _ganas_promotor(fila["precio"], fila["comision_pct"], fila["parte_promotor_pct"])
         oferta["ambito"] = fila["ambito"]
@@ -1852,12 +1862,10 @@ def catalogo_promotor():
         ofertas.append(oferta)
     token = _firma("catalogo-csrf").dumps(promotor["promotor_id"]) if promotor else ""
     respuesta = make_response(render_template("catalogo_promotor.html", ofertas=ofertas,
-                                              promotor=promotor, pagina=pagina, hay_mas=len(filas) == LIMITE,
+                                              promotor=promotor, pagina=pagina, hay_mas=len(filas) > LIMITE,
                                               token=token, categorias=CATEGORIAS, categoria=categoria,
                                               rubro=rubro, rubro_norm=rubro_norm, subcategorias=[dict(s) for s in subs],
                                               busqueda=busqueda))
-    if vincular:
-        _recordar_promotor(respuesta, vincular["nombre"], vincular["telefono"], vincular["promotor_id"])
     respuesta.headers["Cache-Control"] = "private, no-store"
     return respuesta
 
@@ -1868,16 +1876,8 @@ def enlace_promotor():
     if not isinstance(data, dict):
         return jsonify(ok=False, error="Envía la oferta."), 400
     promotor = datos_promotor()
-    vincular = None
-    if not promotor and _sesion_con_candidatos():
-        conn_sesion = get_db_connection()
-        try:
-            vincular = _promotor_por_sesion(conn_sesion)
-        finally:
-            conn_sesion.close()
-        promotor = vincular
     if not promotor:
-        return jsonify(ok=False, error="Regístrate con tu nombre y celular para vender."), 401
+        return jsonify(ok=False, error="Entra con tu celular y PIN para vender."), 401
     try:
         titular = _firma("catalogo-csrf").loads(data.get("token", ""), max_age=VIGENCIA_CATALOGO)
     except BadData:
@@ -1913,51 +1913,57 @@ def enlace_promotor():
         conn.close()
     url = "https://tuc-tuc.co" + url_for("marketplace.portada", campana=codigo)
     respuesta = jsonify(ok=True, url=url, nuevo=nuevo)
-    if vincular:
-        _recordar_promotor(respuesta, vincular["nombre"], vincular["telefono"], vincular["promotor_id"])
     return respuesta
 
 
 @bp.get("/catalogo/mis-ventas")
 def mis_ventas_promotor():
     promotor = datos_promotor()
-    vincular = None
-    if not promotor and _sesion_con_candidatos():
-        with get_db_connection() as conn_sesion:
-            vincular = _promotor_por_sesion(conn_sesion)
-        if vincular:
-            promotor = vincular
     if not promotor:
         return redirect(url_for("marketplace.catalogo_promotor"))
+    comercial.asegurar_comisiones()
     with get_db_connection() as conn:
-        comercial.asegurar_comisiones()
-        enlaces = conn.execute(
-            """SELECT c.codigo, c.activa, c.creada_en, p.nombre AS producto,
-                      COALESCE(t.nombre, r.nombre, 'Oferta') AS negocio,
-                      (SELECT COUNT(*) FROM marketplace_comisiones_pedido m
-                        WHERE m.codigo_campana=c.codigo
-                          AND COALESCE(m.anulada,FALSE)=FALSE) AS ventas,
-                      (SELECT COALESCE(SUM(m.promotor_cop),0) FROM marketplace_comisiones_pedido m
-                        WHERE m.codigo_campana=c.codigo
-                          AND COALESCE(m.anulada,FALSE)=FALSE) AS ganado
-                 FROM marketplace_campanas c
-                 JOIN productos p ON p.id=c.producto_id
-                 LEFT JOIN tiendas t ON t.tercero_id=c.negocio_id
-                 LEFT JOIN restaurantes r ON r.tercero_id=c.negocio_id
-                WHERE c.promotor_id=%s AND c.canal='promotor'
-                ORDER BY c.creada_en DESC LIMIT 50""", (promotor["promotor_id"],)).fetchall()
-        total = conn.execute(
-            """SELECT COALESCE(SUM(promotor_cop),0) AS ganado, COUNT(*) AS ventas
-                 FROM marketplace_comisiones_pedido WHERE promotor_id=%s
-                   AND COALESCE(anulada,FALSE)=FALSE""",
-            (promotor["promotor_id"],)).fetchone()
-    filas = [dict(e, url="https://tuc-tuc.co" + url_for("marketplace.portada", campana=e["codigo"]),
-                  ganado_fmt=_precio_visible(e["ganado"])) for e in enlaces]
+        enlaces = conn.execute("""
+            SELECT c.codigo,c.activa,c.visitas,p.nombre AS producto,
+                   COALESCE(t.nombre,r.nombre,'Oferta') AS negocio,
+                   COUNT(DISTINCT m.pedido_id) FILTER (
+                       WHERE NOT m.anulada AND ped.estado NOT IN ('anulado','cancelado')
+                         AND m.cobro_verificado_en IS NOT NULL
+                         AND ped.tipo IS DISTINCT FROM 'pedido_vendedor'
+                   ) AS pagos_por_enlace
+              FROM marketplace_campanas c
+              JOIN productos p ON p.id=c.producto_id
+              LEFT JOIN tiendas t ON t.tercero_id=c.negocio_id
+              LEFT JOIN restaurantes r ON r.tercero_id=c.negocio_id
+              LEFT JOIN marketplace_comisiones_pedido m ON m.codigo_campana=c.codigo
+              LEFT JOIN pedidos ped ON ped.id=m.pedido_id
+             WHERE c.promotor_id=%s AND c.canal IN ('promotor','pauta_promotor')
+             GROUP BY c.codigo,p.nombre,t.nombre,r.nombre
+             ORDER BY c.creada_en DESC LIMIT 50
+        """, (promotor["promotor_id"],)).fetchall()
+        estados = conn.execute("""
+            SELECT CASE
+                     WHEN m.anulada OR p.estado IN ('anulado','cancelado') THEN 'anulada'
+                     WHEN m.liquidada_en IS NOT NULL THEN 'pagada'
+                     WHEN m.cobro_verificado_en IS NOT NULL THEN 'lista'
+                     ELSE 'pendiente'
+                   END AS estado,
+                   COALESCE(SUM(m.promotor_cop),0) AS valor,
+                   COUNT(DISTINCT m.pedido_id) AS pedidos
+              FROM marketplace_comisiones_pedido m JOIN pedidos p ON p.id=m.pedido_id
+             WHERE m.promotor_id=%s
+             GROUP BY 1
+        """, (promotor["promotor_id"],)).fetchall()
+    filas = [dict(e, url="https://tuc-tuc.co" + url_for("marketplace.portada", campana=e["codigo"]))
+             for e in enlaces]
+    por_estado = {e["estado"]: e for e in estados}
+    etiquetas = {"pendiente": "Pendiente de verificación", "lista": "Lista para liquidar",
+                 "pagada": "Comisión pagada", "anulada": "Comisión anulada"}
+    resumen = [dict(etiqueta=etiqueta, valor=_precio_visible(por_estado.get(estado, {}).get("valor", 0)),
+                    pedidos=por_estado.get(estado, {}).get("pedidos", 0))
+               for estado, etiqueta in etiquetas.items()]
     respuesta = make_response(render_template("catalogo_mis_ventas.html", promotor=promotor,
-                                              enlaces=filas, ganado_fmt=_precio_visible(total["ganado"]),
-                                              ventas=total["ventas"]))
-    if vincular:
-        _recordar_promotor(respuesta, vincular["nombre"], vincular["telefono"], vincular["promotor_id"])
+                                                enlaces=filas, resumen=resumen))
     respuesta.headers["Cache-Control"] = "private, no-store"
     return respuesta
 

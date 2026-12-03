@@ -6,12 +6,17 @@ tablas TEMP que sombrean a las reales; todo se revierte (cero escrituras).
 """
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 from decimal import Decimal
 from unittest.mock import patch
 
 from flask import Blueprint, Flask
+from werkzeug.security import generate_password_hash
 
-from app.blueprints import auth, marketplace
+from app import marketplace_comisiones as comercial
+from app.blueprints import auth, marketplace, vendedor
+from app.db import PostgreSQLConnection
 
 
 class Registro:
@@ -23,9 +28,9 @@ class Registro:
         self.codigo = None
         self.ofertas = []
         self.enlaces = []
-        self.total = {"ganado": Decimal("0"), "ventas": 0}
-        self.sesion = None
-        self.fila_sesion = None
+        self.estados = []
+        self.sesion = {"id": 19, "nombre": "Pedro", "telefono": "3151112222", "direccion": ""}
+        self.fila_sesion = self.sesion
 
     def execute(self, sql, params=()):
         self.sql.append((sql, params))
@@ -50,12 +55,14 @@ class Registro:
             return {"1": 1}
         if "ORDER BY tipo, slug LIMIT 1" in s:
             return self.ficha
-        if "FROM marketplace_comisiones_pedido WHERE promotor_id" in s:
-            return self.total
         return None
 
     def fetchall(self):
         s = self._u
+        if "pin_fallos" in s and self.tercero:
+            return [dict(self.tercero, pin_fallos=0, bloqueado=False, vencido=False)]
+        if "GROUP BY 1" in s and "marketplace_comisiones_pedido" in s:
+            return self.estados
         if "FROM base b" in s:
             return self.ofertas
         if "producto_id, codigo FROM marketplace_campanas" in s:
@@ -95,8 +102,10 @@ def _ficha_row(negocio_id=100):
 
 class CatalogoTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(marketplace.comercial, "asegurar_comisiones"))
         self.app = Flask(__name__, template_folder="../templates")
         self.app.secret_key = "llave-de-pruebas"
+        self.app.config.update(SESSION_COOKIE_SECURE=True)
         self.app.register_blueprint(marketplace.bp)
         self.app.register_blueprint(auth.bp)
         tiendas = Blueprint("tiendas", __name__)
@@ -115,23 +124,20 @@ class CatalogoTest(unittest.TestCase):
         self.app.register_blueprint(rest)
         self.client = self.app.test_client()
         with self.app.test_request_context():
-            self.galleta = marketplace._firma_promotor().dumps(
-                {"nombre": "Pedro", "telefono": "3151112222", "promotor_id": 19})
             self.token = marketplace._firma("catalogo-csrf").dumps(19)
 
     def _headers(self):
-        # Flask 3.1 ignora el header Cookie crudo: hay que usar el jar.
-        self.client.set_cookie(marketplace.PROMOTOR, self.galleta)
+        self._con_sesion(19)
         return {}
 
     def test_alta_crea_tercero_y_cookie_segura(self):
         conn = Registro()
         with patch.object(marketplace, "get_db_connection", return_value=conn):
             r = self.client.post("/api/catalogo/promotor",
-                                 json={"nombre": "Pedro", "telefono": "315 111 2222"})
-        self.assertEqual(r.json, {"ok": True, "promotor_id": 51, "nombre": "Nuevo"})
+                                 json={"nombre": "Pedro", "telefono": "315 111 2222", "pin": "1234"})
+        self.assertEqual(r.json, {"ok": True, "promotor_id": 51, "tercero_id": 51, "nombre": "Nuevo"})
         cookie = r.headers["Set-Cookie"]
-        self.assertIn(marketplace.PROMOTOR + "=", cookie)
+        self.assertIn("session=", cookie)
         self.assertIn("HttpOnly", cookie)
         self.assertIn("Secure", cookie)
         self.assertNotIn("Domain=", cookie)
@@ -139,10 +145,10 @@ class CatalogoTest(unittest.TestCase):
 
     def test_alta_reutiliza_tercero_existente(self):
         conn = Registro()
-        conn.tercero = {"id": 19, "nombre": "Pedro"}
+        conn.tercero = {"id": 19, "nombre": "Pedro", "pin_seguridad": generate_password_hash("1234")}
         with patch.object(marketplace, "get_db_connection", return_value=conn):
             r = self.client.post("/api/catalogo/promotor",
-                                 json={"nombre": "Pedro", "telefono": "3151112222"})
+                                 json={"telefono": "3151112222", "pin": "1234"})
         self.assertEqual(r.json["promotor_id"], 19)
         self.assertFalse(any("INSERT INTO terceros" in s for s, _ in conn.sql))
 
@@ -291,20 +297,7 @@ class CatalogoTest(unittest.TestCase):
         self.assertIn("Quiero vender", html)
         self.assertNotIn("Mi enlace", html)
 
-    def test_comprar_para_mi_vive_en_portal(self):
-        # Decision Rafa 2026-12-02: la autocompra se mudó a la ficha del portal.
-        conn = Registro()
-        conn.ofertas = [_oferta_row()]
-        conn.codigo = "N" * 24
-        with patch.object(marketplace, "get_db_connection", return_value=conn):
-            r = self.client.get("/catalogo", headers=self._headers())
-        html = r.get_data(as_text=True)
-        self.assertNotIn("Comprar para mí", html)
-        self.assertNotIn("js-comprar", html)
-
-    def test_tarjeta_dos_acciones_homogenea(self):
-        # Decision Rafa 2026-12-02: Compartir navega al portal (?oferta=&t=);
-        # el menu de redes vive en el portal (pin test_vendedor_portal_oferta).
+    def test_tarjeta_comparte_y_abre_tablero_sin_reemplazar_catalogo(self):
         for codigo in (None, "H" * 24):
             conn = Registro()
             conn.ofertas = [_oferta_row()]
@@ -312,20 +305,14 @@ class CatalogoTest(unittest.TestCase):
             with patch.object(marketplace, "get_db_connection", return_value=conn):
                 r = self.client.get("/catalogo", headers=self._headers())
             html = r.get_data(as_text=True)
-            self.assertIn("js-copiar-enlace", html)
-            self.assertIn("js-compartir", html)
-            self.assertIn("Mi tablero", html)
-            self.assertIn("/vendedor?oferta=", html)
-            self.assertIn("window.open(", html)
-            self.assertIn("'_blank'", html)
-            self.assertIn("cAsegurar", html)
-            self.assertNotIn(">Compartir<", html)
-            self.assertNotIn("window.location.href = 'https://admin.tuc-tuc.co/vendedor", html)
-            self.assertNotIn("Mi enlace", html)
-            self.assertNotIn("linkzone", html)
-            self.assertNotIn("js-enlace", html)
-            self.assertNotIn("compartir-menu", html)
-            self.assertNotIn("Comprar para mí", html)
+            self.assertIn(">Compartir<", html)
+            self.assertIn(">Tomar pedido<", html)
+            self.assertNotIn(">Comprar para mí<", html)
+            self.assertIn("window.open(tablero.href, '_blank', 'noopener')", html)
+            self.assertIn("navigator.share({url: url})", html)
+            self.assertIn("navigator.clipboard.writeText(url)", html)
+            self.assertIn("tablero.searchParams.set('volver'", html)
+            self.assertNotIn("encodeURIComponent(token)", html)
 
     def test_mis_ventas_redirige_anonimo(self):
         r = self.client.get("/catalogo/mis-ventas")
@@ -336,8 +323,8 @@ class CatalogoTest(unittest.TestCase):
         conn = Registro()
         conn.enlaces = [{"codigo": "V" * 24, "activa": True, "creada_en": "2026-11-30",
                          "producto": "Cable USB-C", "negocio": "Tienda Prueba",
-                         "ventas": 2, "ganado": Decimal("32000")}]
-        conn.total = {"ganado": Decimal("32000"), "ventas": 2}
+                         "visitas": 8, "pagos_por_enlace": 2}]
+        conn.estados = [{"estado": "lista", "valor": Decimal("32000"), "pedidos": 2}]
         with patch.object(marketplace, "get_db_connection", return_value=conn):
             r = self.client.get("/catalogo/mis-ventas", headers=self._headers())
         self.assertEqual(r.status_code, 200)
@@ -364,7 +351,7 @@ class CatalogoTest(unittest.TestCase):
         html = r.get_data(as_text=True)
         self.assertIn("Hola Rafa", html)
         self.assertIn("Mis ventas", html)
-        self.assertIn(marketplace.PROMOTOR + "=", ";".join(r.headers.getlist("Set-Cookie")))
+        self.assertFalse(r.headers.getlist("Set-Cookie"))
         self.assertFalse(any("INSERT INTO terceros" in s for s, _ in conn.sql))
 
     def test_sesion_negocio_no_vincula(self):
@@ -377,7 +364,7 @@ class CatalogoTest(unittest.TestCase):
             r = self.client.get("/catalogo")
         html = r.get_data(as_text=True)
         self.assertIn("Quiero vender", html)
-        self.assertNotIn(marketplace.PROMOTOR + "=", ";".join(r.headers.getlist("Set-Cookie")))
+        self.assertFalse(r.headers.getlist("Set-Cookie"))
 
     def test_mis_ventas_via_sesion(self):
         conn = Registro()
@@ -385,8 +372,8 @@ class CatalogoTest(unittest.TestCase):
         conn.fila_sesion = {"id": 38, "nombre": "Rafa", "telefono": "3175718658"}
         conn.enlaces = [{"codigo": "S" * 24, "activa": True, "creada_en": "2026-11-30",
                          "producto": "Cable USB-C", "negocio": "Tienda Prueba",
-                         "ventas": 1, "ganado": Decimal("16000")}]
-        conn.total = {"ganado": Decimal("16000"), "ventas": 1}
+                         "visitas": 4, "pagos_por_enlace": 1}]
+        conn.estados = [{"estado": "pagada", "valor": Decimal("16000"), "pedidos": 1}]
         self._con_sesion(38)
         with patch.object(marketplace, "get_db_connection", return_value=conn):
             r = self.client.get("/catalogo/mis-ventas")
@@ -473,11 +460,6 @@ class MisVentasAnuladaTest(unittest.TestCase):
         self.app.secret_key = "llave-de-pruebas"
         self.app.register_blueprint(marketplace.bp)
         self.client = self.app.test_client()
-        with self.app.test_request_context():
-            self.galleta = marketplace._firma_promotor().dumps(
-                {"nombre": "Pedro", "telefono": "3151112222", "promotor_id": 19})
-        self.client.set_cookie(marketplace.PROMOTOR, self.galleta)
-
     def test_mis_ventas_filtra_anuladas(self):
         sqls = []
 
@@ -498,7 +480,9 @@ class MisVentasAnuladaTest(unittest.TestCase):
             def __exit__(self, *args):
                 pass
 
-        with patch.object(marketplace, "get_db_connection", return_value=C()):
+        with patch.object(marketplace, "get_db_connection", return_value=C()), \
+                patch.object(marketplace, "datos_promotor", return_value={"promotor_id": 19, "nombre": "Pedro"}), \
+                patch.object(marketplace.comercial, "asegurar_comisiones"):
             r = self.client.get("/catalogo/mis-ventas")
         self.assertEqual(r.status_code, 200)
         tocadas = [s for s in sqls if "marketplace_comisiones_pedido" in s]
@@ -506,6 +490,175 @@ class MisVentasAnuladaTest(unittest.TestCase):
         for s in tocadas:
             self.assertIn("anulada", s)
 
+
+
+class PedidoPromotorTest(unittest.TestCase):
+    def setUp(self):
+        import psycopg2
+        from psycopg2.extensions import parse_dsn
+
+        dsn = os.environ.get("TEST_DATABASE_URL")
+        if not dsn or parse_dsn(dsn).get("host") not in ("127.0.0.1", "localhost", "::1"):
+            self.skipTest("Se requiere PostgreSQL local en TEST_DATABASE_URL")
+        self.esquema = "vendedor_test_" + uuid4().hex
+        self.conectar = lambda: PostgreSQLConnection(psycopg2.connect(
+            dsn, connect_timeout=5, options="-c search_path=" + self.esquema))
+        with PostgreSQLConnection(psycopg2.connect(dsn, connect_timeout=5)) as conn:
+            conn.execute("CREATE SCHEMA " + self.esquema)
+            conn.commit()
+        self.addCleanup(self.eliminar_esquema)
+        with self.conectar() as conn:
+            conn.execute("""
+                CREATE TABLE terceros(id serial PRIMARY KEY,nombre text,telefono text,
+                    tipo_tercero text,es_empresa boolean,pin_seguridad text);
+                CREATE TABLE productos(id int PRIMARY KEY, nombre text);
+                CREATE TABLE tiendas(tercero_id int,nombre text);
+                CREATE TABLE restaurantes(tercero_id int,nombre text);
+                CREATE TABLE pedidos(id serial PRIMARY KEY,negocio_id int,cliente_id int,
+                    nombre_cliente text,telefono_cliente text,estado text,total numeric,
+                    subtotal_productos numeric,fecha timestamp,tipo text);
+                CREATE TABLE pedido_items(pedido_id int,producto_id int,nombre_producto text,
+                    cantidad numeric,precio_unitario numeric);
+                CREATE TABLE contactos(id serial PRIMARY KEY,negocio_id int,tercero_id int,
+                    nombre text,telefono text);
+                CREATE TABLE movimientos_inventario(negocio_id int,producto_id int,tipo text);
+                INSERT INTO terceros(id,nombre,telefono) VALUES (19,'Promotor','3151112222'),(100,'Tienda','');
+                INSERT INTO productos(id,nombre) VALUES (5,'Cable');
+            """)
+            conn.commit()
+            vendedor._asegurar_temporal_impl(conn)
+            vendedor._asegurar_temporal2_impl(conn)
+        self.enterContext(patch.object(comercial, "get_db_connection", self.conectar))
+        self.enterContext(patch.object(marketplace, "get_db_connection", self.conectar))
+        self.enterContext(patch.object(vendedor, "get_db_connection", self.conectar))
+        self.enterContext(patch.object(comercial, "asegurar_comisiones"))
+        self.enterContext(patch.object(vendedor, "_asegurar_temporal"))
+        comercial._crear_tablas()
+        comercial._anulada_p3()
+        comercial._seguimiento_p4()
+        self.ficha = {"tipo": "productos", "id": 5, "negocio_id": 100, "nombre": "Cable",
+                      "categoria": "Accesorios", "negocio": "Tienda", "slug": "tienda",
+                      "precio": 20000, "imagen": ""}
+        self.enterContext(patch.object(marketplace, "_ficha_campana", return_value=self.ficha))
+        with self.conectar() as conn:
+            conn.execute("INSERT INTO marketplace_condiciones VALUES (5,100,20,80,TRUE)")
+            conn.commit()
+        self.app = Flask(__name__, template_folder="../templates")
+        self.app.secret_key = "solo-pruebas"
+        self.app.register_blueprint(vendedor.bp)
+        self.app.register_blueprint(marketplace.bp)
+        self.app.add_url_rule("/t/<slug>", "tiendas.tienda_publica", lambda slug: slug)
+
+    def eliminar_esquema(self):
+        with self.conectar() as conn:
+            conn.execute("DROP SCHEMA " + self.esquema + " CASCADE")
+            conn.commit()
+
+    def cliente(self):
+        cliente = self.app.test_client()
+        with cliente.session_transaction() as sesion:
+            sesion.update(usuario_id=19, marketplace_pin_id=19, rol="Cliente")
+        return cliente
+
+    def test_actualiza_precio_y_evitar_confirmacion_duplicada(self):
+        cliente = self.cliente()
+        respuesta = cliente.post("/api/vendedor/temporal/agregar", json={"producto_id": 5})
+        self.assertEqual(respuesta.status_code, 200, respuesta.json)
+        pedido = respuesta.json["pedido"]
+        self.assertEqual(pedido["subtotales"], [{"nombre": "Tienda", "subtotal": 20000.0}])
+        linea = "/api/vendedor/temporal/linea/" + str(pedido["lineas"][0]["id"])
+        self.assertEqual(cliente.post(linea + "/contacto", json={"nuevo": {
+            "nombre": "Cliente", "telefono": "3100000010"}}).status_code, 200)
+        url = "/api/vendedor/temporal/" + str(pedido["id"])
+        self.ficha["precio"] = 22000
+        self.assertEqual(cliente.post(url + "/confirmar", json={}).status_code, 409)
+        actual = cliente.get("/api/vendedor/temporal/actual").json["pedido"]
+        self.assertEqual(actual["total"], 22000)
+        self.assertEqual(actual["lineas"][0]["ganas"], 3520)
+
+        def confirmar():
+            return self.cliente().post(url + "/confirmar", json={})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            respuestas = [pool.submit(confirmar) for _ in range(2)]
+            a, b = [r.result(timeout=10) for r in respuestas]
+        self.assertEqual(a.status_code, 200, a.json)
+        self.assertEqual(b.status_code, 200, b.json)
+        self.assertEqual(a.json, b.json)
+        self.assertEqual(cliente.post(linea + "/marca", json={"pagado": True}).status_code, 200)
+        fila = cliente.get(url).json["pedido"]["lineas"][0]
+        self.assertEqual(fila["contacto_nombre"], "Cliente")
+        self.assertTrue(fila["pagado"])
+        self.assertTrue(fila["pagado_en"])
+        self.assertIn("despacho_hasta", cliente.get("/api/vendedor/temporales").json["pedidos"][0]["limites"])
+        with self.conectar() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) AS n FROM pedidos").fetchone()["n"], 1)
+            comision = conn.execute("SELECT promotor_cop FROM marketplace_comisiones_pedido").fetchone()
+            self.assertEqual(comision["promotor_cop"], 3520)
+        self.verificar_liquidacion(a.json["pedidos"][0])
+
+    def test_compra_personal_convive_con_otro_destinatario(self):
+        cliente = self.cliente()
+        agregar = "/api/vendedor/temporal/agregar"
+        pedido = cliente.post(agregar, json={"producto_id": 5}).json["pedido"]
+        linea = "/api/vendedor/temporal/linea/" + str(pedido["lineas"][0]["id"])
+        self.assertEqual(cliente.post(linea + "/contacto", json={"para_mi": True}).status_code, 200)
+        pedido = cliente.post(agregar, json={"producto_id": 5}).json["pedido"]
+        propia, otra = pedido["lineas"]
+        self.assertEqual(propia["cantidad"], 1)
+        self.assertTrue(propia["para_mi"])
+        self.assertFalse(otra["para_mi"])
+        self.assertEqual(otra["cantidad"], 1)
+        destino = "/api/vendedor/temporal/linea/" + str(otra["id"]) + "/contacto"
+        self.assertEqual(cliente.post(destino, json={"nuevo": {
+            "nombre": "Otro cliente", "telefono": "3100000010"}}).status_code, 200)
+        url = "/api/vendedor/temporal/" + str(pedido["id"])
+        self.assertEqual(cliente.post(url + "/confirmar", json={}).status_code, 200)
+        propia, otra = cliente.get(url).json["pedido"]["lineas"]
+        self.assertTrue(propia["para_mi"])
+        self.assertIsNone(propia["contacto_id"])
+        self.assertEqual(otra["contacto_nombre"], "Otro cliente")
+
+    def verificar_liquidacion(self, pedido):
+        with self.conectar() as conn:
+            codigo = conn.execute("SELECT codigo FROM marketplace_campanas").fetchone()["codigo"]
+        visitante = self.app.test_client()
+        visita = "/marketplace?campana=" + codigo
+        with patch.object(marketplace, "_render_oferta_compra", return_value="Oferta"):
+            self.assertEqual(visitante.head(visita).status_code, 200)
+            visitante = self.app.test_client()
+            headers = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+            for _ in range(2):
+                self.assertEqual(visitante.get(visita, headers=headers).status_code, 200)
+        with self.conectar() as conn:
+            self.assertEqual(conn.execute("SELECT visitas FROM marketplace_campanas").fetchone()["visitas"], 1)
+        for accion in ("verificar_cobro", "registrar_liquidacion"):
+            with self.app.test_request_context(method="POST"):
+                token = marketplace._firma("campanas-csrf").dumps(42)
+            with self.app.test_request_context(method="POST", data={
+                "accion": accion, "pedido": pedido, "token": token
+            }), self.conectar() as conn:
+                self.assertEqual(marketplace._guardar_campana(conn, self.ficha, None, 42).status_code, 303)
+        with patch.object(marketplace, "datos_promotor", return_value={"promotor_id": 19, "nombre": "Promotor"}):
+            ventas = self.cliente().get("/catalogo/mis-ventas")
+        self.assertEqual(ventas.status_code, 200)
+        self.assertIn("Comisión pagada<br><strong>$3.520", ventas.get_data(as_text=True))
+
+    def test_pin_compartido_y_bloqueo_de_reintentos(self):
+        from werkzeug.security import generate_password_hash
+
+        marketplace._asegurar_intentos_pin()
+        with self.conectar() as conn:
+            conn.execute("UPDATE terceros SET pin_seguridad=%s WHERE id=19", (generate_password_hash("1234"),))
+            conn.commit()
+        cliente = self.app.test_client()
+        def entrar(pin):
+            return cliente.post("/api/catalogo/promotor", json={"telefono": "+57 3151112222", "pin": pin})
+        self.assertEqual(entrar("1234").json["promotor_id"], 19)
+        self.assertEqual(cliente.get("/api/vendedor/temporal/actual").status_code, 200)
+        for _ in range(5):
+            self.assertEqual(entrar("7777").status_code, 401)
+        self.assertEqual(entrar("1234").status_code, 429)
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

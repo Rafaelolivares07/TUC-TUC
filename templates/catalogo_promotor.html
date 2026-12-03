@@ -43,30 +43,33 @@
 <form class="alta" id="alta-form">
 <h2>Quiero vender</h2>
 <div class="row">
-<label>Nombre<input name="nombre" maxlength="100" required autocomplete="name"></label>
+<label>Nombre (si eres nuevo)<input name="nombre" maxlength="100" autocomplete="name"></label>
 <label>Celular<input name="telefono" inputmode="tel" required autocomplete="tel"></label>
+<label>PIN de Tuc-Tuc<input name="pin" inputmode="numeric" type="password" required minlength="4" maxlength="4" pattern="[0-9]{4}" autocomplete="current-password"></label>
 </div>
 <p class="error" id="alta-error"></p>
-<button class="btn dark" type="submit">Empezar a vender</button>
+<button class="btn dark" type="submit">Entrar al catálogo</button>
 </form>
 {% endif %}
 <form class="csearch" role="search" action="{{ url_for('marketplace.catalogo_promotor') }}" data-sugerencias="{{ url_for('marketplace.sugerencias_catalogo') }}">
+{% if categoria %}<input type="hidden" name="categoria" value="{{ categoria }}">{% endif %}
+{% if rubro %}<input type="hidden" name="rubro" value="{{ rubro }}">{% endif %}
 <div class="csearch-box">
-<input name="q" id="cbusq" type="search" aria-label="Buscar en el catálogo" placeholder="Busca ofertas" value="{{ busqueda }}" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="csub-list" onfocus="if (/(categoria|rubro)=/.test(location.search)) location.href=this.form.action">
+<input name="q" id="cbusq" type="search" aria-label="Buscar en el catálogo" placeholder="Busca ofertas" value="{{ busqueda }}" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="csub-list">
 <div class="market-suggestions" id="csub-menu" hidden><div id="csub-list" role="listbox"></div></div>
 </div>
 <button class="btn dark" type="submit">Buscar</button>
 </form>
 <div class="cats market-tabs" aria-label="Categorías">
 {% for clave, etiqueta in categorias.items() %}{% if clave %}
-<a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=clave) }}"{% if categoria == clave %} aria-current="true"{% endif %}>{{ etiqueta }}</a>
+<a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=clave, q=busqueda) }}"{% if categoria == clave %} aria-current="true"{% endif %}>{{ etiqueta }}</a>
 {% endif %}{% endfor %}
 </div>
 {% if categoria and subcategorias %}
 <div class="cats subs" aria-label="Subcategorías">
-<a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=categoria) }}">Todas</a>
+<a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=categoria, q=busqueda) }}">Todas</a>
 {% for s in subcategorias %}
-<a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=categoria, rubro=s.categoria) }}"{% if rubro_norm == s.norm %} aria-current="true"{% endif %}>{{ s.categoria }} ({{ s.n }})</a>
+<a class="cat" href="{{ url_for('marketplace.catalogo_promotor', categoria=categoria, rubro=s.categoria, q=busqueda) }}"{% if rubro_norm == s.norm %} aria-current="true"{% endif %}>{{ s.categoria }} ({{ s.n }})</a>
 {% endfor %}
 </div>
 {% endif %}
@@ -82,8 +85,9 @@
 <p class="ganas">Te ganas {{ o.ganas }}</p>
 {% if promotor %}
 <div class="row js-acciones" data-producto="{{ o.oferta_id }}" data-enlace="{{ o.mi_enlace }}">
-<button class="btn dark js-copiar-enlace" type="button">Copiar enlace</button>
-<button class="btn clear js-compartir" type="button">Mi tablero</button>
+<button class="btn dark js-copiar-enlace" type="button">Compartir</button>
+<button class="btn clear js-tomar" type="button">Tomar pedido</button>
+<p class="error js-estado" role="status"></p>
 </div>
 {% else %}
 <div class="row"><a class="btn dark" href="#alta-form">Quiero vender esto</a></div>
@@ -93,8 +97,8 @@
 </div>
 {% if not ofertas %}<p>Aún no hay ofertas con comisión. Vuelve pronto.</p>{% endif %}
 <div class="paginacion">
-{% if pagina > 1 %}<a href="{{ url_for('marketplace.catalogo_promotor', pagina=pagina-1, categoria=categoria, rubro=rubro) }}">« Anterior</a>{% endif %}
-{% if hay_mas %}<a href="{{ url_for('marketplace.catalogo_promotor', pagina=pagina+1, categoria=categoria, rubro=rubro) }}">Siguiente »</a>{% endif %}
+{% if pagina > 1 %}<a href="{{ url_for('marketplace.catalogo_promotor', pagina=pagina-1, categoria=categoria, rubro=rubro, q=busqueda) }}">« Anterior</a>{% endif %}
+{% if hay_mas %}<a href="{{ url_for('marketplace.catalogo_promotor', pagina=pagina+1, categoria=categoria, rubro=rubro, q=busqueda) }}">Siguiente »</a>{% endif %}
 </div>
 </section></main>
 <script>
@@ -116,7 +120,7 @@
       var btn = alta.querySelector('button[type="submit"]');
       btn.disabled = true;
       post('/api/catalogo/promotor',
-        {nombre: alta.nombre.value.trim(), telefono: alta.telefono.value.trim()},
+        {nombre: alta.nombre.value.trim(), telefono: alta.telefono.value.trim(), pin: alta.pin.value},
         function () { window.location.reload(); },
         function (msg) { err.textContent = msg; btn.disabled = false; });
     });
@@ -128,7 +132,7 @@
     return new Promise(function (res, rej) {
       post('/api/catalogo/enlace', {producto_id: parseInt(fila.getAttribute('data-producto'), 10), token: token},
         function (j) { fila.setAttribute('data-enlace', j.url); btn.disabled = false; res(j.url); },
-        function (msg) { btn.disabled = false; btn.textContent = msg; rej(new Error(msg)); });
+        function (msg) { btn.disabled = false; fila.querySelector(".js-estado").textContent = msg; rej(new Error(msg)); });
     });
   }
   document.querySelector('section.publication.catalogo').addEventListener('click', function (ev) {
@@ -136,7 +140,13 @@
     if (cp) {
       var fila = cp.closest('.js-acciones');
       cAsegurar(fila, cp).then(function (url) {
-        function listo() { cp.textContent = 'Copiado'; }
+        function listo() { fila.querySelector('.js-estado').textContent = 'Enlace copiado'; }
+        if (navigator.share) {
+          navigator.share({url: url}).catch(function (error) {
+            if (error.name !== 'AbortError') alterno();
+          });
+          return;
+        }
         function alterno() {
           var ta = document.createElement('textarea');
           ta.value = url;
@@ -152,15 +162,20 @@
       }, function () {});
       return;
     }
-    var sh = ev.target.closest('.js-compartir');
-    if (sh) {
-      var fila = sh.closest('.js-acciones');
-      cAsegurar(fila, sh).then(function () {
-        window.open('https://admin.tuc-tuc.co/vendedor?oferta='
-          + encodeURIComponent(fila.getAttribute('data-producto'))
-          + '&t=' + encodeURIComponent(token), '_blank', 'noopener');
-      }, function () {});
-      return;
+    var tomar = ev.target.closest('.js-tomar');
+    if (tomar) {
+      var fila = tomar.closest('.js-acciones');
+      var volver = new URL(location.href);
+      var q = document.getElementById('cbusq').value.trim();
+      if (q !== (volver.searchParams.get('q') || '')) {
+        if (q) volver.searchParams.set('q', q);
+        else volver.searchParams.delete('q');
+        volver.searchParams.delete('pagina');
+      }
+      var tablero = new URL('https://admin.tuc-tuc.co/vendedor');
+      tablero.searchParams.set('oferta', fila.getAttribute('data-producto'));
+      tablero.searchParams.set('volver', volver.pathname + volver.search);
+      window.open(tablero.href, '_blank', 'noopener');
     }
   });
   /* Dropdown con fotos + tarjetas en vivo */
@@ -197,6 +212,9 @@
     a.setAttribute('role', 'option');
     a.setAttribute('aria-selected', 'false');
     var u = new URL(cform.action, window.location.href);
+    var filtros = cScope();
+    if (filtros.categoria) u.searchParams.set('categoria', filtros.categoria);
+    if (filtros.rubro) u.searchParams.set('rubro', filtros.rubro);
     u.searchParams.set('q', item.nombre);
     a.href = u.href;
     var th = document.createElement('span');
@@ -276,6 +294,7 @@
       if (!r.ok) return;
       var doc = new DOMParser().parseFromString(await r.text(), 'text/html');
       var g = doc.querySelector('.catalogo .grid');
+      if (q !== cinput.value.trim()) return;
       if (g) cgrid.replaceWith(g);
       cgrid = document.querySelector('.catalogo .grid');
       var p = doc.querySelector('.catalogo .paginacion');

@@ -65,6 +65,11 @@ def _crear_tablas():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_conexiones_origen ON conexiones_via(origen_lat, origen_lon)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_conexiones_destino ON conexiones_via(destino_lat, destino_lon)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_intersecciones_latlon ON intersecciones_cali(lat, lon)")
+        try:
+            sembrar_params_sede(conn)
+        except Exception as e:
+            print(f"[vial] sembrar sede fallo: {e}")
+            conn.rollback()
         conn.commit()
 
 
@@ -498,3 +503,68 @@ def calcular_tarifa(conn, tipo_servicio, distancia_km=None, horas=None,
             },
         }
     raise ValueError("Tipo de servicio invalido.")
+
+
+SEDE_LAT = "tuctuc_sede_lat"
+SEDE_LON = "tuctuc_sede_lon"
+SEDE_DIR = "tuctuc_sede_direccion"
+
+
+def sembrar_params_sede(conn):
+    """Crea los params de la sede solo si faltan (no pisa valores)."""
+    for nombre, tipo in ((SEDE_LAT, "numerico"), (SEDE_LON, "numerico"), (SEDE_DIR, "texto")):
+        conn.execute("""
+            INSERT INTO parametros_sistema (nombre, tipo)
+            VALUES (%s, %s) ON CONFLICT (nombre) DO NOTHING
+        """, (nombre, tipo))
+
+
+def geocode_direccion(direccion):
+    """Direccion -> (lat, lon) via Nominatim OSM (gratis, sin clave)."""
+    import re as _re
+    texto = (direccion or "").strip()
+    if not texto:
+        return None
+    try:
+        resp = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": texto, "format": "json", "limit": 1, "countrycodes": "co"},
+            headers={"User-Agent": "TucTucV2/2.0 (tarifador entregas)"},
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        if not data:
+            return None
+        lat, lon = float(data[0]["lat"]), float(data[0]["lon"])
+        if abs(lat) > 90 or abs(lon) > 180:
+            return None
+        return (lat, lon)
+    except Exception as e:
+        print(f"[vial] geocode fallo: {e}")
+        return None
+
+
+def coords_desde_texto(texto):
+    """Extrae (lat, lon) de un link de Maps o un par 'lat,lon'."""
+    import re as _re
+    t = (texto or "").strip()
+    if not t:
+        return None
+    pats = [
+        r"!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)",
+        r"@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)",
+        r"[?&](?:q|ll)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)",
+        r"^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$",
+    ]
+    for p in pats:
+        m = _re.search(p, t)
+        if m:
+            try:
+                lat, lon = float(m.group(1)), float(m.group(2))
+            except ValueError:
+                continue
+            if abs(lat) <= 90 and abs(lon) <= 180:
+                return (lat, lon)
+    return None

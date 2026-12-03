@@ -587,6 +587,69 @@ def admin_parametros():
     return render_template('admin_parametros.html')
 
 
+@bp.route('/api/parametro/<nombre>', methods=['GET', 'POST'])
+@admin_required
+def api_parametro(nombre):
+    """GET: valor de un parametro / POST {"valor": x}: lo crea o actualiza (port V1)."""
+    import re as _re
+    if not _re.fullmatch(r"[A-Za-z0-9_]{1,100}", nombre or ""):
+        return jsonify(ok=False, error="Nombre invalido.", valor=None), 400
+    try:
+        with get_db_connection() as conn:
+            if request.method == 'GET':
+                row = conn.execute("""
+                    SELECT valor_numerico, valor_texto, valor_booleano, tipo
+                    FROM parametros_sistema WHERE nombre = %s
+                """, (nombre,)).fetchone()
+                if not row:
+                    return jsonify(ok=False, error="Parametro no encontrado.", valor=None), 404
+                valor = (row["valor_numerico"] if row["tipo"] == "numerico"
+                         else row["valor_texto"] if row["tipo"] == "texto"
+                         else row["valor_booleano"] if row["tipo"] == "booleano" else None)
+                return jsonify(ok=True, valor=valor, tipo=row["tipo"])
+            data = request.get_json(silent=True) or {}
+            valor = data.get("valor")
+            if valor is None:
+                return jsonify(ok=False, error="Valor no proporcionado."), 400
+            row = conn.execute("SELECT tipo FROM parametros_sistema WHERE nombre = %s",
+                               (nombre,)).fetchone()
+            if not row:
+                if isinstance(valor, bool) or str(valor).lower() in ("true", "false"):
+                    tipo, col, val = "booleano", "valor_booleano", str(valor).lower() == "true"
+                elif ":" in str(valor):
+                    tipo, col, val = "texto", "valor_texto", str(valor)
+                else:
+                    try:
+                        val = float(valor)
+                        tipo, col = "numerico", "valor_numerico"
+                    except (ValueError, TypeError):
+                        tipo, col, val = "texto", "valor_texto", str(valor)
+                conn.execute(f"INSERT INTO parametros_sistema (nombre, tipo, {col}) VALUES (%s, %s, %s)",
+                             (nombre, tipo, val))
+                conn.commit()
+                return jsonify(ok=True, message="Parametro creado.")
+            tipo = row["tipo"]
+            if isinstance(valor, bool) and tipo != "booleano":
+                tipo, val = "booleano", valor
+                conn.execute("UPDATE parametros_sistema SET tipo = 'booleano', valor_booleano = %s"
+                             " WHERE nombre = %s", (val, nombre))
+            elif tipo == "numerico":
+                conn.execute("UPDATE parametros_sistema SET valor_numerico = %s WHERE nombre = %s",
+                             (float(valor), nombre))
+            elif tipo == "texto":
+                conn.execute("UPDATE parametros_sistema SET valor_texto = %s WHERE nombre = %s",
+                             (str(valor), nombre))
+            else:
+                val = valor if isinstance(valor, bool) else str(valor).lower() == "true"
+                conn.execute("UPDATE parametros_sistema SET valor_booleano = %s WHERE nombre = %s",
+                             (val, nombre))
+            conn.commit()
+            return jsonify(ok=True, message="Parametro actualizado.")
+    except Exception as e:
+        print(f"[core] api_parametro {nombre}: {e}")
+        return jsonify(ok=False, error=str(e), valor=None), 500
+
+
 @bp.route('/admin/mantenimiento')
 @admin_required
 def admin_mantenimiento():

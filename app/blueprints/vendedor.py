@@ -1616,6 +1616,7 @@ def _asegurar_temporal2_impl(conn):
     conn.execute("ALTER TABLE pedido_vendedor_temporal"
                  " ADD COLUMN IF NOT EXISTS solicitud_en TIMESTAMP")
     conn.execute("ALTER TABLE pedido_vendedor_temporal_linea ADD COLUMN IF NOT EXISTS pagado_en TIMESTAMPTZ")
+    conn.execute("ALTER TABLE pedido_vendedor_temporal_linea ADD COLUMN IF NOT EXISTS para_mi BOOLEAN NOT NULL DEFAULT FALSE")
     conn.commit()
 
 
@@ -1798,7 +1799,7 @@ def api_temporal_agregar():
         misma = conn.execute(
             """SELECT * FROM pedido_vendedor_temporal_linea
                 WHERE pedido_id=%s AND producto_id=%s AND negocio_id=%s
-                  AND contacto_id IS NULL LIMIT 1""",
+                  AND contacto_id IS NULL AND NOT para_mi LIMIT 1""",
             (ped['id'], producto_id, ficha['negocio_id'])).fetchone()
         if misma:
             conn.execute(
@@ -1873,6 +1874,9 @@ def api_temporal_contacto(linea_id):
     datos = request.get_json() or {}
     contacto_id = datos.get('contacto_id')
     nuevo = datos.get('nuevo')
+    para_mi = datos.get('para_mi', False)
+    if not isinstance(para_mi, bool) or (para_mi and (contacto_id or nuevo is not None)):
+        return jsonify(ok=False, error='Selecciona un solo destinatario.'), 400
     try:
         contacto_id = int(contacto_id) if contacto_id else None
     except (TypeError, ValueError):
@@ -1910,11 +1914,13 @@ def api_temporal_contacto(linea_id):
             nombre, telefono = c['nombre'], c['telefono']
         conn.execute(
             """UPDATE pedido_vendedor_temporal_linea
-                  SET contacto_id=%s, contacto_nombre=%s, contacto_telefono=%s,
-                      pagado=CASE WHEN contacto_id IS NOT DISTINCT FROM %s THEN pagado ELSE FALSE END,
-                      pagado_en=CASE WHEN contacto_id IS NOT DISTINCT FROM %s THEN pagado_en END
+                  SET contacto_id=%s, contacto_nombre=%s, contacto_telefono=%s, para_mi=%s,
+                      pagado=CASE WHEN contacto_id IS NOT DISTINCT FROM %s AND para_mi=%s
+                                  THEN pagado ELSE FALSE END,
+                      pagado_en=CASE WHEN contacto_id IS NOT DISTINCT FROM %s AND para_mi=%s
+                                     THEN pagado_en END
                 WHERE id=%s""",
-            (contacto_id, nombre, telefono, contacto_id, contacto_id, linea_id))
+            (contacto_id, nombre, telefono, para_mi, contacto_id, para_mi, contacto_id, para_mi, linea_id))
         conn.commit()
         return jsonify({'ok': True})
     except Exception as e:
@@ -2539,8 +2545,7 @@ body{font-family:Inter,Arial,sans-serif}
       <button onclick="copiarEnlaceOferta(this)" class="bg-gray-100 text-gray-700 text-sm font-bold py-2.5 px-3 rounded-xl">Copiar enlace</button>
     </div>
     <div class="flex gap-4 mt-2 text-xs">
-      {% if oferta.enlace %}<a href="https://wa.me/?text=Mira%20esta%20oferta%3A%20{{ oferta.enlace|urlencode }}" target="_blank" rel="noopener" class="text-indigo-600 underline">WhatsApp</a>
-      <a href="{{ oferta.enlace|e }}" target="_blank" rel="noopener" class="text-indigo-600 underline">Comprar para mí</a>{% endif %}
+      {% if oferta.enlace %}<a href="https://wa.me/?text=Mira%20esta%20oferta%3A%20{{ oferta.enlace|urlencode }}" target="_blank" rel="noopener" class="text-indigo-600 underline">WhatsApp</a>{% endif %}
       <a id="oferta-captura" href="/vendedor/captura-ventas/{{ oferta.negocio_id }}" class="text-indigo-600 underline">Capturar venta</a>
     </div>
   </div>
@@ -3377,9 +3382,30 @@ function tvNuevoContacto(linea) {
   };
   dialog.showModal();
 }
-function tvInputContacto(l,contacts){var w=document.createElement('div');w.className='relative flex-1 min-w-[140px]';var inp=document.createElement('input');inp.className='text-xs border border-gray-200 rounded-lg px-2 py-1 w-full';inp.placeholder='Asignar contacto…';inp.autocomplete='off';inp.value=l.contacto_nombre||'';var box=document.createElement('div');box.className='hidden absolute z-20 left-0 right-0 bg-white border border-gray-200 rounded-lg shadow-lg mt-1 max-h-40 overflow-auto';box.setAttribute('role','listbox');w.appendChild(inp);w.appendChild(box);var items=[],sel=-1,timer=null;function norm(s){return (s||'').toLowerCase()}function filtrar(){var q=norm(inp.value.trim());box.replaceChildren();items=[];sel=-1;if(q.length<2){box.classList.add('hidden');return}var res=contacts.filter(function(c){return norm(c.nombre).indexOf(q)>=0||norm(c.telefono).indexOf(q)>=0}).slice(0,8);if(!res.length){var v=document.createElement('div');v.className='text-xs text-gray-400 px-2 py-1.5';v.textContent='Sin coincidencias';box.appendChild(v);box.classList.remove('hidden');return}res.forEach(function(c,i){var d=document.createElement('div');d.className='text-xs px-2 py-1.5 cursor-pointer';d.setAttribute('role','option');d.textContent=(c.nombre||'')+(c.telefono?' · '+c.telefono:'');d.onmouseenter=function(){pintar(i)};d.onmousedown=function(e){e.preventDefault();elegir(i)};box.appendChild(d);items.push({el:d,c:c})});box.classList.remove('hidden')}function pintar(i){sel=i;items.forEach(function(it,j){it.el.style.background=j===i?'#e3edda':''})}function elegir(i){if(i<0||i>=items.length)return;var c=items[i].c;inp.value=c.nombre||'';box.classList.add('hidden');tvContacto(l.id,c.id)}inp.addEventListener('input',function(){clearTimeout(timer);timer=setTimeout(filtrar,280)});inp.addEventListener('focus',function(){if(inp.value.trim().length>=2)filtrar()});inp.addEventListener('blur',function(){setTimeout(function(){box.classList.add('hidden');if(!inp.value.trim()){if(l.contacto_id)tvContacto(l.id,null)}else if(!l.contacto_id||inp.value.trim()!==l.contacto_nombre)inp.value=l.contacto_nombre||''},150)});inp.addEventListener('keydown',function(e){if(box.classList.contains('hidden'))return;if(e.key==='ArrowDown'){e.preventDefault();pintar(items.length?((sel+1)%items.length):-1)}else if(e.key==='ArrowUp'){e.preventDefault();pintar(items.length?((sel-1+items.length)%items.length):-1)}else if(e.key==='Enter'){e.preventDefault();elegir(sel)}else if(e.key==='Escape'){box.classList.add('hidden');inp.blur()}});return w}
+function tvInputContacto(l,contacts){var w=document.createElement('div');w.className='relative flex-1 min-w-[140px]';var inp=document.createElement('input');inp.className='text-xs border border-gray-200 rounded-lg px-2 py-1 w-full';inp.placeholder=l.para_mi?'Cambiar a un contacto…':'Asignar contacto…';inp.autocomplete='off';inp.value=l.contacto_nombre||'';var box=document.createElement('div');box.className='hidden absolute z-20 left-0 right-0 bg-white border border-gray-200 rounded-lg shadow-lg mt-1 max-h-40 overflow-auto';box.setAttribute('role','listbox');w.appendChild(inp);w.appendChild(box);var items=[],sel=-1,timer=null;function norm(s){return (s||'').toLowerCase()}function filtrar(){var q=norm(inp.value.trim());box.replaceChildren();items=[];sel=-1;if(q.length<2){box.classList.add('hidden');return}var res=contacts.filter(function(c){return norm(c.nombre).indexOf(q)>=0||norm(c.telefono).indexOf(q)>=0}).slice(0,8);if(!res.length){var v=document.createElement('div');v.className='text-xs text-gray-400 px-2 py-1.5';v.textContent='Sin coincidencias';box.appendChild(v);box.classList.remove('hidden');return}res.forEach(function(c,i){var d=document.createElement('div');d.className='text-xs px-2 py-1.5 cursor-pointer';d.setAttribute('role','option');d.textContent=(c.nombre||'')+(c.telefono?' · '+c.telefono:'');d.onmouseenter=function(){pintar(i)};d.onmousedown=function(e){e.preventDefault();elegir(i)};box.appendChild(d);items.push({el:d,c:c})});box.classList.remove('hidden')}function pintar(i){sel=i;items.forEach(function(it,j){it.el.style.background=j===i?'#e3edda':''})}function elegir(i){if(i<0||i>=items.length)return;var c=items[i].c;inp.value=c.nombre||'';box.classList.add('hidden');tvContacto(l.id,c.id)}inp.addEventListener('input',function(){clearTimeout(timer);timer=setTimeout(filtrar,280)});inp.addEventListener('focus',function(){if(inp.value.trim().length>=2)filtrar()});inp.addEventListener('blur',function(){setTimeout(function(){box.classList.add('hidden');if(!inp.value.trim()){if(l.contacto_id)tvContacto(l.id,null)}else if(!l.contacto_id||inp.value.trim()!==l.contacto_nombre)inp.value=l.contacto_nombre||''},150)});inp.addEventListener('keydown',function(e){if(box.classList.contains('hidden'))return;if(e.key==='ArrowDown'){e.preventDefault();pintar(items.length?((sel+1)%items.length):-1)}else if(e.key==='ArrowUp'){e.preventDefault();pintar(items.length?((sel-1+items.length)%items.length):-1)}else if(e.key==='Enter'){e.preventDefault();elegir(sel)}else if(e.key==='Escape'){box.classList.add('hidden');inp.blur()}});return w}
+function tvParaMi(linea) {
+  var boton = document.createElement('button');
+  boton.type = 'button';
+  boton.className = linea.para_mi
+    ? 'text-xs font-semibold rounded-full bg-indigo-100 text-indigo-800 px-2 py-1'
+    : 'text-xs text-indigo-700 underline';
+  boton.textContent = linea.para_mi ? 'Para mí' : 'Comprar para mí';
+  boton.setAttribute('aria-pressed', String(linea.para_mi));
+  if (linea.para_mi) boton.title = 'Quitar destino personal';
+  boton.onclick = async function () {
+    boton.disabled = true;
+    try {
+      await tvApi('/api/vendedor/temporal/linea/' + linea.id + '/contacto', {para_mi: !linea.para_mi});
+      await tvCargar();
+    } catch (e) {
+      alert(e.message);
+      boton.disabled = false;
+    }
+  };
+  return boton;
+}
 function tvBtnMarca(l,campo,txt){var b=document.createElement('button');var on=!!l[campo];b.className='text-xs font-bold px-2 py-1 rounded-full '+(on?'text-white':'bg-gray-100 text-gray-500');if(on)b.style.background='#2e7d32';b.textContent=txt;b.onclick=function(){var p={};p[campo]=!on;tvApi('/api/vendedor/temporal/linea/'+l.id+'/marca',p).then(tvCargar).catch(function(e){alert(e.message)})};return b}
-async function tvPintar(p){_tvPedido=p;var box=document.getElementById('pedido-lineas');box.replaceChildren();var it=(p&&p.lineas)||[];var n=0,gan=0;it.forEach(function(l){n+=parseFloat(l.cantidad)||0;gan+=(parseFloat(l.ganas)||0)*(parseFloat(l.cantidad)||0)});document.getElementById('pedido-n').textContent=n;var contacts=it.length?await tvContactos():[];if(_tvPedido!==p)return;it.forEach(function(l){var r=document.createElement('div');r.className='border border-gray-100 rounded-xl p-2 space-y-1';var top=document.createElement('div');top.className='flex items-center gap-2 text-sm';var nm=document.createElement('span');nm.className='flex-1 font-bold text-gray-800';nm.textContent=l.nombre;var menos=document.createElement('button');menos.className='bg-gray-100 rounded-full w-7 h-7 font-bold';menos.textContent='-';menos.onclick=function(){var v=(parseFloat(l.cantidad)||0)-1;if(v<=0){tvApi('/api/vendedor/temporal/linea/'+l.id+'/eliminar',{}).then(tvCargar).catch(function(e){alert(e.message)})}else{tvApi('/api/vendedor/temporal/linea/'+l.id+'/cantidad',{cantidad:v}).then(tvCargar).catch(function(e){alert(e.message)})}};var ct=document.createElement('span');ct.className='w-8 text-center font-bold';ct.textContent=l.cantidad;var mas=document.createElement('button');mas.className='bg-gray-100 rounded-full w-7 h-7 font-bold';mas.textContent='+';mas.onclick=function(){tvApi('/api/vendedor/temporal/linea/'+l.id+'/cantidad',{cantidad:(parseFloat(l.cantidad)||0)+1}).then(tvCargar).catch(function(e){alert(e.message)})};var sub=document.createElement('span');sub.className='font-bold';sub.textContent=fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0));top.appendChild(nm);top.appendChild(menos);top.appendChild(ct);top.appendChild(mas);top.appendChild(sub);r.appendChild(top);var row2=document.createElement('div');row2.className='flex items-center gap-2 flex-wrap';row2.appendChild(tvInputContacto(l,contacts));var nuevo=document.createElement('button');nuevo.type='button';nuevo.className='text-xs underline';nuevo.textContent='Nuevo contacto';nuevo.onclick=function(){tvNuevoContacto(l)};row2.appendChild(nuevo);row2.appendChild(tvBtnMarca(l,'entregado','Entregado'));row2.appendChild(tvBtnMarca(l,'pagado','Pagó'));var del=document.createElement('button');del.className='text-xs text-gray-400 underline ml-auto';del.textContent='Quitar';del.onclick=function(){tvApi('/api/vendedor/temporal/linea/'+l.id+'/eliminar',{}).then(tvCargar).catch(function(e){alert(e.message)})};row2.appendChild(del);r.appendChild(row2);box.appendChild(r)});document.getElementById('pedido-vacio').style.display=it.length?'none':'';document.getElementById('pedido-totales').classList.toggle('hidden',!it.length);if(it.length){var subtotales=document.getElementById('pedido-subtotales');subtotales.replaceChildren();(p.subtotales||[]).forEach(function(g){var fila=document.createElement('p');fila.textContent=g.nombre+' · '+fmtCop(g.subtotal)+' · Envío por confirmar';subtotales.appendChild(fila)});document.getElementById('pedido-total').textContent=fmtCop(p.total||0);document.getElementById('pedido-ganas').textContent=fmtCop(gan)}}
+async function tvPintar(p){_tvPedido=p;var box=document.getElementById('pedido-lineas');box.replaceChildren();var it=(p&&p.lineas)||[];var n=0,gan=0;it.forEach(function(l){n+=parseFloat(l.cantidad)||0;gan+=(parseFloat(l.ganas)||0)*(parseFloat(l.cantidad)||0)});document.getElementById('pedido-n').textContent=n;var contacts=it.length?await tvContactos():[];if(_tvPedido!==p)return;it.forEach(function(l){var r=document.createElement('div');r.className='border border-gray-100 rounded-xl p-2 space-y-1';var top=document.createElement('div');top.className='flex items-center gap-2 text-sm';var nm=document.createElement('span');nm.className='flex-1 font-bold text-gray-800';nm.textContent=l.nombre;var menos=document.createElement('button');menos.className='bg-gray-100 rounded-full w-7 h-7 font-bold';menos.textContent='-';menos.onclick=function(){var v=(parseFloat(l.cantidad)||0)-1;if(v<=0){tvApi('/api/vendedor/temporal/linea/'+l.id+'/eliminar',{}).then(tvCargar).catch(function(e){alert(e.message)})}else{tvApi('/api/vendedor/temporal/linea/'+l.id+'/cantidad',{cantidad:v}).then(tvCargar).catch(function(e){alert(e.message)})}};var ct=document.createElement('span');ct.className='w-8 text-center font-bold';ct.textContent=l.cantidad;var mas=document.createElement('button');mas.className='bg-gray-100 rounded-full w-7 h-7 font-bold';mas.textContent='+';mas.onclick=function(){tvApi('/api/vendedor/temporal/linea/'+l.id+'/cantidad',{cantidad:(parseFloat(l.cantidad)||0)+1}).then(tvCargar).catch(function(e){alert(e.message)})};var sub=document.createElement('span');sub.className='font-bold';sub.textContent=fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0));top.appendChild(nm);top.appendChild(menos);top.appendChild(ct);top.appendChild(mas);top.appendChild(sub);r.appendChild(top);var row2=document.createElement('div');row2.className='flex items-center gap-2 flex-wrap';row2.appendChild(tvInputContacto(l,contacts));var nuevo=document.createElement('button');nuevo.type='button';nuevo.className='text-xs underline';nuevo.textContent='Nuevo contacto';nuevo.onclick=function(){tvNuevoContacto(l)};row2.appendChild(nuevo);row2.appendChild(tvParaMi(l));row2.appendChild(tvBtnMarca(l,'entregado','Entregado'));if(l.contacto_id)row2.appendChild(tvBtnMarca(l,'pagado','Pagó'));var del=document.createElement('button');del.className='text-xs text-gray-400 underline ml-auto';del.textContent='Quitar';del.onclick=function(){tvApi('/api/vendedor/temporal/linea/'+l.id+'/eliminar',{}).then(tvCargar).catch(function(e){alert(e.message)})};row2.appendChild(del);r.appendChild(row2);box.appendChild(r)});document.getElementById('pedido-vacio').style.display=it.length?'none':'';document.getElementById('pedido-totales').classList.toggle('hidden',!it.length);if(it.length){var subtotales=document.getElementById('pedido-subtotales');subtotales.replaceChildren();(p.subtotales||[]).forEach(function(g){var fila=document.createElement('p');fila.textContent=g.nombre+' · '+fmtCop(g.subtotal)+' · Envío por confirmar';subtotales.appendChild(fila)});document.getElementById('pedido-total').textContent=fmtCop(p.total||0);document.getElementById('pedido-ganas').textContent=fmtCop(gan)}}
 async function tvCargar(){try{var d=await tvApi('/api/vendedor/temporal/actual');await tvPintar(d.pedido)}catch(e){await tvPintar(null)}}
 async function tvContacto(id,v){try{await tvApi('/api/vendedor/temporal/linea/'+id+'/contacto',{contacto_id:v||null});await tvCargar()}catch(e){alert(e.message)}}
 async function tvVaciar(){if(!_tvPedido)return;try{await tvApi('/api/vendedor/temporal/'+_tvPedido.id+'/vaciar',{});await tvCargar()}catch(e){alert(e.message)}}
@@ -3419,7 +3445,7 @@ function tvPlazos(pedido, nodo) {
   }
   if (limites.motivo !== 'reactivado') plazo('Despacho hasta ', limites.despacho_hasta, limites.horas_despacho);
 }
-async function tvDetalle(id,box){try{var d=await tvApi('/api/vendedor/temporal/'+id);box.replaceChildren();box.classList.remove('hidden');(d.pedido.lineas||[]).forEach(function(l){var p=document.createElement('p');p.className='text-xs text-gray-600';p.textContent=(parseFloat(l.cantidad)||0)+' × '+l.nombre+' = '+fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0))+(l.contacto_nombre?(' → '+l.contacto_nombre):'')+((l.entregado||l.pagado)?(' ['+(l.entregado?'entregado':'')+(l.entregado&&l.pagado?'/':'')+(l.pagado?'pagó':'')+']'):'');if (l.pagado_en) p.append(' · ' + fmtFechaHora(l.pagado_en));box.appendChild(p);
+async function tvDetalle(id,box){try{var d=await tvApi('/api/vendedor/temporal/'+id);box.replaceChildren();box.classList.remove('hidden');(d.pedido.lineas||[]).forEach(function(l){var p=document.createElement('p');p.className='text-xs text-gray-600';p.textContent=(parseFloat(l.cantidad)||0)+' × '+l.nombre+' = '+fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0))+(l.para_mi?' → Para mí':(l.contacto_nombre?' → '+l.contacto_nombre:''))+((l.entregado||l.pagado)?(' ['+(l.entregado?'entregado':'')+(l.entregado&&l.pagado?'/':'')+(l.pagado?'pagó':'')+']'):'');if (l.pagado_en) p.append(' · ' + fmtFechaHora(l.pagado_en));box.appendChild(p);
 if (l.contacto_id && d.pedido.estado !== 'anulado') {
   var pago = document.createElement('button');
   pago.type = 'button';

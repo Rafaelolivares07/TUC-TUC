@@ -87,7 +87,6 @@
 <div class="row js-acciones" data-producto="{{ o.oferta_id }}" data-enlace="{{ o.mi_enlace }}">
 <button class="btn dark js-copiar-enlace" type="button">Compartir</button>
 <button class="btn clear js-tomar" type="button">Tomar pedido</button>
-<button class="btn clear js-comprar" type="button">Comprar para mí</button>
 <p class="error js-estado" role="status"></p>
 </div>
 {% else %}
@@ -176,14 +175,7 @@
       var tablero = new URL('https://admin.tuc-tuc.co/vendedor');
       tablero.searchParams.set('oferta', fila.getAttribute('data-producto'));
       tablero.searchParams.set('volver', volver.pathname + volver.search);
-      location.assign(tablero);
-      return;
-    }
-    var comprar = ev.target.closest('.js-comprar');
-    if (comprar) {
-      cAsegurar(comprar.closest('.js-acciones'), comprar).then(function (url) {
-        location.assign(url);
-      }, function () {});
+      window.open(tablero.href, '_blank', 'noopener');
     }
   });
   /* Dropdown con fotos + tarjetas en vivo */

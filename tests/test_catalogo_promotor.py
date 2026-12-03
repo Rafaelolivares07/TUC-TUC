@@ -297,7 +297,7 @@ class CatalogoTest(unittest.TestCase):
         self.assertIn("Quiero vender", html)
         self.assertNotIn("Mi enlace", html)
 
-    def test_tarjeta_tiene_tres_acciones_con_o_sin_enlace(self):
+    def test_tarjeta_comparte_y_abre_tablero_sin_reemplazar_catalogo(self):
         for codigo in (None, "H" * 24):
             conn = Registro()
             conn.ofertas = [_oferta_row()]
@@ -307,7 +307,10 @@ class CatalogoTest(unittest.TestCase):
             html = r.get_data(as_text=True)
             self.assertIn(">Compartir<", html)
             self.assertIn(">Tomar pedido<", html)
-            self.assertIn(">Comprar para mí<", html)
+            self.assertNotIn(">Comprar para mí<", html)
+            self.assertIn("window.open(tablero.href, '_blank', 'noopener')", html)
+            self.assertIn("navigator.share({url: url})", html)
+            self.assertIn("navigator.clipboard.writeText(url)", html)
             self.assertIn("tablero.searchParams.set('volver'", html)
             self.assertNotIn("encodeURIComponent(token)", html)
 
@@ -593,6 +596,28 @@ class PedidoPromotorTest(unittest.TestCase):
             comision = conn.execute("SELECT promotor_cop FROM marketplace_comisiones_pedido").fetchone()
             self.assertEqual(comision["promotor_cop"], 3520)
         self.verificar_liquidacion(a.json["pedidos"][0])
+
+    def test_compra_personal_convive_con_otro_destinatario(self):
+        cliente = self.cliente()
+        agregar = "/api/vendedor/temporal/agregar"
+        pedido = cliente.post(agregar, json={"producto_id": 5}).json["pedido"]
+        linea = "/api/vendedor/temporal/linea/" + str(pedido["lineas"][0]["id"])
+        self.assertEqual(cliente.post(linea + "/contacto", json={"para_mi": True}).status_code, 200)
+        pedido = cliente.post(agregar, json={"producto_id": 5}).json["pedido"]
+        propia, otra = pedido["lineas"]
+        self.assertEqual(propia["cantidad"], 1)
+        self.assertTrue(propia["para_mi"])
+        self.assertFalse(otra["para_mi"])
+        self.assertEqual(otra["cantidad"], 1)
+        destino = "/api/vendedor/temporal/linea/" + str(otra["id"]) + "/contacto"
+        self.assertEqual(cliente.post(destino, json={"nuevo": {
+            "nombre": "Otro cliente", "telefono": "3100000010"}}).status_code, 200)
+        url = "/api/vendedor/temporal/" + str(pedido["id"])
+        self.assertEqual(cliente.post(url + "/confirmar", json={}).status_code, 200)
+        propia, otra = cliente.get(url).json["pedido"]["lineas"]
+        self.assertTrue(propia["para_mi"])
+        self.assertIsNone(propia["contacto_id"])
+        self.assertEqual(otra["contacto_nombre"], "Otro cliente")
 
     def verificar_liquidacion(self, pedido):
         with self.conectar() as conn:

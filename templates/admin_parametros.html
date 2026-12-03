@@ -1462,6 +1462,96 @@
                 </div>
             </div>
 
+
+            <!-- Sección 12: Marketplace -->
+            <div class="accordion-section">
+                <div class="accordion-header" onclick="toggleAccordion(this)">
+                    <div>
+                        <h3 class="text-lg font-semibold text-gray-800">🏪 Marketplace</h3>
+                        <p class="text-sm text-gray-500 mt-1">Comisión mínima, reparto y mínimos logísticos</p>
+                    </div>
+                    <svg class="accordion-icon" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="9 18 15 12 9 6"></polyline>
+                    </svg>
+                </div>
+                <div class="accordion-content">
+                    <div class="p-6 bg-white">
+                        <div class="mb-6 p-4 bg-amber-50 rounded-lg border border-amber-100">
+                            <h4 class="font-semibold text-gray-800 mb-3">COMISIÓN Y REPARTO</h4>
+                            <div class="space-y-2 mb-3">
+                                <div class="flex items-center justify-between">
+                                    <label class="text-sm font-medium text-gray-700">Comisión mínima</label>
+                                    <div class="flex items-center gap-1">
+                                        <input type="number" id="comision_minima_pct" class="px-3 py-1.5 border border-gray-300 rounded-lg w-20 text-right text-sm" value="10" min="0" max="100" step="0.5">
+                                        <span class="text-gray-600 text-sm">%</span>
+                                    </div>
+                                </div>
+                                <div class="flex items-center justify-between">
+                                    <label class="text-sm font-medium text-gray-700">Parte del promotor</label>
+                                    <div class="flex items-center gap-1">
+                                        <input type="number" id="parte_promotor_pct" class="px-3 py-1.5 border border-gray-300 rounded-lg w-20 text-right text-sm" value="80" min="0" max="100" step="0.5">
+                                        <span class="text-gray-600 text-sm">%</span>
+                                    </div>
+                                </div>
+                                <div class="flex items-center justify-between">
+                                    <label class="text-sm font-medium text-gray-700">Margen mínimo por entrega</label>
+                                    <div class="flex items-center gap-1">
+                                        <span class="text-gray-600 text-sm">$</span>
+                                        <input type="number" id="margen_minimo_entrega" class="px-3 py-1.5 border border-gray-300 rounded-lg w-28 text-right text-sm" placeholder="...">
+                                    </div>
+                                </div>
+                                <div class="flex items-center justify-between">
+                                    <label class="text-sm font-medium text-gray-700">Despacho mínimo Tuc-Tuc → promotor</label>
+                                    <div class="flex items-center gap-1">
+                                        <span class="text-gray-600 text-sm">$</span>
+                                        <input type="number" id="despacho_minimo_tuctuc" class="px-3 py-1.5 border border-gray-300 rounded-lg w-28 text-right text-sm" placeholder="...">
+                                    </div>
+                                </div>
+                            </div>
+                            <div id="mensaje-marketplace" class="hidden p-3 rounded-lg text-center"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Sección 13: Sede Tuc-Tuc -->
+            <div class="accordion-section">
+                <div class="accordion-header" onclick="toggleAccordion(this)">
+                    <div>
+                        <h3 class="text-lg font-semibold text-gray-800">🏠 Sede Tuc-Tuc</h3>
+                        <p class="text-sm text-gray-500 mt-1">Centro de acopio: todo pasa por aquí</p>
+                    </div>
+                    <svg class="accordion-icon" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="9 18 15 12 9 6"></polyline>
+                    </svg>
+                </div>
+                <div class="accordion-content">
+                    <div class="p-6 bg-white">
+                        <div class="mb-6 p-4 bg-teal-50 rounded-lg border border-teal-100">
+                            <h4 class="font-semibold text-gray-800 mb-3">UBICACIÓN DE LA SEDE</h4>
+                            <div class="space-y-2 mb-3">
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">Dirección</label>
+                                    <input type="text" id="tuctuc_sede_direccion" class="px-3 py-1.5 border border-gray-300 rounded-lg w-full text-sm" placeholder="Ej: Av. Roosevelt #... Cali">
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <div class="flex items-center gap-1">
+                                        <label class="text-sm font-medium text-gray-700">Lat</label>
+                                        <input type="number" id="tuctuc_sede_lat" class="px-3 py-1.5 border border-gray-300 rounded-lg w-36 text-right text-sm" step="0.0000001" placeholder="...">
+                                    </div>
+                                    <div class="flex items-center gap-1">
+                                        <label class="text-sm font-medium text-gray-700">Lon</label>
+                                        <input type="number" id="tuctuc_sede_lon" class="px-3 py-1.5 border border-gray-300 rounded-lg w-36 text-right text-sm" step="0.0000001" placeholder="...">
+                                    </div>
+                                    <button type="button" id="btn-obtener-sede" onclick="obtenerCoordenadasSede()" class="px-4 py-1.5 bg-teal-600 text-white rounded-lg text-sm hover:bg-teal-700">📍 Obtener coordenadas</button>
+                                </div>
+                            </div>
+                            <div id="mensaje-sede" class="hidden p-3 rounded-lg text-center"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
         </div>
     </div>
 
@@ -2117,6 +2207,10 @@
             cargarAdminsChat();
             cargarParametrosTransporte();
             inicializarEventosTransporte();
+            cargarParametrosMarketplace();
+            inicializarEventosMarketplace();
+            cargarParametrosSede();
+            inicializarEventosSede();
 
             document.getElementById('frecuencia_alerta_cotizaciones').addEventListener('change', toggleDiasPeriodico);
         });
@@ -4120,6 +4214,156 @@
                 cargarCamarasEnMapa();
             }
         }
-    </script>
+    
+        // ==================== MARKETPLACE ====================
+
+        const parametrosMarketplaceIds = [
+            'comision_minima_pct',
+            'parte_promotor_pct',
+            'margen_minimo_entrega',
+            'despacho_minimo_tuctuc'
+        ];
+
+        async function cargarParametrosMarketplace() {
+            for (const id of parametrosMarketplaceIds) {
+                try {
+                    const res = await fetch(`/api/parametro/${id}`);
+                    const data = await res.json();
+                    if (data.ok && data.valor !== null) {
+                        const elemento = document.getElementById(id);
+                        if (elemento) {
+                            elemento.value = data.valor;
+                        }
+                    }
+                } catch (error) {
+                    // Parámetro no encontrado, usar valor por defecto del HTML
+                }
+            }
+        }
+
+        function inicializarEventosMarketplace() {
+            parametrosMarketplaceIds.forEach(id => {
+                const elemento = document.getElementById(id);
+                if (elemento) {
+                    elemento.addEventListener('blur', async () => {
+                        await guardarParametroMarketplace(id, elemento.value);
+                    });
+                }
+            });
+        }
+
+        async function guardarParametroMarketplace(nombre, valor) {
+            try {
+                const res = await fetch(`/api/parametro/${nombre}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ valor: valor })
+                });
+                const data = await res.json();
+                const msgDiv = document.getElementById('mensaje-marketplace');
+                if (data.ok) {
+                    msgDiv.className = 'p-3 rounded-lg text-center bg-green-100 text-green-700';
+                    msgDiv.textContent = '✅ Guardado';
+                } else {
+                    msgDiv.className = 'p-3 rounded-lg text-center bg-red-100 text-red-700';
+                    msgDiv.textContent = '❌ Error: ' + data.error;
+                }
+                msgDiv.classList.remove('hidden');
+                setTimeout(() => msgDiv.classList.add('hidden'), 3000);
+            } catch (error) {
+                console.error(`Error guardando ${nombre}:`, error);
+            }
+        }
+
+        // ==================== SEDE TUC-TUC ====================
+
+        const parametrosSedeIds = [
+            'tuctuc_sede_direccion',
+            'tuctuc_sede_lat',
+            'tuctuc_sede_lon'
+        ];
+
+        async function cargarParametrosSede() {
+            for (const id of parametrosSedeIds) {
+                try {
+                    const res = await fetch(`/api/parametro/${id}`);
+                    const data = await res.json();
+                    if (data.ok && data.valor !== null) {
+                        const elemento = document.getElementById(id);
+                        if (elemento) {
+                            elemento.value = data.valor;
+                        }
+                    }
+                } catch (error) {
+                    // Parámetro no encontrado, usar valor por defecto del HTML
+                }
+            }
+        }
+
+        function inicializarEventosSede() {
+            parametrosSedeIds.forEach(id => {
+                const elemento = document.getElementById(id);
+                if (elemento) {
+                    elemento.addEventListener('blur', async () => {
+                        await guardarParametroSede(id, elemento.value);
+                    });
+                }
+            });
+        }
+
+        async function guardarParametroSede(nombre, valor) {
+            try {
+                const res = await fetch(`/api/parametro/${nombre}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ valor: valor })
+                });
+                const data = await res.json();
+                if (!data.ok) {
+                    console.error(`Error guardando ${nombre}:`, data.error);
+                }
+            } catch (error) {
+                console.error(`Error guardando ${nombre}:`, error);
+            }
+        }
+
+        async function obtenerCoordenadasSede() {
+            const msgDiv = document.getElementById('mensaje-sede');
+            const texto = (document.getElementById('tuctuc_sede_direccion').value || '').trim();
+            if (!texto) {
+                msgDiv.className = 'p-3 rounded-lg text-center bg-red-100 text-red-700';
+                msgDiv.textContent = '❌ Escribe la dirección primero';
+                msgDiv.classList.remove('hidden');
+                setTimeout(() => msgDiv.classList.add('hidden'), 3000);
+                return;
+            }
+            try {
+                const res = await fetch('/api/vial/geocode', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ texto: texto })
+                });
+                const data = await res.json();
+                if (data.ok) {
+                    document.getElementById('tuctuc_sede_lat').value = data.lat;
+                    document.getElementById('tuctuc_sede_lon').value = data.lon;
+                    await guardarParametroSede('tuctuc_sede_direccion', texto);
+                    await guardarParametroSede('tuctuc_sede_lat', data.lat);
+                    await guardarParametroSede('tuctuc_sede_lon', data.lon);
+                    msgDiv.className = 'p-3 rounded-lg text-center bg-green-100 text-green-700';
+                    msgDiv.textContent = `✅ Sede ubicada (${data.fuente}): ${data.lat}, ${data.lon}`;
+                } else {
+                    msgDiv.className = 'p-3 rounded-lg text-center bg-red-100 text-red-700';
+                    msgDiv.textContent = '❌ Sin resultados: prueba con link de Maps o "lat,lon"';
+                }
+            } catch (error) {
+                msgDiv.className = 'p-3 rounded-lg text-center bg-red-100 text-red-700';
+                msgDiv.textContent = '❌ Error de red';
+            }
+            msgDiv.classList.remove('hidden');
+            setTimeout(() => msgDiv.classList.add('hidden'), 4000);
+        }
+
+</script>
 </body>
 </html>

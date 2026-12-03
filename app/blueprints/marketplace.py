@@ -1743,6 +1743,182 @@ def _guardar_campana(conn, ficha, condiciones, moderador):
 
 
 # ---------------------------------------------------------------------------
+# Tablero admin: pedidos de promotores (2026-12-03, orden Rafa).
+# Lee pedido_vendedor_temporal + reparto + comisiones. Solo lectura (v1):
+# ver confirmados, promotor, ganancia, flete y semaforo. Acciones logisticas
+# (despachar/recibir/agrupar/retiro) en la siguiente iteracion.
+# ---------------------------------------------------------------------------
+
+def _moderador_marketplace():
+    _host_revision()
+    from .auth import administrador_autenticado
+    moderador = administrador_autenticado()
+    if moderador is None:
+        return None
+    with get_db_connection() as conn:
+        ok = conn.execute(
+            "SELECT 1 FROM usuarios WHERE id=%s AND rol='Administrador'",
+            (moderador,)).fetchone()
+    return moderador if ok else None
+
+
+def _semaforo_despacho(total, despacho_min):
+    # Gris = minimo sin definir (param NULL). Verde = cubre el minimo (el
+    # flete se absorbe pero igual se muestra). Amarillo = bajo el minimo
+    # (ese flete se cobra).
+    if despacho_min is None:
+        return "indefinido"
+    return "verde" if total >= despacho_min else "amarillo"
+
+
+@bp.route("/admin/marketplace/pedidos")
+def pedidos_promotores():
+    if _moderador_marketplace() is None:
+        return redirect(url_for("auth.entrar", destino="revision-marketplace"))
+    return render_template("marketplace_pedidos.html")
+
+
+@bp.get("/api/admin/marketplace/pedidos")
+def api_pedidos_promotores():
+    if _moderador_marketplace() is None:
+        return jsonify(ok=False, error="sin_permiso"), 403
+    estado = (request.args.get("estado") or "todos").strip().lower()
+    if estado not in ("todos", "abierto", "confirmado", "despachado", "recibido", "anulado"):
+        return jsonify(ok=False, error="estado_invalido"), 400
+    comercial.asegurar_comisiones()
+    with get_db_connection() as conn:
+        despacho_min = comercial._leer_param_numerico(conn, comercial.PARAM_DESPACHO_MIN)
+        filas = conn.execute("""
+            SELECT p.id, p.numero, p.estado, p.confirmado_en,
+                   t.nombre AS promotor, t.telefono AS promotor_telefono,
+                   COUNT(l.id) AS n_lineas,
+                   COALESCE(SUM(l.precio * l.cantidad), 0) AS total,
+                   COALESCE(SUM(l.ganas * l.cantidad), 0) AS ganas
+              FROM pedido_vendedor_temporal p
+              JOIN terceros t ON t.id = p.vendedor_id
+              LEFT JOIN pedido_vendedor_temporal_linea l ON l.pedido_id = p.id
+             WHERE (%s = 'todos' OR p.estado = %s)
+             GROUP BY p.id, t.nombre, t.telefono
+             ORDER BY p.confirmado_en DESC NULLS LAST, p.id DESC
+             LIMIT 200
+        """, (estado, estado)).fetchall()
+        ids = [r["id"] for r in filas]
+        negocios, reparto, comisiones = {}, {}, {}
+        if ids:
+            for r in conn.execute("""
+                SELECT l.pedido_id, n.nombre
+                  FROM pedido_vendedor_temporal_linea l
+                  JOIN terceros n ON n.id = l.negocio_id
+                 WHERE l.pedido_id = ANY(%s)
+                 GROUP BY l.pedido_id, n.nombre
+                 ORDER BY n.nombre
+            """, (ids,)).fetchall():
+                negocios.setdefault(r["pedido_id"], []).append(r["nombre"])
+            for r in conn.execute("""
+                SELECT r.pedido_id, r.pedido_real_id, pr.estado,
+                       pr.total, COALESCE(pr.valor_domicilio, 0) AS flete
+                  FROM pedido_vendedor_temporal_reparto r
+                  JOIN pedidos pr ON pr.id = r.pedido_real_id
+                 WHERE r.pedido_id = ANY(%s)
+            """, (ids,)).fetchall():
+                reparto.setdefault(r["pedido_id"], []).append({
+                    "real_id": r["pedido_real_id"], "estado": r["estado"],
+                    "total": float(r["total"] or 0), "flete": float(r["flete"] or 0)})
+            for r in conn.execute("""
+                SELECT r.pedido_id, COALESCE(SUM(c.promotor_cop), 0) AS promotor_cop,
+                       COALESCE(SUM(c.tuctuc_cop), 0) AS tuctuc_cop
+                  FROM marketplace_comisiones_pedido c
+                  JOIN pedido_vendedor_temporal_reparto r ON r.pedido_real_id = c.pedido_id
+                 WHERE r.pedido_id = ANY(%s) AND COALESCE(c.anulada, FALSE) = FALSE
+                 GROUP BY r.pedido_id
+            """, (ids,)).fetchall():
+                comisiones[r["pedido_id"]] = {
+                    "promotor": float(r["promotor_cop"] or 0),
+                    "tuctuc": float(r["tuctuc_cop"] or 0)}
+    salida = []
+    for r in filas:
+        total = float(r["total"] or 0)
+        rep = reparto.get(r["id"], [])
+        com = comisiones.get(r["id"], {"promotor": 0, "tuctuc": 0})
+        salida.append({
+            "id": r["id"], "numero": r["numero"], "estado": r["estado"],
+            "confirmado_en": r["confirmado_en"].isoformat() if r["confirmado_en"] else None,
+            "promotor": r["promotor"], "promotor_telefono": r["promotor_telefono"],
+            "n_lineas": int(r["n_lineas"] or 0), "total": total,
+            "ganas": float(r["ganas"] or 0),
+            "negocios": negocios.get(r["id"], []),
+            "flete": round(sum(x["flete"] for x in rep), 2),
+            "semaforo": _semaforo_despacho(total, despacho_min),
+            "despacho_min": despacho_min,
+            "comision_promotor": com["promotor"], "comision_tuctuc": com["tuctuc"],
+        })
+    return jsonify(ok=True, pedidos=salida)
+
+
+@bp.get("/api/admin/marketplace/pedidos/<int:pedido_id>")
+def api_pedido_promotor_detalle(pedido_id):
+    if _moderador_marketplace() is None:
+        return jsonify(ok=False, error="sin_permiso"), 403
+    if not _entero(pedido_id):
+        return jsonify(ok=False, error="pedido_invalido"), 400
+    comercial.asegurar_comisiones()
+    with get_db_connection() as conn:
+        cab = conn.execute("""
+            SELECT p.id, p.numero, p.estado, p.confirmado_en,
+                   t.nombre AS promotor, t.telefono AS promotor_telefono
+              FROM pedido_vendedor_temporal p
+              JOIN terceros t ON t.id = p.vendedor_id
+             WHERE p.id = %s
+        """, (pedido_id,)).fetchone()
+        if not cab:
+            return jsonify(ok=False, error="no_encontrado"), 404
+        lineas = conn.execute("""
+            SELECT l.nombre, l.precio, l.cantidad, l.ganas, n.nombre AS negocio,
+                   l.contacto_nombre, l.contacto_telefono, l.entregado, l.pagado
+              FROM pedido_vendedor_temporal_linea l
+              JOIN terceros n ON n.id = l.negocio_id
+             WHERE l.pedido_id = %s ORDER BY l.id
+        """, (pedido_id,)).fetchall()
+        rep = conn.execute("""
+            SELECT r.negocio_id, n.nombre AS negocio, r.pedido_real_id,
+                   pr.estado, pr.total, COALESCE(pr.valor_domicilio, 0) AS flete,
+                   COALESCE((SELECT SUM(c.promotor_cop) FROM marketplace_comisiones_pedido c
+                              WHERE c.pedido_id = r.pedido_real_id
+                                AND COALESCE(c.anulada, FALSE) = FALSE), 0) AS promotor_cop,
+                   COALESCE((SELECT SUM(c.tuctuc_cop) FROM marketplace_comisiones_pedido c
+                              WHERE c.pedido_id = r.pedido_real_id
+                                AND COALESCE(c.anulada, FALSE) = FALSE), 0) AS tuctuc_cop
+              FROM pedido_vendedor_temporal_reparto r
+              JOIN terceros n ON n.id = r.negocio_id
+              JOIN pedidos pr ON pr.id = r.pedido_real_id
+             WHERE r.pedido_id = %s ORDER BY r.id
+        """, (pedido_id,)).fetchall()
+    out_lineas = [{
+        "producto": x["nombre"], "negocio": x["negocio"],
+        "precio": float(x["precio"] or 0), "cantidad": float(x["cantidad"] or 0),
+        "ganas": float(x["ganas"] or 0),
+        "contacto": x["contacto_nombre"], "contacto_telefono": x["contacto_telefono"],
+        "entregado": bool(x["entregado"]), "pagado": bool(x["pagado"]),
+    } for x in lineas]
+    out_rep = [{
+        "negocio": x["negocio"], "real_id": x["pedido_real_id"],
+        "estado": x["estado"], "total": float(x["total"] or 0),
+        "flete": float(x["flete"] or 0),
+        "promotor_cop": float(x["promotor_cop"] or 0),
+        "tuctuc_cop": float(x["tuctuc_cop"] or 0),
+    } for x in rep]
+    total = round(sum(x["precio"] * x["cantidad"] for x in out_lineas), 2)
+    return jsonify(ok=True, pedido={
+        "id": cab["id"], "numero": cab["numero"], "estado": cab["estado"],
+        "confirmado_en": cab["confirmado_en"].isoformat() if cab["confirmado_en"] else None,
+        "promotor": cab["promotor"], "promotor_telefono": cab["promotor_telefono"],
+        "total": total,
+        "ganas": round(sum(x["ganas"] * x["cantidad"] for x in out_lineas), 2),
+        "flete": round(sum(x["flete"] for x in out_rep), 2),
+    }, lineas=out_lineas, reparto=out_rep)
+
+
+# ---------------------------------------------------------------------------
 # Catalogo de promotores (P1, 2026-11-30): tuc-tuc.co/catalogo
 # Mundo aparte del comprador: aqui SI se ven comisiones y enlaces propios.
 # ---------------------------------------------------------------------------

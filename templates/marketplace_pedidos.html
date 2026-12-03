@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pedidos de Promotores - Tuc-Tuc</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; background: #f5f7fa; color: #2c3e50; }
+        .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 1.5rem; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        .header h1 { font-size: 1.8rem; margin-bottom: 0.5rem; }
+        .nav-links { display: flex; gap: 1rem; margin-top: 1rem; flex-wrap: wrap; }
+        .nav-links a { color: white; text-decoration: none; padding: 0.5rem 1rem; background: rgba(255,255,255,0.2); border-radius: 5px; }
+        .nav-links a:hover { background: rgba(255,255,255,0.3); }
+        .container { max-width: 1400px; margin: 0 auto; padding: 2rem; }
+        .filtros { background: white; padding: 1.5rem; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 2rem; display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+        .filtros select { padding: 0.75rem; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 1rem; cursor: pointer; }
+        .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
+        .stat-card { background: white; padding: 1.5rem; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); text-align: center; }
+        .stat-card .numero { font-size: 2rem; font-weight: bold; color: #667eea; }
+        .stat-card .label { color: #666; margin-top: 0.5rem; }
+        .pedidos-lista { background: white; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); overflow: hidden; }
+        .pedido-item { padding: 1.5rem; border-bottom: 1px solid #eee; cursor: pointer; }
+        .pedido-item:hover { background: #f9f9f9; }
+        .pedido-item:last-child { border-bottom: none; }
+        .pedido-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem; }
+        .pedido-numero { font-size: 1.3rem; font-weight: bold; color: #667eea; }
+        .badges { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+        .badge { padding: 0.5rem 1rem; border-radius: 20px; font-size: 0.85rem; font-weight: 600; }
+        .estado-confirmado { background: #d4edda; color: #155724; }
+        .estado-abierto { background: #fff3cd; color: #856404; }
+        .estado-despachado { background: #cce5ff; color: #004085; }
+        .estado-recibido { background: #d1ecf1; color: #0c5460; }
+        .estado-anulado { background: #f8d7da; color: #721c24; }
+        .sem-verde { background: #d4edda; color: #155724; }
+        .sem-amarillo { background: #fff3cd; color: #856404; }
+        .sem-indefinido { background: #e2e3e5; color: #383d41; }
+        .pedido-info { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
+        .info-item { display: flex; flex-direction: column; }
+        .info-label { font-size: 0.85rem; color: #666; margin-bottom: 0.25rem; }
+        .info-valor { font-weight: 600; color: #333; }
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center; }
+        .modal.active { display: flex; }
+        .modal-content { background: white; border-radius: 15px; max-width: 900px; width: 92%; max-height: 90vh; overflow-y: auto; box-shadow: 0 10px 40px rgba(0,0,0,0.3); }
+        .modal-header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 1.5rem; border-radius: 15px 15px 0 0; display: flex; justify-content: space-between; align-items: center; }
+        .btn-cerrar { background: none; border: none; color: white; font-size: 1.5rem; cursor: pointer; padding: 0.5rem; }
+        .modal-body { padding: 2rem; }
+        .seccion { margin-bottom: 2rem; }
+        .seccion h3 { margin-bottom: 1rem; color: #667eea; }
+        table.detalle { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+        table.detalle th { background: #f1f3f5; padding: 0.6rem; text-align: left; }
+        table.detalle td { padding: 0.6rem; border-top: 1px solid #eee; }
+        table.detalle td.num, table.detalle th.num { text-align: right; }
+        .loading, .empty { text-align: center; padding: 3rem; color: #999; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="container">
+            <h1>📦 Pedidos de Promotores</h1>
+            <div class="nav-links">
+                <a href="/portal">🏢 Desk</a>
+                <a href="/admin/parametros">⚙️ Parámetros</a>
+                <a href="/admin/marketplace/campanas">📣 Campañas</a>
+            </div>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="stats">
+            <div class="stat-card">
+                <div class="numero" id="stat-confirmados">0</div>
+                <div class="label">Confirmados</div>
+            </div>
+            <div class="stat-card">
+                <div class="numero" id="stat-ventas">$0</div>
+                <div class="label">Ventas confirmadas</div>
+            </div>
+            <div class="stat-card">
+                <div class="numero" id="stat-ganas">$0</div>
+                <div class="label">Ganancia promotores</div>
+            </div>
+            <div class="stat-card">
+                <div class="numero" id="stat-flete">$0</div>
+                <div class="label">Flete visible</div>
+            </div>
+        </div>
+
+        <div class="filtros">
+            <label>Filtrar por estado:</label>
+            <select id="filtroEstado" onchange="cargarPedidos()">
+                <option value="todos">Todos</option>
+                <option value="abierto">Abiertos</option>
+                <option value="confirmado" selected>Confirmados</option>
+                <option value="despachado">Despachados</option>
+                <option value="recibido">Recibidos</option>
+                <option value="anulado">Anulados</option>
+            </select>
+        </div>
+
+        <div class="pedidos-lista" id="listaPedidos">
+            <div class="loading">Cargando pedidos...</div>
+        </div>
+    </div>
+
+    <div class="modal" id="modalDetalle">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="modalTitulo">Pedido</h2>
+                <button class="btn-cerrar" onclick="cerrarModal()">×</button>
+            </div>
+            <div class="modal-body" id="modalBody"></div>
+        </div>
+    </div>
+
+    <script>
+        let pedidos = [];
+
+        const SEMAFORO = {
+            verde: ['sem-verde', '🟢 Cubre mínimo'],
+            amarillo: ['sem-amarillo', '🟡 Bajo mínimo (cobra flete)'],
+            indefinido: ['sem-indefinido', '⚪ Mínimo sin definir']
+        };
+
+        function fmt$(v) {
+            return '$' + new Intl.NumberFormat('es-CO').format(Math.round(v || 0));
+        }
+
+        function fmtFecha(f) {
+            if (!f) return '—';
+            return new Date(f).toLocaleString('es-CO', {
+                day: '2-digit', month: '2-digit', year: 'numeric',
+                hour: '2-digit', minute: '2-digit'
+            });
+        }
+
+        function fmtFlete(v) {
+            return v > 0 ? fmt$(v) : 'por confirmar';
+        }
+
+        async function cargarPedidos() {
+            const estado = document.getElementById('filtroEstado').value;
+            try {
+                const resp = await fetch(`/api/admin/marketplace/pedidos?estado=${estado}`);
+                const data = await resp.json();
+                if (data.ok) {
+                    pedidos = data.pedidos;
+                    renderizarPedidos();
+                    actualizarStats();
+                } else {
+                    document.getElementById('listaPedidos').innerHTML =
+                        '<div class="empty">Error: ' + (data.error || 'desconocido') + '</div>';
+                }
+            } catch (error) {
+                console.error('Error cargando pedidos:', error);
+                document.getElementById('listaPedidos').innerHTML =
+                    '<div class="empty">Error de conexión</div>';
+            }
+        }
+
+        function renderizarPedidos() {
+            const lista = document.getElementById('listaPedidos');
+            if (pedidos.length === 0) {
+                lista.innerHTML = '<div class="empty">No hay pedidos para mostrar</div>';
+                return;
+            }
+            lista.innerHTML = pedidos.map(p => {
+                const sem = SEMAFORO[p.semaforo] || SEMAFORO.indefinido;
+                const titulo = p.numero ? `Pedido N° ${p.numero}` : `Pedido #${p.id} (sin confirmar)`;
+                return `
+                <div class="pedido-item" onclick="verDetalle(${p.id})">
+                    <div class="pedido-header">
+                        <div class="pedido-numero">${titulo}</div>
+                        <div class="badges">
+                            <div class="badge estado-${p.estado}">${p.estado.toUpperCase()}</div>
+                            <div class="badge ${sem[0]}">${sem[1]}</div>
+                        </div>
+                    </div>
+                    <div class="pedido-info">
+                        <div class="info-item">
+                            <div class="info-label">Promotor</div>
+                            <div class="info-valor">${p.promotor} · ${p.promotor_telefono || '—'}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Negocios</div>
+                            <div class="info-valor">${p.negocios.join(' + ') || '—'}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Total</div>
+                            <div class="info-valor" style="color: #2ecc71; font-size: 1.2rem;">${fmt$(p.total)}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Gana promotor</div>
+                            <div class="info-valor">${fmt$(p.ganas)}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Flete</div>
+                            <div class="info-valor">${fmtFlete(p.flete)}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Comisión Tuc-Tuc</div>
+                            <div class="info-valor">${fmt$(p.comision_tuctuc)}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Confirmado</div>
+                            <div class="info-valor">${fmtFecha(p.confirmado_en)}</div>
+                        </div>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        function actualizarStats() {
+            const conf = pedidos.filter(p => ['confirmado', 'despachado', 'recibido'].includes(p.estado));
+            document.getElementById('stat-confirmados').textContent =
+                pedidos.filter(p => p.estado === 'confirmado').length;
+            document.getElementById('stat-ventas').textContent =
+                fmt$(conf.reduce((s, p) => s + p.total, 0));
+            document.getElementById('stat-ganas').textContent =
+                fmt$(conf.reduce((s, p) => s + p.ganas, 0));
+            document.getElementById('stat-flete').textContent =
+                fmt$(conf.reduce((s, p) => s + p.flete, 0));
+        }
+
+        async function verDetalle(pedidoId) {
+            try {
+                const resp = await fetch(`/api/admin/marketplace/pedidos/${pedidoId}`);
+                const data = await resp.json();
+                if (data.ok) mostrarModal(data.pedido, data.lineas, data.reparto);
+            } catch (error) {
+                console.error('Error cargando detalle:', error);
+            }
+        }
+
+        function mostrarModal(pedido, lineas, reparto) {
+            document.getElementById('modalTitulo').textContent =
+                pedido.numero ? `Pedido N° ${pedido.numero}` : `Pedido #${pedido.id}`;
+            const filasLineas = lineas.map(l => `
+                <tr>
+                    <td>${l.producto}<br><small style="color:#666">${l.negocio}</small></td>
+                    <td class="num">${l.cantidad}</td>
+                    <td class="num">${fmt$(l.precio)}</td>
+                    <td class="num">${fmt$(l.precio * l.cantidad)}</td>
+                    <td class="num">${fmt$(l.ganas * l.cantidad)}</td>
+                    <td>${l.contacto || '—'}${l.entregado ? ' ✓' : ''}${l.pagado ? ' 💰' : ''}</td>
+                </tr>`).join('');
+            const filasReparto = reparto.length ? reparto.map(r => `
+                <tr>
+                    <td>${r.negocio}</td>
+                    <td class="num">#${r.real_id}</td>
+                    <td>${r.estado}</td>
+                    <td class="num">${fmt$(r.total)}</td>
+                    <td class="num">${fmtFlete(r.flete)}</td>
+                    <td class="num">${fmt$(r.promotor_cop)}</td>
+                    <td class="num">${fmt$(r.tuctuc_cop)}</td>
+                </tr>`).join('')
+                : '<tr><td colspan="7" style="text-align:center;color:#999">Sin reparto (pedido abierto)</td></tr>';
+            document.getElementById('modalBody').innerHTML = `
+                <div class="seccion">
+                    <h3>Promotor</h3>
+                    <div class="pedido-info">
+                        <div class="info-item">
+                            <div class="info-label">Nombre</div>
+                            <div class="info-valor">${pedido.promotor}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Teléfono</div>
+                            <div class="info-valor">${pedido.promotor_telefono || '—'}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Estado</div>
+                            <div class="info-valor">${pedido.estado.toUpperCase()}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Confirmado</div>
+                            <div class="info-valor">${fmtFecha(pedido.confirmado_en)}</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="seccion">
+                    <h3>Productos (${lineas.length})</h3>
+                    <table class="detalle">
+                        <thead><tr>
+                            <th>Producto</th><th class="num">Cant</th><th class="num">Precio</th>
+                            <th class="num">Subtotal</th><th class="num">Gana</th><th>Contacto</th>
+                        </tr></thead>
+                        <tbody>${filasLineas}</tbody>
+                    </table>
+                </div>
+                <div class="seccion">
+                    <h3>Reparto por negocio</h3>
+                    <table class="detalle">
+                        <thead><tr>
+                            <th>Negocio</th><th class="num">Pedido</th><th>Estado</th>
+                            <th class="num">Total</th><th class="num">Flete</th>
+                            <th class="num">Com promotor</th><th class="num">Com Tuc-Tuc</th>
+                        </tr></thead>
+                        <tbody>${filasReparto}</tbody>
+                    </table>
+                </div>
+                <div class="seccion">
+                    <h3>Totales</h3>
+                    <div class="pedido-info">
+                        <div class="info-item">
+                            <div class="info-label">Total</div>
+                            <div class="info-valor" style="font-size: 1.3rem; color: #2ecc71;">${fmt$(pedido.total)}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Gana promotor</div>
+                            <div class="info-valor">${fmt$(pedido.ganas)}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Flete</div>
+                            <div class="info-valor">${fmtFlete(pedido.flete)}</div>
+                        </div>
+                    </div>
+                </div>`;
+            document.getElementById('modalDetalle').classList.add('active');
+        }
+
+        function cerrarModal() {
+            document.getElementById('modalDetalle').classList.remove('active');
+        }
+
+        cargarPedidos();
+        setInterval(cargarPedidos, 30000);
+    </script>
+</body>
+</html>

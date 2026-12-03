@@ -1513,38 +1513,13 @@ def vendedor_dashboard():
             csrf = session['vendedor_invitacion_csrf'] = secrets.token_urlsafe(24)
         return _pantalla_invitacion(invite, csrf)
 
-    # Soporte para login directo por parámetro tel en la URL
-    tel_param = request.args.get('tel', '').strip()
-    if tel_param:
-        if session.get('rol') not in ('Administrador', 'ClienteVFP', 'Restaurante', 'Tienda'):
-            clean_tel = ''.join(filter(str.isdigit, tel_param))
-            if len(clean_tel) >= 10:
-                try:
-                    conn = get_db_connection()
-                    t = conn.execute("SELECT id, nombre, telefono FROM terceros WHERE telefono = %s LIMIT 1", (clean_tel,)).fetchone()
-                    if t:
-                        session['usuario_id'] = t['id']
-                        session['chat_tercero_id'] = t['id']
-                        session['nombre'] = t['nombre']
-                        session['rol'] = 'Vendedor'
-                    conn.close()
-                except Exception:
-                    pass
-
     oferta = None
     if (request.args.get('oferta') or '').strip().isdigit():
         try:
-            from .marketplace import (_ficha_campana, _firma, _ganas_promotor,
-                                      _oferta, VIGENCIA_CATALOGO)
-            from ..marketplace_comisiones import obtener_o_crear_campana
-            from itsdangerous import BadData
-            promotor_id = None
-            tok = (request.args.get('t') or '').strip()
-            if tok:
-                try:
-                    promotor_id = _firma("catalogo-csrf").loads(tok, max_age=VIGENCIA_CATALOGO)
-                except BadData:
-                    promotor_id = None
+            from .marketplace import _ficha_campana, _ganas_promotor, _oferta
+            from ..marketplace_comisiones import asegurar_comisiones, importe_promotor, obtener_o_crear_campana
+            asegurar_comisiones()
+            promotor_id = _tv_vendedor()
             conn = get_db_connection()
             try:
                 ficha = _ficha_campana(conn, int(request.args.get('oferta')))
@@ -1554,29 +1529,16 @@ def vendedor_dashboard():
                             WHERE producto_id=%s AND negocio_id=%s AND activa""",
                         (ficha["id"], ficha["negocio_id"])).fetchone()
                     enlace = ""
-                    if promotor_id and session.get('rol') not in (
-                            'Administrador', 'ClienteVFP', 'Restaurante', 'Tienda'):
-                        ven = conn.execute(
-                            "SELECT id, nombre, telefono FROM terceros WHERE id=%s",
-                            (promotor_id,)).fetchone()
-                        if ven:
-                            session['usuario_id'] = ven['id']
-                            session['chat_tercero_id'] = ven['id']
-                            session['nombre'] = ven['nombre']
-                            session['rol'] = 'Vendedor'
-                            session.permanent = True
-                            session.modified = True
-                            codigo, _nuevo = obtener_o_crear_campana(
-                                conn, ficha["id"], ficha["negocio_id"], "promotor", ven["id"])
-                            conn.commit()
-                            enlace = "https://tuc-tuc.co" + url_for(
-                                "marketplace.portada", campana=codigo)
+                    if cond and promotor_id and promotor_id != ficha["negocio_id"]:
+                        codigo, _nuevo = obtener_o_crear_campana(
+                            conn, ficha["id"], ficha["negocio_id"], "promotor", promotor_id)
+                        conn.commit()
+                        enlace = "https://tuc-tuc.co" + url_for("marketplace.portada", campana=codigo)
                     of = _oferta(ficha)
                     ganas_num = 0
                     try:
                         if cond:
-                            ganas_num = round(float(ficha["precio"]) * float(cond["comision_pct"]) / 100
-                                              * float(cond["parte_promotor_pct"]) / 100)
+                            ganas_num = importe_promotor(ficha["precio"], cond["comision_pct"], cond["parte_promotor_pct"])
                     except (TypeError, ValueError):
                         ganas_num = 0
                     oferta = dict(id=ficha["id"], nombre=of["nombre"], negocio=of["negocio"],
@@ -1589,27 +1551,18 @@ def vendedor_dashboard():
                 conn.close()
         except Exception:
             oferta = None
-    uid = session.get('usuario_id')
     vendedor_pre = {'nombre': '', 'telefono': ''}
+    uid = _tv_vendedor()
     if uid:
-        try:
-            conn = get_db_connection()
-            t = conn.execute("SELECT id, nombre, telefono FROM terceros WHERE id=%s", (uid,)).fetchone()
-            if t:
-                vendedor_pre = {'nombre': t['nombre'] or '', 'telefono': t['telefono'] or ''}
-            else:
-                nombre_sesion = session.get('nombre', '')
-                if nombre_sesion:
-                    t2 = conn.execute(
-                        "SELECT nombre, telefono FROM terceros WHERE nombre ILIKE %s AND telefono IS NOT NULL LIMIT 1",
-                        (nombre_sesion,)
-                    ).fetchone()
-                    vendedor_pre = {'nombre': t2['nombre'] or '' if t2 else nombre_sesion, 'telefono': t2['telefono'] or '' if t2 else ''}
-            conn.close()
-        except Exception:
-            pass
-            
+        with get_db_connection() as conn:
+            t = conn.execute("SELECT nombre,telefono FROM terceros WHERE id=%s", (uid,)).fetchone()
+        if t:
+            vendedor_pre = {'nombre': t['nombre'] or '', 'telefono': t['telefono'] or ''}
+    volver = request.args.get('volver', '')
+    if not (volver == '/catalogo' or volver.startswith('/catalogo?')) or len(volver) > 600:
+        volver = '/catalogo'
     return render_template_string(_HTML,
+        volver_catalogo='https://tuc-tuc.co' + volver,
         vd_nombre=vendedor_pre['nombre'],
         vd_telefono=vendedor_pre['telefono'],
         oferta=oferta)
@@ -1662,6 +1615,7 @@ def _asegurar_temporal2_impl(conn):
                  " ADD COLUMN IF NOT EXISTS solicitud_estado VARCHAR(20)")
     conn.execute("ALTER TABLE pedido_vendedor_temporal"
                  " ADD COLUMN IF NOT EXISTS solicitud_en TIMESTAMP")
+    conn.execute("ALTER TABLE pedido_vendedor_temporal_linea ADD COLUMN IF NOT EXISTS pagado_en TIMESTAMPTZ")
     conn.commit()
 
 
@@ -1684,11 +1638,15 @@ def _tv_limites(conn, ped):
         """SELECT (confirmado_en + INTERVAL '1 hour' * %s) AS cancela_hasta,
                   (confirmado_en + INTERVAL '1 hour' * %s) AS despacho_hasta,
                   (NOW() < confirmado_en + INTERVAL '1 hour' * %s) AS en_ventana,
+                  EXTRACT(EPOCH FROM (confirmado_en + INTERVAL '1 hour' * %s - NOW())) / 3600 AS horas_cancelacion,
+                  EXTRACT(EPOCH FROM (confirmado_en + INTERVAL '1 hour' * %s - NOW())) / 3600 AS horas_despacho,
                   (NOW() > confirmado_en + INTERVAL '1 hour' * %s) AS vencido
              FROM pedido_vendedor_temporal WHERE id=%s""",
-        (_TV_CANCEL_H, _TV_DESPACHO_H, _TV_CANCEL_H, _TV_DESPACHO_H, ped['id'])).fetchone()
-    lim['cancela_hasta'] = str(r['cancela_hasta'])
-    lim['despacho_hasta'] = str(r['despacho_hasta'])
+        (_TV_CANCEL_H, _TV_DESPACHO_H, _TV_CANCEL_H, _TV_CANCEL_H, _TV_DESPACHO_H, _TV_DESPACHO_H, ped['id'])).fetchone()
+    lim['cancela_hasta'] = r['cancela_hasta'].isoformat()
+    lim['despacho_hasta'] = r['despacho_hasta'].isoformat()
+    lim['horas_cancelacion'] = float(r['horas_cancelacion'])
+    lim['horas_despacho'] = float(r['horas_despacho'])
     if r['en_ventana']:
         lim['cancelable'] = True
         lim['motivo'] = 'ventana'
@@ -1709,6 +1667,9 @@ def _tv_cascada_anular(conn, pedido_id):
 
 
 def _tv_vendedor():
+    verificado = session.get('marketplace_pin_id')
+    if verificado and verificado == session.get('usuario_id') and session.get('rol') == 'Cliente':
+        return verificado
     return session.get('chat_tercero_id')
 
 
@@ -1725,10 +1686,10 @@ def _tv_fila(r):
     return sal
 
 
-def _tv_abierto(conn, vendedor_id):
+def _tv_abierto(conn, vendedor_id, *, bloquear=False):
     return conn.execute(
         "SELECT * FROM pedido_vendedor_temporal WHERE vendedor_id=%s AND estado='abierto'"
-        " ORDER BY id DESC LIMIT 1",
+        " ORDER BY id DESC LIMIT 1" + (" FOR UPDATE" if bloquear else ""),
         (vendedor_id,)).fetchone()
 
 
@@ -1744,7 +1705,37 @@ def _tv_pedido_json(conn, ped):
     sal['lineas'] = lineas
     sal['total'] = sum(float(l['precio'] or 0) * float(l['cantidad'] or 0) for l in lineas)
     sal['n'] = len(lineas)
+    grupos = {}
+    for linea in lineas:
+        negocio_id = linea['negocio_id']
+        grupos[negocio_id] = grupos.get(negocio_id, 0) + linea['precio'] * linea['cantidad']
+    sal['subtotales'] = []
+    if grupos:
+        nombres = {r['id']: r['nombre'] for r in conn.execute(
+            """SELECT x.id,COALESCE(
+                      (SELECT MIN(nombre) FROM tiendas WHERE tercero_id=x.id),
+                      (SELECT MIN(nombre) FROM restaurantes WHERE tercero_id=x.id),
+                      x.nombre) AS nombre
+                 FROM terceros x WHERE x.id=ANY(%s)
+            """, (list(grupos),)).fetchall()}
+        sal['subtotales'] = [
+            {'nombre': nombres.get(negocio_id) or 'Negocio', 'subtotal': subtotal}
+            for negocio_id, subtotal in grupos.items()
+        ]
     return sal
+
+
+@bp.get('/api/vendedor/temporal/contactos')
+def api_temporal_contactos():
+    vendedor_id = _tv_vendedor()
+    if not vendedor_id:
+        return jsonify(ok=False, error='sin_sesion'), 401
+    with get_db_connection() as conn:
+        _asegurar_tablas(conn)
+        filas = conn.execute("""
+            SELECT id,nombre,telefono FROM contactos WHERE tercero_id=%s ORDER BY nombre,id
+        """, (vendedor_id,)).fetchall()
+    return jsonify(ok=True, contactos=[dict(r) for r in filas])
 
 
 @bp.get('/api/vendedor/temporal/actual')
@@ -1774,10 +1765,11 @@ def api_temporal_agregar():
         cantidad = float(data.get('cantidad') or 1)
     except (TypeError, ValueError):
         return jsonify({'ok': False, 'error': 'Oferta inválida.'}), 400
-    if not producto_id or cantidad <= 0:
+    if not producto_id or not 0 < cantidad <= 9999999999:
         return jsonify({'ok': False, 'error': 'Oferta inválida.'}), 400
     from .marketplace import _ficha_campana, _oferta
-    from ..marketplace_comisiones import obtener_o_crear_campana
+    from ..marketplace_comisiones import asegurar_comisiones, importe_promotor, obtener_o_crear_campana
+    asegurar_comisiones()
     conn = get_db_connection()
     try:
         _asegurar_temporal(conn)
@@ -1792,7 +1784,8 @@ def api_temporal_agregar():
             (producto_id, ficha['negocio_id'])).fetchone()
         if not cond:
             return jsonify({'ok': False, 'error': 'La oferta ya no tiene comisión.'}), 400
-        ped = _tv_abierto(conn, vendedor_id)
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"vendedor.pedido:{vendedor_id}",))
+        ped = _tv_abierto(conn, vendedor_id, bloquear=True)
         if not ped:
             ped = conn.execute(
                 "INSERT INTO pedido_vendedor_temporal (vendedor_id, estado)"
@@ -1801,11 +1794,7 @@ def api_temporal_agregar():
         codigo, _nuevo = obtener_o_crear_campana(
             conn, producto_id, ficha['negocio_id'], 'promotor', vendedor_id)
         of = _oferta(ficha)
-        try:
-            _g = round(float(ficha['precio']) * float(cond['comision_pct']) / 100
-                       * float(cond['parte_promotor_pct']) / 100)
-        except (TypeError, ValueError):
-            _g = 0
+        _g = importe_promotor(ficha['precio'], cond['comision_pct'], cond['parte_promotor_pct'])
         misma = conn.execute(
             """SELECT * FROM pedido_vendedor_temporal_linea
                 WHERE pedido_id=%s AND producto_id=%s AND negocio_id=%s
@@ -1840,7 +1829,7 @@ def _tv_linea_de(conn, vendedor_id, linea_id, estados=('abierto',)):
     return conn.execute(
         """SELECT l.* FROM pedido_vendedor_temporal_linea l
              JOIN pedido_vendedor_temporal p ON p.id=l.pedido_id
-           WHERE l.id=%s AND p.vendedor_id=%s AND p.estado = ANY(%s)""",
+           WHERE l.id=%s AND p.vendedor_id=%s AND p.estado = ANY(%s) FOR UPDATE OF p""",
         (linea_id, vendedor_id, list(estados))).fetchone()
 
 
@@ -1881,7 +1870,9 @@ def api_temporal_contacto(linea_id):
     vendedor_id = _tv_vendedor()
     if not vendedor_id:
         return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
-    contacto_id = (request.get_json() or {}).get('contacto_id')
+    datos = request.get_json() or {}
+    contacto_id = datos.get('contacto_id')
+    nuevo = datos.get('nuevo')
     try:
         contacto_id = int(contacto_id) if contacto_id else None
     except (TypeError, ValueError):
@@ -1893,7 +1884,24 @@ def api_temporal_contacto(linea_id):
         if not lin:
             return jsonify({'ok': False, 'error': 'Línea no encontrada.'}), 404
         nombre, telefono = None, None
-        if contacto_id:
+        if nuevo is not None:
+            from .marketplace import _telefono, _texto
+            nombre = _texto(nuevo.get('nombre'), 100) if isinstance(nuevo, dict) else ''
+            telefono = _telefono(nuevo.get('telefono')) if nombre else ''
+            if not nombre or not telefono:
+                return jsonify(ok=False, error='Escribe el nombre y un celular colombiano válido.'), 400
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"vendedor.contacto:{vendedor_id}:{telefono}",))
+            c = conn.execute("""
+                SELECT id,nombre,telefono FROM contactos WHERE tercero_id=%s
+                  AND regexp_replace(COALESCE(telefono,''),'[^0-9]','','g') IN (%s,%s) ORDER BY id LIMIT 1
+            """, (vendedor_id, telefono, "57" + telefono)).fetchone()
+            if not c:
+                c = conn.execute("""
+                    INSERT INTO contactos (negocio_id,nombre,telefono,tercero_id)
+                    VALUES (%s,%s,%s,%s) RETURNING id,nombre,telefono
+                """, (vendedor_id, nombre, telefono, vendedor_id)).fetchone()
+            contacto_id, nombre, telefono = c['id'], c['nombre'], c['telefono']
+        elif contacto_id:
             c = conn.execute(
                 "SELECT id, nombre, telefono FROM contactos WHERE id=%s AND tercero_id=%s",
                 (contacto_id, vendedor_id)).fetchone()
@@ -1902,8 +1910,11 @@ def api_temporal_contacto(linea_id):
             nombre, telefono = c['nombre'], c['telefono']
         conn.execute(
             """UPDATE pedido_vendedor_temporal_linea
-                  SET contacto_id=%s, contacto_nombre=%s, contacto_telefono=%s WHERE id=%s""",
-            (contacto_id, nombre, telefono, linea_id))
+                  SET contacto_id=%s, contacto_nombre=%s, contacto_telefono=%s,
+                      pagado=CASE WHEN contacto_id IS NOT DISTINCT FROM %s THEN pagado ELSE FALSE END,
+                      pagado_en=CASE WHEN contacto_id IS NOT DISTINCT FROM %s THEN pagado_en END
+                WHERE id=%s""",
+            (contacto_id, nombre, telefono, contacto_id, contacto_id, linea_id))
         conn.commit()
         return jsonify({'ok': True})
     except Exception as e:
@@ -1928,7 +1939,8 @@ def api_temporal_marca(linea_id):
         params.append(bool(data['entregado']))
     if 'pagado' in data:
         sets.append('pagado=%s')
-        params.append(bool(data['pagado']))
+        sets.append('pagado_en=CASE WHEN %s THEN COALESCE(pagado_en,NOW()) END')
+        params.extend([bool(data['pagado'])] * 2)
     if not sets:
         return jsonify({'ok': False, 'error': 'Nada que marcar.'}), 400
     conn = get_db_connection()
@@ -1937,10 +1949,12 @@ def api_temporal_marca(linea_id):
         lin = conn.execute(
             """SELECT l.* FROM pedido_vendedor_temporal_linea l
                  JOIN pedido_vendedor_temporal p ON p.id=l.pedido_id
-               WHERE l.id=%s AND p.vendedor_id=%s AND p.estado <> 'anulado'""",
+               WHERE l.id=%s AND p.vendedor_id=%s AND p.estado <> 'anulado' FOR UPDATE OF p""",
             (linea_id, vendedor_id)).fetchone()
         if not lin:
             return jsonify({'ok': False, 'error': 'Línea no encontrada.'}), 404
+        if data.get('pagado') and not lin.get('contacto_id'):
+            return jsonify(ok=False, error='Asigna el contacto antes de marcar que pagó.'), 400
         params.append(linea_id)
         conn.execute(
             "UPDATE pedido_vendedor_temporal_linea SET %s WHERE id=%%s" % ",".join(sets),
@@ -1969,7 +1983,7 @@ def api_temporal_eliminar(linea_id):
             """SELECT l.*, p.estado, p.confirmado_en, p.id AS pid
                  FROM pedido_vendedor_temporal_linea l
                  JOIN pedido_vendedor_temporal p ON p.id=l.pedido_id
-               WHERE l.id=%s AND p.vendedor_id=%s""",
+               WHERE l.id=%s AND p.vendedor_id=%s FOR UPDATE OF p""",
             (linea_id, vendedor_id)).fetchone()
         if not lin:
             return jsonify({'ok': False, 'error': 'Línea no encontrada.'}), 404
@@ -2026,7 +2040,7 @@ def api_temporal_vaciar(pedido_id):
     try:
         _asegurar_temporal(conn)
         ped = conn.execute(
-            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s AND vendedor_id=%s AND estado='abierto'",
+            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s AND vendedor_id=%s AND estado='abierto' FOR UPDATE",
             (pedido_id, vendedor_id)).fetchone()
         if not ped:
             return jsonify({'ok': False, 'error': 'Pedido no encontrado.'}), 404
@@ -2043,25 +2057,84 @@ def api_temporal_vaciar(pedido_id):
         conn.close()
 
 
+def _tv_revalidar(conn, vendedor_id, lineas):
+    from decimal import Decimal
+    from .inventarios import _verificar_stock_pedido
+    from .marketplace import _ficha_campana
+    from ..marketplace_comisiones import importe_promotor
+
+    productos = sorted({linea['producto_id'] for linea in lineas})
+    conn.execute("SELECT id FROM productos WHERE id=ANY(%s) ORDER BY id FOR SHARE", (productos,)).fetchall()
+    cambios = []
+    por_negocio = {}
+    for linea in lineas:
+        ficha = _ficha_campana(conn, linea['producto_id'])
+        if not ficha or ficha['negocio_id'] != linea['negocio_id']:
+            return False, f"{linea['nombre']} ya no está disponible. Quita esa oferta para continuar."
+        condicion = conn.execute("""
+            SELECT t.comision_pct,t.parte_promotor_pct
+              FROM marketplace_condiciones t JOIN marketplace_campanas c
+                ON c.producto_id=t.producto_id AND c.negocio_id=t.negocio_id
+             WHERE c.codigo=%s AND c.promotor_id=%s AND c.producto_id=%s
+               AND c.negocio_id=%s AND c.activa AND t.activa
+             FOR SHARE OF t,c
+        """, (linea['campana_codigo'], vendedor_id, linea['producto_id'], linea['negocio_id'])).fetchone()
+        if not condicion:
+            return False, f"La promoción de {linea['nombre']} ya no está activa. Quita la oferta y vuelve al catálogo."
+        por_negocio.setdefault(linea['negocio_id'], []).append(linea)
+        precio = Decimal(str(ficha['precio']))
+        ganas = importe_promotor(precio, condicion['comision_pct'], condicion['parte_promotor_pct'])
+        if precio != linea['precio'] or ganas != linea['ganas']:
+            cambios.append((precio, ganas, linea['id']))
+    for negocio, items in por_negocio.items():
+        inventariados = conn.execute("""
+            SELECT DISTINCT producto_id FROM movimientos_inventario
+             WHERE negocio_id=%s AND tipo='entrada' AND producto_id=ANY(%s)
+        """, (negocio, [item['producto_id'] for item in items])).fetchall()
+        if inventariados:
+            controlados = {r['producto_id'] for r in inventariados}
+            bodega = conn.execute("""
+                SELECT id FROM centros_utilidad WHERE negocio_id=%s AND activo
+                 ORDER BY CASE WHEN tipo IN ('movil','domicilio','principal') THEN 0 ELSE 1 END, id LIMIT 1
+            """, (negocio,)).fetchone()
+            con_stock = [item for item in items if item['producto_id'] in controlados]
+            if _verificar_stock_pedido(conn, negocio, con_stock, bodega=bodega['id'] if bodega else 1):
+                return False, "Un negocio no tiene existencias suficientes. Revisa las cantidades del pedido."
+    for cambio in cambios:
+        conn.execute("UPDATE pedido_vendedor_temporal_linea SET precio=%s,ganas=%s WHERE id=%s", cambio)
+    return (True, "Actualizamos el precio o la comisión. Revisa los valores y vuelve a confirmar.") if cambios else (False, None)
+
+
 @bp.post('/api/vendedor/temporal/<int:pedido_id>/confirmar')
 def api_temporal_confirmar(pedido_id):
     vendedor_id = _tv_vendedor()
     if not vendedor_id:
         return jsonify({'ok': False, 'error': 'sin_sesion'}), 401
-    from ..marketplace_comisiones import registrar_comisiones
+    from ..marketplace_comisiones import asegurar_comisiones, registrar_comisiones
+    asegurar_comisiones()
     conn = get_db_connection()
     try:
         _asegurar_temporal(conn)
         ped = conn.execute(
-            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s AND vendedor_id=%s",
+            "SELECT * FROM pedido_vendedor_temporal WHERE id=%s AND vendedor_id=%s FOR UPDATE",
             (pedido_id, vendedor_id)).fetchone()
         if not ped:
             return jsonify({'ok': False, 'error': 'Pedido no encontrado.'}), 404
         if ped['estado'] != 'abierto':
+            if ped['numero'] and ped['estado'] in ('confirmado', 'despachado', 'recibido'):
+                reparto = conn.execute("""
+                    SELECT pedido_real_id FROM pedido_vendedor_temporal_reparto WHERE pedido_id=%s ORDER BY id
+                """, (pedido_id,)).fetchall()
+                return jsonify(ok=True, numero=ped['numero'], pedidos=[r['pedido_real_id'] for r in reparto])
             return jsonify({'ok': False, 'error': 'El pedido ya fue procesado.'}), 400
         lineas = _tv_lineas(conn, pedido_id)
         if not lineas:
             return jsonify({'ok': False, 'error': 'El pedido no tiene productos.'}), 400
+        actualizado, mensaje = _tv_revalidar(conn, vendedor_id, lineas)
+        if mensaje:
+            if actualizado:
+                conn.commit()
+            return jsonify(ok=False, error=mensaje), 409
         ven = conn.execute(
             "SELECT id, nombre, telefono FROM terceros WHERE id=%s", (vendedor_id,)).fetchone()
         numero = conn.execute("SELECT nextval('pedido_vendedor_seq') AS n").fetchone()['n']
@@ -2238,7 +2311,7 @@ def api_temporales_historial():
                 WHERE p.vendedor_id=%s AND p.estado <> 'abierto'
                 ORDER BY p.creado_en DESC""",
             (vendedor_id,)).fetchall()
-        return jsonify({'ok': True, 'pedidos': [_tv_fila(r) for r in filas]})
+        return jsonify({'ok': True, 'pedidos': [dict(_tv_fila(r), limites=_tv_limites(conn, r)) for r in filas]})
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 500
     finally:
@@ -2455,6 +2528,7 @@ body{font-family:Inter,Arial,sans-serif}
 <div class="max-w-2xl mx-auto px-4 py-4 space-y-4">
 
 {% if oferta %}
+  <p class="text-sm"><a class="text-indigo-700 underline" href="{{ volver_catalogo }}">Volver al catálogo</a></p>
   <div id="sec-oferta" class="bg-white rounded-2xl shadow border p-4" data-oferta="{{ oferta.id }}" data-nombre="{{ oferta.nombre|e }}" data-precio="{{ oferta.precio_num if oferta.precio_num is not none else '' }}" data-ganasnum="{{ oferta.ganas_num }}" data-enlace="{{ oferta.enlace|e }}" data-negocio="{{ oferta.negocio_id }}">
     {% if oferta.imagen %}<img src="{{ oferta.imagen|e }}" alt="">{% endif %}
     <p class="font-bold text-gray-800 text-sm mt-2">{{ oferta.nombre|e }}</p>
@@ -2479,11 +2553,23 @@ body{font-family:Inter,Arial,sans-serif}
     <div id="pedido-lineas" class="space-y-2"></div>
     <p id="pedido-vacio" class="text-xs text-gray-400 text-center py-2">Aún no sumas nada. Sin cliente todavía.</p>
     <div id="pedido-totales" class="hidden border-t border-gray-100 pt-2 mt-2">
-      <p class="font-bold text-gray-800 text-sm">Total <span id="pedido-total"></span></p>
+      <div id="pedido-subtotales" class="text-xs text-gray-600 space-y-1"></div>
+      <p class="font-bold text-gray-800 text-sm">Total de productos <span id="pedido-total"></span></p>
+      <p class="text-xs text-gray-500">Envíos urbanos y entre ciudades se confirman aparte.</p>
       <p class="text-xs font-bold" style="color:#2e7d32">Te ganas <span id="pedido-ganas"></span></p>
       <button onclick="tvConfirmar()" id="btn-confirmar-pedido" class="mt-2 w-full bg-indigo-600 text-white text-sm font-bold py-2.5 rounded-xl">Confirmar pedido</button>
     </div>
   </div>
+  <dialog id="tv-nuevo-contacto" class="rounded-xl p-5 shadow-xl max-w-sm w-full">
+    <form id="tv-form-contacto" class="space-y-3">
+      <h2 class="font-bold">Nuevo contacto</h2>
+      <label class="block text-sm">Nombre <input class="block w-full border rounded p-2" name="nombre" required maxlength="100" autocomplete="name"></label>
+      <label class="block text-sm">Celular <input class="block w-full border rounded p-2" name="telefono" type="tel" required autocomplete="tel"></label>
+      <p id="tv-error-contacto" role="alert" class="text-xs text-red-700"></p>
+      <button type="button" onclick="this.closest('dialog').close()" class="underline mr-3">Cancelar</button>
+      <button type="submit" class="rounded bg-indigo-600 px-3 py-2 text-white">Guardar contacto</button>
+    </form>
+  </dialog>
   <div id="sec-historial-pedidos" class="bg-white rounded-2xl shadow border p-4">
     <p class="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2 px-1">Mis pedidos</p>
     <div id="historial-lista" class="space-y-2"></div>
@@ -3265,17 +3351,93 @@ function fmtCop(n){return '$'+Math.round(n||0).toString().replace(/\B(?=(\d{3})+
 function fmtFecha(iso){try{var p=iso.slice(0,10).split('-');return p[2]+'/'+p[1]}catch(e){return''}}function fmtFechaHora(iso){try{var a=String(iso).split('T');var f=a[0].split('-');return f[2]+'/'+f[1]+' '+(a[1]||'').slice(0,5)}catch(e){return''}}
 var _tvPedido=null,_tvContactos=null;
 async function tvApi(url,body){var o={headers:{'Content-Type':'application/json'}};if(body!==undefined){o.method='POST';o.body=JSON.stringify(body)}var r=await fetch(url,o);var d=await r.json().catch(function(){return{}});if(!r.ok||!d.ok)throw new Error((d&&d.error)||'Error');return d}
-async function tvContactos(){if(_tvContactos)return _tvContactos;try{var t=telVendedor();if(!t)return[];var d=await tvApi('/api/vendedor/contactos?tel='+encodeURIComponent(t));_tvContactos=d.contactos||[]}catch(e){_tvContactos=[]}return _tvContactos}
+async function tvContactos(){if(_tvContactos)return _tvContactos;try{var d=await tvApi('/api/vendedor/temporal/contactos');_tvContactos=d.contactos||[]}catch(e){_tvContactos=[]}return _tvContactos}
+function tvNuevoContacto(linea) {
+  var dialog = document.getElementById('tv-nuevo-contacto');
+  var form = document.getElementById('tv-form-contacto');
+  var error = document.getElementById('tv-error-contacto');
+  var guardar = form.querySelector('[type=submit]');
+  form.reset();
+  error.textContent = '';
+  form.onsubmit = async function (ev) {
+    ev.preventDefault();
+    guardar.disabled = true;
+    try {
+      await tvApi('/api/vendedor/temporal/linea/' + linea.id + '/contacto', {nuevo: {
+        nombre: form.elements.nombre.value, telefono: form.elements.telefono.value
+      }});
+      _tvContactos = null;
+      dialog.close();
+      await tvCargar();
+    } catch (e) {
+      error.textContent = e.message;
+    } finally {
+      guardar.disabled = false;
+    }
+  };
+  dialog.showModal();
+}
 function tvInputContacto(l,contacts){var w=document.createElement('div');w.className='relative flex-1 min-w-[140px]';var inp=document.createElement('input');inp.className='text-xs border border-gray-200 rounded-lg px-2 py-1 w-full';inp.placeholder='Asignar contacto…';inp.autocomplete='off';inp.value=l.contacto_nombre||'';var box=document.createElement('div');box.className='hidden absolute z-20 left-0 right-0 bg-white border border-gray-200 rounded-lg shadow-lg mt-1 max-h-40 overflow-auto';box.setAttribute('role','listbox');w.appendChild(inp);w.appendChild(box);var items=[],sel=-1,timer=null;function norm(s){return (s||'').toLowerCase()}function filtrar(){var q=norm(inp.value.trim());box.replaceChildren();items=[];sel=-1;if(q.length<2){box.classList.add('hidden');return}var res=contacts.filter(function(c){return norm(c.nombre).indexOf(q)>=0||norm(c.telefono).indexOf(q)>=0}).slice(0,8);if(!res.length){var v=document.createElement('div');v.className='text-xs text-gray-400 px-2 py-1.5';v.textContent='Sin coincidencias';box.appendChild(v);box.classList.remove('hidden');return}res.forEach(function(c,i){var d=document.createElement('div');d.className='text-xs px-2 py-1.5 cursor-pointer';d.setAttribute('role','option');d.textContent=(c.nombre||'')+(c.telefono?' · '+c.telefono:'');d.onmouseenter=function(){pintar(i)};d.onmousedown=function(e){e.preventDefault();elegir(i)};box.appendChild(d);items.push({el:d,c:c})});box.classList.remove('hidden')}function pintar(i){sel=i;items.forEach(function(it,j){it.el.style.background=j===i?'#e3edda':''})}function elegir(i){if(i<0||i>=items.length)return;var c=items[i].c;inp.value=c.nombre||'';box.classList.add('hidden');tvContacto(l.id,c.id)}inp.addEventListener('input',function(){clearTimeout(timer);timer=setTimeout(filtrar,280)});inp.addEventListener('focus',function(){if(inp.value.trim().length>=2)filtrar()});inp.addEventListener('blur',function(){setTimeout(function(){box.classList.add('hidden');if(!inp.value.trim()){if(l.contacto_id)tvContacto(l.id,null)}else if(!l.contacto_id||inp.value.trim()!==l.contacto_nombre)inp.value=l.contacto_nombre||''},150)});inp.addEventListener('keydown',function(e){if(box.classList.contains('hidden'))return;if(e.key==='ArrowDown'){e.preventDefault();pintar(items.length?((sel+1)%items.length):-1)}else if(e.key==='ArrowUp'){e.preventDefault();pintar(items.length?((sel-1+items.length)%items.length):-1)}else if(e.key==='Enter'){e.preventDefault();elegir(sel)}else if(e.key==='Escape'){box.classList.add('hidden');inp.blur()}});return w}
 function tvBtnMarca(l,campo,txt){var b=document.createElement('button');var on=!!l[campo];b.className='text-xs font-bold px-2 py-1 rounded-full '+(on?'text-white':'bg-gray-100 text-gray-500');if(on)b.style.background='#2e7d32';b.textContent=txt;b.onclick=function(){var p={};p[campo]=!on;tvApi('/api/vendedor/temporal/linea/'+l.id+'/marca',p).then(tvCargar).catch(function(e){alert(e.message)})};return b}
-async function tvPintar(p){_tvPedido=p;var box=document.getElementById('pedido-lineas');box.replaceChildren();var it=(p&&p.lineas)||[];var n=0,gan=0;it.forEach(function(l){n+=parseFloat(l.cantidad)||0;gan+=(parseFloat(l.ganas)||0)*(parseFloat(l.cantidad)||0)});document.getElementById('pedido-n').textContent=n;var contacts=it.length?await tvContactos():[];it.forEach(function(l){var r=document.createElement('div');r.className='border border-gray-100 rounded-xl p-2 space-y-1';var top=document.createElement('div');top.className='flex items-center gap-2 text-sm';var nm=document.createElement('span');nm.className='flex-1 font-bold text-gray-800';nm.textContent=l.nombre;var menos=document.createElement('button');menos.className='bg-gray-100 rounded-full w-7 h-7 font-bold';menos.textContent='-';menos.onclick=function(){var v=(parseFloat(l.cantidad)||0)-1;if(v<=0){tvApi('/api/vendedor/temporal/linea/'+l.id+'/eliminar',{}).then(tvCargar).catch(function(e){alert(e.message)})}else{tvApi('/api/vendedor/temporal/linea/'+l.id+'/cantidad',{cantidad:v}).then(tvCargar).catch(function(e){alert(e.message)})}};var ct=document.createElement('span');ct.className='w-8 text-center font-bold';ct.textContent=l.cantidad;var mas=document.createElement('button');mas.className='bg-gray-100 rounded-full w-7 h-7 font-bold';mas.textContent='+';mas.onclick=function(){tvApi('/api/vendedor/temporal/linea/'+l.id+'/cantidad',{cantidad:(parseFloat(l.cantidad)||0)+1}).then(tvCargar).catch(function(e){alert(e.message)})};var sub=document.createElement('span');sub.className='font-bold';sub.textContent=fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0));top.appendChild(nm);top.appendChild(menos);top.appendChild(ct);top.appendChild(mas);top.appendChild(sub);r.appendChild(top);var row2=document.createElement('div');row2.className='flex items-center gap-2 flex-wrap';row2.appendChild(tvInputContacto(l,contacts));row2.appendChild(tvBtnMarca(l,'entregado','Entregado'));row2.appendChild(tvBtnMarca(l,'pagado','Pagó'));var del=document.createElement('button');del.className='text-xs text-gray-400 underline ml-auto';del.textContent='Quitar';del.onclick=function(){tvApi('/api/vendedor/temporal/linea/'+l.id+'/eliminar',{}).then(tvCargar).catch(function(e){alert(e.message)})};row2.appendChild(del);r.appendChild(row2);box.appendChild(r)});document.getElementById('pedido-vacio').style.display=it.length?'none':'';document.getElementById('pedido-totales').classList.toggle('hidden',!it.length);if(it.length){document.getElementById('pedido-total').textContent=fmtCop(p.total||0);document.getElementById('pedido-ganas').textContent=fmtCop(gan)}}
+async function tvPintar(p){_tvPedido=p;var box=document.getElementById('pedido-lineas');box.replaceChildren();var it=(p&&p.lineas)||[];var n=0,gan=0;it.forEach(function(l){n+=parseFloat(l.cantidad)||0;gan+=(parseFloat(l.ganas)||0)*(parseFloat(l.cantidad)||0)});document.getElementById('pedido-n').textContent=n;var contacts=it.length?await tvContactos():[];if(_tvPedido!==p)return;it.forEach(function(l){var r=document.createElement('div');r.className='border border-gray-100 rounded-xl p-2 space-y-1';var top=document.createElement('div');top.className='flex items-center gap-2 text-sm';var nm=document.createElement('span');nm.className='flex-1 font-bold text-gray-800';nm.textContent=l.nombre;var menos=document.createElement('button');menos.className='bg-gray-100 rounded-full w-7 h-7 font-bold';menos.textContent='-';menos.onclick=function(){var v=(parseFloat(l.cantidad)||0)-1;if(v<=0){tvApi('/api/vendedor/temporal/linea/'+l.id+'/eliminar',{}).then(tvCargar).catch(function(e){alert(e.message)})}else{tvApi('/api/vendedor/temporal/linea/'+l.id+'/cantidad',{cantidad:v}).then(tvCargar).catch(function(e){alert(e.message)})}};var ct=document.createElement('span');ct.className='w-8 text-center font-bold';ct.textContent=l.cantidad;var mas=document.createElement('button');mas.className='bg-gray-100 rounded-full w-7 h-7 font-bold';mas.textContent='+';mas.onclick=function(){tvApi('/api/vendedor/temporal/linea/'+l.id+'/cantidad',{cantidad:(parseFloat(l.cantidad)||0)+1}).then(tvCargar).catch(function(e){alert(e.message)})};var sub=document.createElement('span');sub.className='font-bold';sub.textContent=fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0));top.appendChild(nm);top.appendChild(menos);top.appendChild(ct);top.appendChild(mas);top.appendChild(sub);r.appendChild(top);var row2=document.createElement('div');row2.className='flex items-center gap-2 flex-wrap';row2.appendChild(tvInputContacto(l,contacts));var nuevo=document.createElement('button');nuevo.type='button';nuevo.className='text-xs underline';nuevo.textContent='Nuevo contacto';nuevo.onclick=function(){tvNuevoContacto(l)};row2.appendChild(nuevo);row2.appendChild(tvBtnMarca(l,'entregado','Entregado'));row2.appendChild(tvBtnMarca(l,'pagado','Pagó'));var del=document.createElement('button');del.className='text-xs text-gray-400 underline ml-auto';del.textContent='Quitar';del.onclick=function(){tvApi('/api/vendedor/temporal/linea/'+l.id+'/eliminar',{}).then(tvCargar).catch(function(e){alert(e.message)})};row2.appendChild(del);r.appendChild(row2);box.appendChild(r)});document.getElementById('pedido-vacio').style.display=it.length?'none':'';document.getElementById('pedido-totales').classList.toggle('hidden',!it.length);if(it.length){var subtotales=document.getElementById('pedido-subtotales');subtotales.replaceChildren();(p.subtotales||[]).forEach(function(g){var fila=document.createElement('p');fila.textContent=g.nombre+' · '+fmtCop(g.subtotal)+' · Envío por confirmar';subtotales.appendChild(fila)});document.getElementById('pedido-total').textContent=fmtCop(p.total||0);document.getElementById('pedido-ganas').textContent=fmtCop(gan)}}
 async function tvCargar(){try{var d=await tvApi('/api/vendedor/temporal/actual');await tvPintar(d.pedido)}catch(e){await tvPintar(null)}}
 async function tvContacto(id,v){try{await tvApi('/api/vendedor/temporal/linea/'+id+'/contacto',{contacto_id:v||null});await tvCargar()}catch(e){alert(e.message)}}
 async function tvVaciar(){if(!_tvPedido)return;try{await tvApi('/api/vendedor/temporal/'+_tvPedido.id+'/vaciar',{});await tvCargar()}catch(e){alert(e.message)}}
-async function tvConfirmar(){if(!_tvPedido)return;try{var d=await tvApi('/api/vendedor/temporal/'+_tvPedido.id+'/confirmar',{});alert('Pedido N° '+d.numero+' confirmado');await tvCargar();await tvHistorial()}catch(e){alert(e.message)}}
+async function tvConfirmar() {
+  var boton = document.getElementById('btn-confirmar-pedido');
+  if (!_tvPedido || boton.disabled) return;
+  boton.disabled = true;
+  try {
+    var d = await tvApi('/api/vendedor/temporal/' + _tvPedido.id + '/confirmar', {});
+    alert('Pedido N° ' + d.numero + ' confirmado');
+    await tvCargar();
+    await tvHistorial();
+  } catch (e) {
+    await tvCargar();
+    alert(e.message);
+  } finally {
+    boton.disabled = false;
+  }
+}
 var _tvEst={abierto:'Abierto',confirmado:'Confirmado',despachado:'Despachado',recibido:'Recibido',anulado:'Anulado'};
-async function tvHistorial(){var box=document.getElementById('historial-lista');if(!box)return;box.replaceChildren();try{var d=await tvApi('/api/vendedor/temporales');document.getElementById('historial-vacio').style.display=d.pedidos.length?'none':'';d.pedidos.forEach(function(p){var r=document.createElement('div');r.className='border border-gray-100 rounded-xl p-2';var t=document.createElement('button');t.className='w-full text-left text-sm';var tit=document.createElement('span');tit.className='font-bold';tit.textContent=(p.numero?('N° '+p.numero):'Sin número')+' · '+fmtFecha(p.creado_en||'')+' · '+(_tvEst[p.estado]||p.estado);var sub=document.createElement('span');sub.className='text-gray-500 text-xs ml-2';sub.textContent=(p.n||0)+' ítems · '+fmtCop(p.total||0);t.appendChild(tit);t.appendChild(sub);var det=document.createElement('div');det.className='hidden mt-2 space-y-1';t.onclick=function(){if(det.classList.contains('hidden')){tvDetalle(p.id,det)}else{det.classList.add('hidden')}};r.appendChild(t);r.appendChild(det);box.appendChild(r)})}catch(e){}}
-async function tvDetalle(id,box){try{var d=await tvApi('/api/vendedor/temporal/'+id);box.replaceChildren();box.classList.remove('hidden');(d.pedido.lineas||[]).forEach(function(l){var p=document.createElement('p');p.className='text-xs text-gray-600';p.textContent=(parseFloat(l.cantidad)||0)+' × '+l.nombre+' = '+fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0))+(l.contacto_nombre?(' → '+l.contacto_nombre):'')+((l.entregado||l.pagado)?(' ['+(l.entregado?'entregado':'')+(l.entregado&&l.pagado?'/':'')+(l.pagado?'pagó':'')+']'):'');box.appendChild(p)});(d.pedido.reparto||[]).forEach(function(x){var q=document.createElement('p');q.className='text-xs text-gray-400';q.textContent=x.negocio+' → pedido '+x.pedido_real_id;box.appendChild(q)});var lim=d.pedido.limites||{};var info=document.createElement('div');info.className='text-xs text-gray-500 space-y-0.5';function lin(t){var p=document.createElement('p');p.textContent=t;info.appendChild(p)}if(d.pedido.estado==='confirmado'){if(lim.motivo==='ventana'&&lim.cancela_hasta)lin('Puedes anular hasta '+fmtFechaHora(lim.cancela_hasta));else if(lim.motivo==='reactivado')lin('El negocio no despachó a tiempo: puedes anular');else lin('Ventana de anulación cerrada');if(lim.despacho_hasta)lin('Despacho límite: '+fmtFechaHora(lim.despacho_hasta))}if(d.pedido.solicitud==='pendiente')lin('Solicitud de eliminación pendiente');box.appendChild(info);var acc=document.createElement('div');acc.className='flex gap-3 mt-1';if(lim.cancelable){var an=document.createElement('button');an.className='text-xs underline';an.textContent='Anular';an.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/anular',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(an)}if(d.pedido.estado==='despachado'){var rc=document.createElement('button');rc.className='text-xs font-bold underline';rc.textContent='Marcar recibido';rc.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/recibir',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(rc);if(!d.pedido.solicitud){var so=document.createElement('button');so.className='text-xs underline';so.textContent='Solicitar eliminación';so.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/solicitar',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(so)}}box.appendChild(acc)}catch(e){alert(e.message)}}
+async function tvHistorial(){var box=document.getElementById('historial-lista');if(!box)return;box.replaceChildren();try{var d=await tvApi('/api/vendedor/temporales');document.getElementById('historial-vacio').style.display=d.pedidos.length?'none':'';d.pedidos.forEach(function(p){var r=document.createElement('div');r.className='border border-gray-100 rounded-xl p-2';var t=document.createElement('button');t.className='w-full text-left text-sm';var tit=document.createElement('span');tit.className='font-bold';tit.textContent=(p.numero?('N° '+p.numero):'Sin número')+' · '+fmtFecha(p.creado_en||'')+' · '+(_tvEst[p.estado]||p.estado);var sub=document.createElement('span');sub.className='text-gray-500 text-xs ml-2';sub.textContent=(p.n||0)+' ítems · '+fmtCop(p.total||0);t.appendChild(tit);t.appendChild(sub);tvPlazos(p,t);var det=document.createElement('div');det.className='hidden mt-2 space-y-1';t.onclick=function(){if(det.classList.contains('hidden')){tvDetalle(p.id,det)}else{det.classList.add('hidden')}};r.appendChild(t);r.appendChild(det);box.appendChild(r)})}catch(e){}}
+function tvPlazos(pedido, nodo) {
+  var limites = pedido.limites || {};
+  function plazo(texto, fecha, horas) {
+    if (!fecha) return;
+    var aviso = document.createElement('small');
+    aviso.className = 'block ' + (horas <= 2 ? 'text-amber-700 font-semibold' : 'text-gray-500');
+    aviso.textContent = texto + fmtFechaHora(fecha);
+    nodo.appendChild(aviso);
+  }
+  if (limites.motivo === 'ventana') plazo('Anulación hasta ', limites.cancela_hasta, limites.horas_cancelacion);
+  else if (limites.motivo === 'reactivado') {
+    var aviso = document.createElement('small');
+    aviso.className = 'block text-amber-700 font-semibold';
+    aviso.textContent = 'Despacho vencido. Puedes anular el pedido.';
+    nodo.appendChild(aviso);
+  }
+  if (limites.motivo !== 'reactivado') plazo('Despacho hasta ', limites.despacho_hasta, limites.horas_despacho);
+}
+async function tvDetalle(id,box){try{var d=await tvApi('/api/vendedor/temporal/'+id);box.replaceChildren();box.classList.remove('hidden');(d.pedido.lineas||[]).forEach(function(l){var p=document.createElement('p');p.className='text-xs text-gray-600';p.textContent=(parseFloat(l.cantidad)||0)+' × '+l.nombre+' = '+fmtCop((parseFloat(l.precio)||0)*(parseFloat(l.cantidad)||0))+(l.contacto_nombre?(' → '+l.contacto_nombre):'')+((l.entregado||l.pagado)?(' ['+(l.entregado?'entregado':'')+(l.entregado&&l.pagado?'/':'')+(l.pagado?'pagó':'')+']'):'');if (l.pagado_en) p.append(' · ' + fmtFechaHora(l.pagado_en));box.appendChild(p);
+if (l.contacto_id && d.pedido.estado !== 'anulado') {
+  var pago = document.createElement('button');
+  pago.type = 'button';
+  pago.className = 'text-xs text-indigo-700 underline';
+  pago.textContent = l.pagado ? 'Desmarcar pago de ' + l.contacto_nombre : 'Marcar pago de ' + l.contacto_nombre;
+  pago.onclick = async function () {
+    pago.disabled = true;
+    try {
+      await tvApi('/api/vendedor/temporal/linea/' + l.id + '/marca', {pagado: !l.pagado});
+      await tvDetalle(id, box);
+    } catch (e) {
+      alert(e.message);
+      pago.disabled = false;
+    }
+  };
+  box.appendChild(pago);
+}
+});(d.pedido.reparto||[]).forEach(function(x){var q=document.createElement('p');q.className='text-xs text-gray-400';q.textContent=x.negocio+' → pedido '+x.pedido_real_id;box.appendChild(q)});var lim=d.pedido.limites||{};var info=document.createElement('div');info.className='text-xs text-gray-500 space-y-0.5';function lin(t){var p=document.createElement('p');p.textContent=t;info.appendChild(p)}if(d.pedido.estado==='confirmado'){if(lim.motivo==='ventana'&&lim.cancela_hasta)lin('Puedes anular hasta '+fmtFechaHora(lim.cancela_hasta));else if(lim.motivo==='reactivado')lin('El negocio no despachó a tiempo: puedes anular');else lin('Ventana de anulación cerrada');if(lim.despacho_hasta)lin('Despacho límite: '+fmtFechaHora(lim.despacho_hasta))}if(d.pedido.solicitud==='pendiente')lin('Solicitud de eliminación pendiente');box.appendChild(info);var acc=document.createElement('div');acc.className='flex gap-3 mt-1';if(lim.cancelable){var an=document.createElement('button');an.className='text-xs underline';an.textContent='Anular';an.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/anular',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(an)}if(d.pedido.estado==='despachado'){var rc=document.createElement('button');rc.className='text-xs font-bold underline';rc.textContent='Marcar recibido';rc.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/recibir',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(rc);if(!d.pedido.solicitud){var so=document.createElement('button');so.className='text-xs underline';so.textContent='Solicitar eliminación';so.onclick=function(){tvApi('/api/vendedor/temporal/'+id+'/solicitar',{}).then(function(){tvCargar();tvHistorial()}).catch(function(e){alert(e.message)})};acc.appendChild(so)}}box.appendChild(acc)}catch(e){alert(e.message)}}
 function agregarOfertaAlPedido(){var c=document.getElementById('sec-oferta');if(!c)return;tvApi('/api/vendedor/temporal/agregar',{producto_id:c.getAttribute('data-oferta'),cantidad:1}).then(function(){tvCargar()}).catch(function(e){alert(e.message)})}
 function copiarEnlaceOferta(btn){var c=document.getElementById('sec-oferta');if(!c)return;var url=c.getAttribute('data-enlace')||'';if(!url)return;function listo(){btn.textContent='Copiado'}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(listo,listo)}else{listo()}}
 document.addEventListener('DOMContentLoaded',function(){tvCargar();tvHistorial()});

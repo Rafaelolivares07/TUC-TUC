@@ -25,6 +25,9 @@
 <article>
 <h2>{{ ficha.nombre }}</h2>
 <p>{{ ficha.negocio }}</p>
+{% if ficha.historica %}
+<p>Oferta fuera del catálogo. Puedes revisar y liquidar sus comisiones.</p>
+{% else %}
 <form method="post">
 <input type="hidden" name="producto" value="{{ ficha.id }}">
 <input type="hidden" name="token" value="{{ token }}">
@@ -42,8 +45,9 @@
 <button class="btn clear" type="submit">Pausar comisión y enlaces</button>
 </form>
 {% elif condiciones %}<p>Comisión pausada.</p>{% endif %}
+{% endif %}
 </article>
-{% if condiciones and condiciones.activa %}
+{% if not ficha.historica and condiciones and condiciones.activa %}
 <article>
 <h2>Crear enlace</h2>
 <form method="post">
@@ -84,7 +88,28 @@
 <p>Confirma el cobro, la entrega y las devoluciones antes de liquidar.</p>
 <ul>
 {% for v in ventas %}
-<li>Pedido {{ v.pedido_id }} · {{ v.estado or 'Nuevo' }} · {{ canales.get(v.canal, 'Venta directa') }} · Promotor ${{ v.promotor_cop }} · Tuc-Tuc ${{ v.tuctuc_cop }}</li>
+<li>
+Pedido {{ v.pedido_id }} · {{ v.estado or 'Nuevo' }} · {{ canales.get(v.canal, 'Venta directa') }} · Promotor ${{ v.promotor_cop }} · Tuc-Tuc ${{ v.tuctuc_cop }}
+{% if v.anulada or v.estado in ('anulado','cancelado') %}
+  <p>Comisión anulada</p>
+{% elif v.liquidada_en %}
+  <p>Comisión pagada el {{ v.liquidada_en.strftime('%d/%m/%Y') }}</p>
+{% else %}
+<form method="post" onsubmit="return confirm(this.dataset.confirmacion)"
+  data-confirmacion="{{ '¿Confirmas que la comisión ya fue pagada?' if v.cobro_verificado_en else '¿Verificaste el cobro, la entrega y las devoluciones?' }}">
+<input type="hidden" name="producto" value="{{ ficha.id }}">
+<input type="hidden" name="pedido" value="{{ v.pedido_id }}">
+<input type="hidden" name="token" value="{{ token }}">
+{% if not v.cobro_verificado_en %}
+<button class="btn clear" name="accion" value="verificar_cobro">Confirmar cobro y entrega</button>
+{% elif v.promotor_cop > 0 %}
+<button class="btn clear" name="accion" value="registrar_liquidacion">Registrar comisión pagada</button>
+{% else %}
+<p>Cobro verificado</p>
+{% endif %}
+</form>
+{% endif %}
+</li>
 {% endfor %}
 </ul>
 </article>

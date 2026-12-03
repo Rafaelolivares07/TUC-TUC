@@ -22,7 +22,9 @@ class Registro:
             return {"id": 27, "nombre": "Diana", "telefono": "3151112222"}
         if "SELECT negocio_id FROM productos" in self.sql[-1][0]:
             return {"negocio_id": self.tercero["id"]}
-        return {"id": 51} if "INSERT INTO terceros" in self.sql[-1][0] else self.tercero
+        if "INSERT INTO terceros" in self.sql[-1][0]:
+            return {"id": 51, "nombre": "Nuevo"}
+        return self.tercero
 
     def fetchall(self):
         return [self.tercero] if self.tercero else []
@@ -448,6 +450,9 @@ class SesionConn(Registro):
         self.negocios = list(negocios)
 
     def fetchall(self):
+        if self.sql and "pin_fallos" in self.sql[-1][0]:
+            fila = self.fetchone()
+            return [dict(fila, pin_fallos=0, bloqueado=False, vencido=False)] if fila else []
         if self.sql and "UNION ALL" in self.sql[-1][0]:
             return self.negocios
         return super().fetchall()
@@ -672,6 +677,11 @@ class CompraMarketplaceTest(unittest.TestCase):
             self.assertIn("PIN incorrecto", r.json["error"])
         conn = SesionConn({"id": 61, "nombre": "D", "pin_seguridad": None})
         with patch.object(marketplace, "get_db_connection", return_value=conn):
+            r = self.client.post("/api/marketplace/identificar",
+                                 json={"telefono": "3001112233", "pin": "1234"})
+            self.assertEqual(r.status_code, 401)
+            with self.client.session_transaction() as s:
+                s["chat_tercero_id"] = 61
             r = self.client.post("/api/marketplace/identificar",
                                  json={"telefono": "3001112233", "pin": "1234"})
             self.assertTrue(r.json["ok"])

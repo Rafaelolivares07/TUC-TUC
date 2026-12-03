@@ -1,7 +1,7 @@
 """Condiciones comerciales, enlaces y comisiones de pedidos del Marketplace."""
 import json
 import re
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from secrets import token_urlsafe
 
 from .asegurar import asegurar_una_vez
@@ -16,6 +16,12 @@ CANALES = {
     "promotor": "Promoción del promotor",
     "pauta_promotor": "Pauta financiada por el promotor",
 }
+
+
+def importe_promotor(base, comision, parte):
+    centavo = Decimal("0.01")
+    total = (Decimal(str(base)) * comision / 100).quantize(centavo, rounding=ROUND_HALF_UP)
+    return (total * parte / 100).quantize(centavo, rounding=ROUND_HALF_UP)
 
 
 def porcentaje(valor):
@@ -116,10 +122,25 @@ def _anulada_p3():
         conn.commit()
 
 
+def _seguimiento_p4():
+    with get_db_connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('marketplace.comisiones.p4'))")
+        conn.execute("ALTER TABLE marketplace_campanas ADD COLUMN IF NOT EXISTS visitas bigint NOT NULL DEFAULT 0")
+        conn.execute("""
+            ALTER TABLE marketplace_comisiones_pedido
+                ADD COLUMN IF NOT EXISTS cobro_verificado_en timestamptz,
+                ADD COLUMN IF NOT EXISTS cobro_verificado_por integer,
+                ADD COLUMN IF NOT EXISTS liquidada_en timestamptz,
+                ADD COLUMN IF NOT EXISTS liquidada_por integer
+        """)
+        conn.commit()
+
+
 def asegurar_comisiones():
     asegurar_una_vez("marketplace.comisiones", _crear_tablas)
     asegurar_una_vez("marketplace.comisiones.p2", _condiciones_p2)
     asegurar_una_vez("marketplace.comisiones.p3", _anulada_p3)
+    asegurar_una_vez("marketplace.comisiones.p4", _seguimiento_p4)
 
 
 def activar_condiciones(conn, producto_id, negocio_id, comision, parte_promotor=None):

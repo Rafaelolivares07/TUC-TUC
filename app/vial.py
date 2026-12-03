@@ -515,8 +515,8 @@ def sembrar_params_sede(conn):
     for nombre, tipo in ((SEDE_LAT, "numerico"), (SEDE_LON, "numerico"), (SEDE_DIR, "texto")):
         conn.execute("""
             INSERT INTO parametros_sistema (nombre, tipo)
-            VALUES (%s, %s) ON CONFLICT (nombre) DO NOTHING
-        """, (nombre, tipo))
+            SELECT %s, %s WHERE NOT EXISTS (SELECT 1 FROM parametros_sistema WHERE nombre = %s)
+        """, (nombre, tipo, nombre))
 
 
 def geocode_direccion(direccion):

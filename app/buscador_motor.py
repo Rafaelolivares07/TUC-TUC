@@ -122,6 +122,8 @@ _SUGERIDOS = {'caja_pos', 'conta_tab_puc', 'catalogo_productos', 'entradas', 'ka
 _MIGRAR_GRANTS = (('tiendas.admin_caja', 'caja_pos'),)
 
 _CATALOGO_PANTALLAS = [
+    ('admin_parametros', 'Parámetros del Sistema', 'core.admin_parametros', '⚙️', 'Por clasificar', None, '/admin/parametros', ['parametros', 'parámetros', 'configuracion', 'configuración', 'ajustes', 'sistema', 'tarifas', 'pico y placa', 'sede', 'marketplace', 'peajes', 'grafo', 'transporte'], 5, True),
+    ('campanas_marketplace', 'Campañas del Marketplace', 'marketplace.campanas_marketplace', '📣', 'Por clasificar', None, '/admin/marketplace/campanas', ['campañas', 'campanas', 'condiciones', 'promotores', 'marketplace', 'ofertas', 'revisar', 'moderar'], 6, True),
     ('inicio', 'Inicio / Menú Principal', 'core.colaborador_inicio', '🏠', 'General', None, '/inicio', ['inicio', 'dashboard', 'panel', 'home', 'herramientas', 'menu principal', 'accesos'], 10, True),
     ('portal', 'Desk', 'core.colaborador_portal', '🏢', 'General', None, '/portal', ['desk', 'portal', 'portada', 'buscar', 'buscador', 'lanzador'], 20, True),
     ('agenda', 'Agenda', 'agenda.agenda', '🗓️', 'General', None, '/agenda', ['agenda', 'tareas', 'pendientes', 'recordatorios', 'por hacer', 'lista de tareas'], 30, True),

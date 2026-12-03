@@ -2082,6 +2082,57 @@ def _asegurar_pantallas_catalogo(conn):
     return asegurar_una_vez('core.pantallas_catalogo', lambda: _asegurar_pantallas_catalogo_impl(conn))
 
 
+def _sembrar_fila_pantalla(conn, _clave, _nombre, _ep, _icono, _mod, _q, _tpl, _kws, _ord, _ot):
+    from ..buscador_motor import _SUGERIDOS
+    import json as _json
+    _k = _json.dumps(_kws, ensure_ascii=False)
+    _sug = _clave in _SUGERIDOS
+    _por_clave = conn.execute(
+        "SELECT 1 FROM pantallas WHERE clave = %s LIMIT 1", (_clave,)).fetchone()
+    if _q:
+        _w = "endpoint = %s AND query = %s"
+        _wp = (_ep, _q)
+    else:
+        _w = "endpoint = %s AND (query IS NULL OR query = '')"
+        _wp = (_ep,)
+    if _por_clave:
+        # Autoritativo por clave (repara endpoint/query cruzados)
+        conn.execute(
+            """UPDATE pantallas SET nombre = %s, endpoint = %s, icono = %s,
+                      modulo = CASE WHEN COALESCE(orden_manual, FALSE) THEN modulo ELSE %s END,
+                      query = %s, url_tpl = %s, keywords = %s,
+                      orden = CASE WHEN COALESCE(orden_manual, FALSE) THEN orden ELSE %s END,
+                      sugerido = %s
+               WHERE clave = %s""",
+            (_nombre, _ep, _icono, _mod, _q, _tpl, _k, _ord, _sug, _clave))
+    else:
+        _row = conn.execute(
+            "SELECT id FROM pantallas WHERE " + _w + " ORDER BY id LIMIT 1", _wp).fetchone()
+        if _row:
+            # Autoritativo por endpoint (unifica clave; respeta otorgable)
+            conn.execute(
+                """UPDATE pantallas SET clave = %s, nombre = %s,
+                          modulo = CASE WHEN COALESCE(orden_manual, FALSE) THEN modulo ELSE %s END,
+                          url_tpl = %s, keywords = %s, icono = %s,
+                          orden = CASE WHEN COALESCE(orden_manual, FALSE) THEN orden ELSE %s END,
+                          sugerido = %s
+                   WHERE id = %s""",
+                (_clave, _nombre, _mod, _tpl, _k, _icono, _ord, _sug, _row['id']))
+        else:
+            conn.execute(
+                """INSERT INTO pantallas (clave, nombre, endpoint, icono, modulo, query, url_tpl,
+                                          keywords, orden, otorgable, sugerido)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (clave) DO NOTHING""",
+                (_clave, _nombre, _ep, _icono, _mod, _q, _tpl, _k, _ord, _ot, _sug))
+    conn.execute(
+        """DELETE FROM pantallas WHERE """ + _w + """
+            AND clave IS DISTINCT FROM %s
+            AND NOT EXISTS (SELECT 1 FROM permisos_terceros WHERE pantalla_id = pantallas.id)""",
+        tuple(_wp) + (_clave,))
+
+
+
 def _asegurar_pantallas_catalogo_impl(conn):
     """Crea/extiende pantallas y siembra el catalogo unico (omni+menu+otorgar)."""
     from ..buscador_motor import _CATALOGO_PANTALLAS, _SUGERIDOS, _MIGRAR_GRANTS
@@ -2098,52 +2149,15 @@ def _asegurar_pantallas_catalogo_impl(conn):
     for _col, _typ in (('modulo', 'TEXT'), ('query', 'TEXT'), ('url_tpl', 'TEXT'),
                        ('keywords', 'TEXT'), ('orden', 'INTEGER DEFAULT 0'),
                        ('otorgable', 'BOOLEAN DEFAULT TRUE'),
-                       ('sugerido', 'BOOLEAN DEFAULT FALSE')):
+                       ('sugerido', 'BOOLEAN DEFAULT FALSE'),
+                       ('orden_manual', 'BOOLEAN DEFAULT FALSE')):
         conn.execute(f"ALTER TABLE pantallas ADD COLUMN IF NOT EXISTS {_col} {_typ}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pantallas_clave ON pantallas (clave)")
     conn.execute("UPDATE pantallas SET otorgable = TRUE WHERE otorgable IS NULL")
     conn.execute("UPDATE pantallas SET sugerido = FALSE WHERE sugerido IS NULL")
     conn.execute("UPDATE pantallas SET orden = 9000 + id WHERE orden IS NULL OR orden = 0")
     for (_clave, _nombre, _ep, _icono, _mod, _q, _tpl, _kws, _ord, _ot) in _CATALOGO_PANTALLAS:
-        _k = _json.dumps(_kws, ensure_ascii=False)
-        _sug = _clave in _SUGERIDOS
-        _por_clave = conn.execute(
-            "SELECT 1 FROM pantallas WHERE clave = %s LIMIT 1", (_clave,)).fetchone()
-        if _q:
-            _w = "endpoint = %s AND query = %s"
-            _wp = (_ep, _q)
-        else:
-            _w = "endpoint = %s AND (query IS NULL OR query = '')"
-            _wp = (_ep,)
-        if _por_clave:
-            # Autoritativo por clave (repara endpoint/query cruzados)
-            conn.execute(
-                """UPDATE pantallas SET nombre = %s, endpoint = %s, icono = %s, modulo = %s,
-                          query = %s, url_tpl = %s, keywords = %s, orden = %s, sugerido = %s
-                   WHERE clave = %s""",
-                (_nombre, _ep, _icono, _mod, _q, _tpl, _k, _ord, _sug, _clave))
-        else:
-            _row = conn.execute(
-                "SELECT id FROM pantallas WHERE " + _w + " ORDER BY id LIMIT 1", _wp).fetchone()
-            if _row:
-                # Autoritativo por endpoint (unifica clave; respeta otorgable)
-                conn.execute(
-                    """UPDATE pantallas SET clave = %s, nombre = %s, modulo = %s, url_tpl = %s,
-                              keywords = %s, icono = %s, orden = %s, sugerido = %s
-                       WHERE id = %s""",
-                    (_clave, _nombre, _mod, _tpl, _k, _icono, _ord, _sug, _row['id']))
-            else:
-                conn.execute(
-                    """INSERT INTO pantallas (clave, nombre, endpoint, icono, modulo, query, url_tpl,
-                                              keywords, orden, otorgable, sugerido)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                       ON CONFLICT (clave) DO NOTHING""",
-                    (_clave, _nombre, _ep, _icono, _mod, _q, _tpl, _k, _ord, _ot, _sug))
-        conn.execute(
-            """DELETE FROM pantallas WHERE """ + _w + """
-                AND clave IS DISTINCT FROM %s
-                AND NOT EXISTS (SELECT 1 FROM permisos_terceros WHERE pantalla_id = pantallas.id)""",
-            tuple(_wp) + (_clave,))
+        _sembrar_fila_pantalla(conn, _clave, _nombre, _ep, _icono, _mod, _q, _tpl, _kws, _ord, _ot)
 
     for (_viejo_ep, _nueva_clave) in _MIGRAR_GRANTS:
         _sid = conn.execute(
@@ -2228,6 +2242,7 @@ _ICONOS_MENU = {
     'tiendas': 'bi-shop',
     'restaurantes': 'bi-cup-hot',
     'crm': 'bi-people',
+    'marketplace': 'bi-shop',
     'agenda': 'bi-calendar-check',
     'pastillero': 'bi-capsule',
     'clinico': 'bi-clipboard-pulse',
@@ -2308,6 +2323,39 @@ def core_pantallas_catalogo():
     
     return render_template('pantallas_catalogo.html', 
                            pantallas=[dict(r) for r in rows])
+
+
+@bp.route('/api/desk/menu/ordenar', methods=['POST'])
+@admin_required
+def api_desk_menu_ordenar():
+    """Guarda orden manual del menu desk (drag & drop); el seed lo respeta."""
+    data = request.get_json(silent=True) or {}
+    moves = data.get('moves')
+    if not isinstance(moves, list) or not moves or len(moves) > 500:
+        return jsonify(ok=False, error='moves inválido.'), 400
+    try:
+        from ..db import get_db_connection
+        conn = get_db_connection()
+        n = 0
+        for m in moves:
+            try:
+                pid = int(m.get('id'))
+                orden = int(m.get('orden'))
+            except (TypeError, ValueError):
+                conn.close()
+                return jsonify(ok=False, error='id/orden inválidos.'), 400
+            modulo = (m.get('modulo') or '').strip()
+            if not modulo or len(modulo) > 60:
+                conn.close()
+                return jsonify(ok=False, error='modulo inválido.'), 400
+            conn.execute("UPDATE pantallas SET modulo = %s, orden = %s, orden_manual = TRUE WHERE id = %s",
+                         (modulo, orden, pid))
+            n += 1
+        conn.commit()
+        conn.close()
+        return jsonify(ok=True, actualizados=n)
+    except Exception as e:
+        return jsonify(ok=False, error=str(e)), 500
 
 
 # ── BUSCADOR OMNIBOX Y VISOR DE MANUALES ─────────────────────────────────────

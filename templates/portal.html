@@ -29,6 +29,13 @@
     #menu-desk-grip{position:absolute;top:0;right:-6px;width:12px;height:100%;cursor:ew-resize;touch-action:none;z-index:5;}
     #menu-desk-grip::after{content:'';position:absolute;top:0;bottom:0;left:5px;width:2px;background:transparent;border-radius:2px;}
     #menu-desk-grip:hover::after{background:#cbd5e1;}
+    #menu-desk.organizando [data-acordeon]{cursor:default;}
+    #menu-desk.organizando nav a[data-pid]{cursor:grab;position:relative;}
+    #menu-desk.organizando nav a[data-pid].arrastrando{opacity:.4;}
+    #menu-desk .fantasma-arrastre{position:fixed;z-index:80;pointer-events:none;opacity:.9;background:#fff;border:1px solid #cbd5e1;border-radius:.5rem;box-shadow:0 8px 24px rgba(15,23,42,.18);padding:.5rem .75rem;font-size:13px;color:#0f172a;max-width:220px;}
+    #menu-desk .linea-insercion{height:2px;background:#4f46e5;border-radius:2px;margin:1px 6px;}
+    #menu-desk .seccion-destino{outline:2px dashed #4f46e5;outline-offset:-2px;border-radius:.5rem;}
+    #menu-desk.organizando nav a[data-pid]{touch-action:none;}
   </style>
 </head>
 <body data-page="portal" class="bg-white min-h-screen flex flex-col justify-between text-slate-800 selection:bg-indigo-500 selection:text-white{% if session.get('_su_original') %} pb-12{% endif %}">
@@ -146,6 +153,11 @@
   <aside id="menu-desk" aria-label="Menú" class="fixed top-0 left-0 h-full w-64 bg-white border-r border-slate-200 z-50 flex flex-col shadow-xl">
     <div class="flex items-center justify-between pl-4 pr-2 h-14 border-b border-slate-100 shrink-0">
       <span class="font-semibold text-sm text-slate-900">Menú</span>
+      {% if session.get('rol') == 'Administrador' %}
+      <button id="menu-desk-organizar" type="button" aria-label="Organizar menú" title="Organizar menú (arrastrar)" class="p-2 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition bg-transparent border-0 cursor-pointer">
+        <i class="bi bi-pencil-fill text-base leading-none"></i>
+      </button>
+      {% endif %}
       <button id="menu-desk-cerrar" type="button" aria-label="Cerrar menú" class="p-2 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition bg-transparent border-0 cursor-pointer">
         <i class="bi bi-x-lg text-base leading-none"></i>
       </button>
@@ -166,7 +178,7 @@
         <div data-panel class="hidden pl-2 pb-1">
           {% for pant in sec['items'] %}
           {% if pant.resolved_url != '#' %}
-          <a href="{{ pant.resolved_url }}" target="_blank" rel="noopener" title="{{ pant.nombre }}" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 no-underline transition">
+          <a href="{{ pant.resolved_url }}" target="_blank" rel="noopener" title="{{ pant.nombre }}" data-pid="{{ pant.id }}" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] text-slate-600 hover:bg-slate-50 hover:text-slate-900 no-underline transition">
             <i class="bi {{ pant.icono_bi or 'bi-grid' }} w-5 shrink-0 text-center text-slate-400 text-sm not-italic"></i>
             <span class="truncate">{{ pant.nombre }}</span>
           </a>
@@ -228,6 +240,145 @@
         });
       })();
       try { if (localStorage.getItem(KEY) === '1') abrir(true); } catch (e) {}
+      /* Organizador del menu (admin): arrastrar para clasificar. Pointer = mouse + touch. */
+      (function(){
+        var aside = document.getElementById('menu-desk');
+        var toggle = document.getElementById('menu-desk-organizar');
+        if (!aside || !toggle) return;
+        var nav = aside.querySelector('nav');
+        var activo = false, arr = null, btnSec = null;
+        function secciones() { return Array.prototype.slice.call(nav.querySelectorAll(':scope > div')); }
+        function moduloDe(sec) { var h = sec.querySelector('[data-acordeon] span'); return h ? h.textContent.trim() : ''; }
+        function setModo(on) {
+          activo = on;
+          aside.classList.toggle('organizando', on);
+          toggle.classList.toggle('text-indigo-600', on);
+          if (on && !btnSec) {
+            btnSec = document.createElement('button');
+            btnSec.type = 'button';
+            btnSec.textContent = '+ Sección';
+            btnSec.className = 'w-full mt-1 px-3 py-2 rounded-lg text-[13px] font-semibold text-indigo-600 hover:bg-indigo-50 transition bg-transparent border border-dashed border-indigo-200 cursor-pointer';
+            btnSec.addEventListener('click', function(e) {
+              e.stopPropagation();
+              var nombre = (window.prompt('Nombre de la sección:', '') || '').trim();
+              if (!nombre) return;
+              var div = document.createElement('div');
+              div.className = 'mb-1';
+              div.innerHTML = '<button type="button" data-acordeon aria-expanded="true" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] font-semibold text-slate-700 hover:bg-slate-50 transition bg-transparent border-0 cursor-pointer"><span></span><i class="bi bi-chevron-down text-xs text-slate-400"></i></button><div data-panel class="pl-2 pb-1"></div>';
+              div.querySelector('[data-acordeon] span').textContent = nombre;
+              nav.insertBefore(div, btnSec);
+              var h = div.querySelector('[data-acordeon]');
+              var panel = div.querySelector('[data-panel]');
+              h.addEventListener('click', function() { panel.classList.toggle('hidden'); });
+            });
+            nav.appendChild(btnSec);
+          } else if (!on && btnSec && btnSec.parentElement) {
+            btnSec.parentElement.removeChild(btnSec);
+            btnSec = null;
+          }
+          if (!on && arr) cancelar();
+        }
+        toggle.addEventListener('click', function(e) { e.stopPropagation(); setModo(!activo); });
+        document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && activo) setModo(false); });
+        nav.addEventListener('click', function(e) {
+          if (!activo) return;
+          if (e.target.closest('a[data-pid]')) { e.preventDefault(); e.stopPropagation(); }
+        }, true);
+        nav.addEventListener('pointerdown', function(e) {
+          if (!activo) return;
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          var a = e.target.closest ? e.target.closest('a[data-pid]') : null;
+          if (!a) return;
+          e.preventDefault();
+          var f = document.createElement('div');
+          f.className = 'fantasma-arrastre';
+          f.textContent = a.textContent.trim();
+          f.style.left = (e.clientX + 8) + 'px';
+          f.style.top = (e.clientY - 10) + 'px';
+          document.body.appendChild(f);
+          a.classList.add('arrastrando');
+          arr = { el: a, fantasma: f, linea: null, sec: null };
+          try { nav.setPointerCapture(e.pointerId); } catch (err) {}
+        });
+        function limpiarMarcas() {
+          nav.querySelectorAll('.linea-insercion').forEach(function(x) { x.remove(); });
+          nav.querySelectorAll('.seccion-destino').forEach(function(x) { x.classList.remove('seccion-destino'); });
+          if (arr) { arr.linea = null; arr.sec = null; }
+        }
+        nav.addEventListener('pointermove', function(e) {
+          if (!arr) return;
+          arr.fantasma.style.left = (e.clientX + 8) + 'px';
+          arr.fantasma.style.top = (e.clientY - 10) + 'px';
+          arr.fantasma.style.display = 'none';
+          var bajo = document.elementFromPoint(e.clientX, e.clientY);
+          arr.fantasma.style.display = '';
+          limpiarMarcas();
+          if (!bajo || !bajo.closest) return;
+          var item = bajo.closest('a[data-pid]');
+          var sec = bajo.closest('#menu-desk nav > div');
+          if (item && item !== arr.el) {
+            var r = item.getBoundingClientRect();
+            var antes = (e.clientY - r.top) < r.height / 2;
+            var ln = document.createElement('div');
+            ln.className = 'linea-insercion';
+            item.parentElement.insertBefore(ln, antes ? item : item.nextSibling);
+            arr.linea = ln; arr.sec = sec;
+          } else if (sec) {
+            sec.classList.add('seccion-destino');
+            arr.sec = sec;
+          }
+          var nr = nav.getBoundingClientRect();
+          if (e.clientY < nr.top + 28) nav.scrollTop -= 8;
+          else if (e.clientY > nr.bottom - 28) nav.scrollTop += 8;
+        });
+        function cancelar() {
+          if (!arr) return;
+          arr.el.classList.remove('arrastrando');
+          if (arr.fantasma.parentElement) arr.fantasma.parentElement.removeChild(arr.fantasma);
+          limpiarMarcas();
+          arr = null;
+        }
+        nav.addEventListener('pointerup', function(e) {
+          if (!arr) return;
+          var el = arr.el, linea = arr.linea, sec = arr.sec;
+          var panelDest = null, ref = null;
+          if (linea && linea.parentElement) {
+            panelDest = linea.parentElement;
+            ref = linea.nextSibling;
+            if (ref === el) ref = el.nextSibling;
+          } else if (sec) {
+            panelDest = sec.querySelector('[data-panel]');
+          }
+          cancelar();
+          if (!panelDest) return;
+          var yaAhi = (ref && ref.previousSibling === el) || (!ref && panelDest.lastElementChild === el);
+          if (!yaAhi) {
+            if (ref && ref.parentElement === panelDest) panelDest.insertBefore(el, ref);
+            else panelDest.appendChild(el);
+            guardarOrden();
+          }
+        });
+        nav.addEventListener('pointercancel', cancelar);
+        function guardarOrden() {
+          var moves = [], i = 0;
+          secciones().forEach(function(sec) {
+            var mod = moduloDe(sec);
+            if (!mod) return;
+            sec.querySelectorAll('a[data-pid]').forEach(function(a) {
+              i += 10;
+              moves.push({ id: parseInt(a.getAttribute('data-pid'), 10), modulo: mod, orden: i });
+            });
+          });
+          if (!moves.length) return;
+          fetch('/api/desk/menu/ordenar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ moves: moves })
+          }).then(function(r) { return r.json(); }).then(function(d) {
+            if (!d.ok && window.console) console.error('orden menu:', d.error);
+          }).catch(function(err) { if (window.console) console.error('orden menu:', err); });
+        }
+      })();
     })();
   </script>
   {% endif %}

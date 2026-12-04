@@ -859,7 +859,7 @@ if (clienteData && clienteData.nombre) {
 </div>
 
 <!-- Modal selección de variante -->
-<div id="modal-variante-cli" class="hidden fixed inset-0 z-50 flex items-end justify-center bg-black/50">
+<div id="modal-variante-cli" class="hidden fixed inset-0 z-50 flex items-end justify-center bg-black/50" onclick="if(event.target===this)cerrarModalVariante()">
     <div class="modal-card bg-white w-full max-w-lg rounded-t-2xl p-5 max-h-[85vh] overflow-y-auto">
 
         <!-- Galería de fotos -->

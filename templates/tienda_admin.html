@@ -729,9 +729,19 @@
                 </div>
             </div>
 
-            <!-- Tema -->
+            <!-- Experiencia -->
             <div class="mb-8">
-                <h3 class="font-bold text-gray-700 mb-3">Tema</h3>
+                <h3 class="font-bold text-gray-700 mb-2">Pantalla inicial</h3>
+                <label class="flex items-center gap-3 cursor-pointer mb-4">
+                    <input type="checkbox" id="chk-pantalla-experiencial" {{ 'checked' if tienda.pantalla_experiencial else '' }} onchange="guardarExperiencia()" class="w-5 h-5 accent-rose-500">
+                    <span class="text-sm text-gray-600">Usar pantalla experiencial antes de categorias</span>
+                </label>
+            </div>
+
+            <!-- Paleta de colores -->
+            <div class="mb-8">
+                <h3 class="font-bold text-gray-700 mb-1">Paleta de colores</h3>
+                <p class="text-xs text-gray-400 mb-3">Tema y color de acciones de tu página. Se guarda solo.</p>
                 <div class="flex gap-4">
                     {% for tema, etiqueta in [('claro', 'Claro'), ('oscuro', 'Oscuro'), ('marfil', 'Marfil')] %}
                     <button type="button" onclick="cambiarTema('{{ tema }}')" data-tema-tienda="{{ tema }}"
@@ -743,17 +753,11 @@
                 </div>
             </div>
 
-            <!-- Experiencia -->
-            <div class="mb-8">
-                <h3 class="font-bold text-gray-700 mb-2">Pantalla inicial</h3>
-                <label class="flex items-center gap-3 cursor-pointer mb-4">
-                    <input type="checkbox" id="chk-pantalla-experiencial" {{ 'checked' if tienda.pantalla_experiencial else '' }} onchange="guardarExperiencia()" class="w-5 h-5 accent-rose-500">
-                    <span class="text-sm text-gray-600">Usar pantalla experiencial antes de categorias</span>
-                </label>
-            </div>
-
             {% set color_accion_actual = tienda.color_accion or '#e11d48' %}
             {% include 'partials/color_accion_selector.html' %}
+            {% set vp_nombre = tienda.nombre %}
+            {% set vp_tema_default = tienda.tema or 'claro' %}
+            {% include 'partials/vista_previa_diseno.html' %}
 
             <!-- Bloques experienciales -->
             <div class="mb-8">
@@ -2882,6 +2886,7 @@ function seleccionarColorAccion(color) {
         b.classList.toggle('border-white', b.dataset.colorAccion !== color);
     });
     guardarExperiencia();
+    actualizarVistaPrevia(null, color);
 }
 
 async function guardarExperiencia() {
@@ -3896,6 +3901,7 @@ async function cambiarTema(tema) {
                 boton.classList.toggle('border-gray-200', !seleccionado);
             });
             toast('Tema actualizado');
+            actualizarVistaPrevia(tema);
         } else toast(data.error || 'Error', true);
     } catch(e) { toast('Error de conexion', true); }
 }

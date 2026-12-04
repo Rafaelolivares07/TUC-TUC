@@ -768,6 +768,9 @@
                     </button>
                 </div>
             </div>
+            {% set vp_nombre = restaurante.nombre %}
+            {% set vp_tema_default = restaurante.tema or 'claro' %}
+            {% include 'partials/vista_previa_diseno.html' %}
         </div>
 
     </div>
@@ -2678,6 +2681,7 @@ function seleccionarColorAccion(color) {
         boton.classList.toggle('border-white', boton.dataset.colorAccion !== color);
     });
     guardarDisenoRestaurante('Color actualizado', false);
+    actualizarVistaPrevia(null, color);
 }
 
 async function toggleExperiencia() {
@@ -2957,6 +2961,7 @@ async function cambiarTema(tema) {
                 btnClaro.className = 'flex-1 border-2 rounded-xl py-4 text-center font-bold transition border-gray-200 text-gray-500 hover:border-gray-300';
             }
             toast(`Tema cambiado a ${tema}`);
+            actualizarVistaPrevia(tema);
         } else {
             toast(data.error || 'Error al cambiar tema', true);
         }

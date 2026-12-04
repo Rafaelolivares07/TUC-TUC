@@ -59,6 +59,17 @@ def _crear_tablas_impl(conn):
             ip VARCHAR(50),
             created_at TIMESTAMPTZ DEFAULT NOW()
         )""",
+        """CREATE TABLE IF NOT EXISTS admin_agent_forzados (
+            id SERIAL PRIMARY KEY,
+            cliente_id VARCHAR(100) NOT NULL,
+            rama VARCHAR(20) NOT NULL,
+            consulta_id INTEGER,
+            estado VARCHAR(20) DEFAULT 'enviado',
+            detalle TEXT,
+            usuario_id INTEGER,
+            created_at TIMESTAMPTZ DEFAULT NOW(),
+            respondida_at TIMESTAMPTZ
+        )""",
         """CREATE TABLE IF NOT EXISTS reporte_permisos (
             id SERIAL PRIMARY KEY,
             reporte_id VARCHAR(100) NOT NULL,
@@ -80,6 +91,9 @@ def _crear_tablas_impl(conn):
         'ALTER TABLE admin_agent_sesiones ADD COLUMN IF NOT EXISTS empresas_cache JSONB',
         'ALTER TABLE admin_agent_sesiones ADD COLUMN IF NOT EXISTS cuentas_cache JSONB',
         'ALTER TABLE admin_agent_sesiones ADD COLUMN IF NOT EXISTS ruta_modificada_at TIMESTAMPTZ',
+        'ALTER TABLE admin_agent_sesiones ADD COLUMN IF NOT EXISTS auto_interfases BOOLEAN',
+        'ALTER TABLE admin_agent_sesiones ADD COLUMN IF NOT EXISTS auto_agentes BOOLEAN',
+        'ALTER TABLE admin_agent_sesiones ADD COLUMN IF NOT EXISTS daemon_version VARCHAR(50)',
         'ALTER TABLE reporte_permisos ADD COLUMN IF NOT EXISTS usuario_id INTEGER',
         'ALTER TABLE reporte_permisos ALTER COLUMN cliente_id DROP NOT NULL',
     ]:
@@ -114,6 +128,11 @@ def checkin():
     ruta_bd    = (data.get('ruta_bd') or '').strip()
     version    = (data.get('version') or '').strip() or None
     db_version = (data.get('db_version') or '').strip() or None
+    _ai = data.get('auto_interfases')
+    _aa = data.get('auto_agentes')
+    auto_interfases = None if _ai is None else bool(_ai)
+    auto_agentes    = None if _aa is None else bool(_aa)
+    daemon_version  = (data.get('daemon_version') or '').strip() or None
     empresas   = data.get('empresas')
     cuentas    = data.get('cuentas')
     empresas_json = json.dumps(empresas) if isinstance(empresas, list) else None
@@ -134,11 +153,15 @@ def checkin():
             conn.execute(
                 "UPDATE admin_agent_sesiones SET nombre=%s, ip_local=%s, ruta_bd=%s, version=COALESCE(%s, version), "
                 "db_version=COALESCE(%s, db_version), "
+                "auto_interfases=COALESCE(%s, auto_interfases), "
+                "auto_agentes=COALESCE(%s, auto_agentes), "
+                "daemon_version=COALESCE(%s, daemon_version), "
                 "empresas_cache=COALESCE(%s::jsonb, empresas_cache), "
                 "cuentas_cache=COALESCE(%s::jsonb, cuentas_cache), "
                 "ruta_modificada_at=CASE WHEN %s::boolean THEN NOW() ELSE ruta_modificada_at END, "
                 "activo=TRUE, ultimo_ping=NOW() WHERE id=%s",
-                (nombre, ip_local, ruta_bd, version, final_db_ver, empresas_json, cuentas_json, ruta_cambiada, existing['id'])
+                (nombre, ip_local, ruta_bd, version, final_db_ver, auto_interfases, auto_agentes,
+                 daemon_version, empresas_json, cuentas_json, ruta_cambiada, existing['id'])
             )
             conn.commit()
             return jsonify({'ok': True, 'token': token, 'reused': True, 'db_version': final_db_ver})
@@ -146,9 +169,10 @@ def checkin():
         token = secrets.token_hex(24)
         final_db_ver = db_version or datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')
         conn.execute(
-            "INSERT INTO admin_agent_sesiones (cliente_id, token, nombre, ip_local, ruta_bd, version, db_version, empresas_cache, cuentas_cache, ruta_modificada_at) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb, NOW())",
-            (cliente_id, token, nombre, ip_local, ruta_bd, version, final_db_ver, empresas_json, cuentas_json)
+            "INSERT INTO admin_agent_sesiones (cliente_id, token, nombre, ip_local, ruta_bd, version, db_version, empresas_cache, cuentas_cache, ruta_modificada_at, auto_interfases, auto_agentes, daemon_version) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb, NOW(),%s,%s,%s)",
+            (cliente_id, token, nombre, ip_local, ruta_bd, version, final_db_ver, empresas_json, cuentas_json,
+             auto_interfases, auto_agentes, daemon_version)
         )
         conn.commit()
         return jsonify({'ok': True, 'token': token, 'db_version': final_db_ver})
@@ -242,6 +266,11 @@ def ping():
     empresas      = data.get('empresas')
     cuentas       = data.get('cuentas')
     ruta_cambiada = bool(data.get('ruta_cambiada'))
+    _pai = data.get('auto_interfases')
+    _paa = data.get('auto_agentes')
+    ping_auto_interfases = None if _pai is None else bool(_pai)
+    ping_auto_agentes    = None if _paa is None else bool(_paa)
+    ping_daemon_version  = (data.get('daemon_version') or '').strip() or None
     empresas_json = json.dumps(empresas) if isinstance(empresas, list) else None
     cuentas_json  = json.dumps(cuentas) if isinstance(cuentas, list) else None
 
@@ -254,11 +283,15 @@ def ping():
             "nombre=COALESCE(%s, nombre), "
             "version=COALESCE(%s, version), "
             "db_version=CASE WHEN %s::boolean OR %s IS NOT NULL THEN COALESCE(%s, TO_CHAR(NOW(), 'YYYYMMDDHH24MISS')) ELSE db_version END, "
+            "auto_interfases=COALESCE(%s, auto_interfases), "
+            "auto_agentes=COALESCE(%s, auto_agentes), "
+            "daemon_version=COALESCE(%s, daemon_version), "
             "empresas_cache=COALESCE(%s::jsonb, empresas_cache), "
             "cuentas_cache=COALESCE(%s::jsonb, cuentas_cache), "
             "ruta_modificada_at=CASE WHEN %s::boolean THEN NOW() ELSE ruta_modificada_at END "
             "WHERE token=%s AND activo=TRUE RETURNING id, db_version",
-            (ruta_bd, nombre, version, ruta_cambiada, db_version, db_version, empresas_json, cuentas_json, ruta_cambiada, token)
+            (ruta_bd, nombre, version, ruta_cambiada, db_version, db_version, ping_auto_interfases,
+             ping_auto_agentes, ping_daemon_version, empresas_json, cuentas_json, ruta_cambiada, token)
         ).fetchone()
         if not sesion:
             return jsonify({'ok': False, 'error': 'sesión inválida'}), 401
@@ -301,6 +334,16 @@ def respuesta():
         from psycopg2.extras import Json as PgJson
         payload = PgJson(resp_data if resp_data is not None else {'error': error})
         estado  = 'error' if error else 'lista'
+        con = conn.execute(
+            "SELECT sesion_id, tipo FROM admin_agent_consultas WHERE id=%s AND sesion_id=%s",
+            (consulta_id, sesion['id'])
+        ).fetchone()
+        if con and con['tipo'] == 'forzar_update':
+            det = json.dumps(resp_data, ensure_ascii=False)[:2000] if resp_data is not None else (error or '')
+            conn.execute(
+                "UPDATE admin_agent_forzados SET estado=%s, detalle=%s, respondida_at=NOW() WHERE consulta_id=%s",
+                (estado, det, consulta_id)
+            )
         conn.execute(
             "UPDATE admin_agent_consultas SET respuesta=%s, estado=%s, respondida_at=NOW() "
             "WHERE id=%s AND sesion_id=%s",
@@ -504,7 +547,8 @@ def agentes():
         if session.get('rol') == 'Administrador':
             rows = conn.execute("""
                 SELECT DISTINCT ON (cliente_id)
-                    cliente_id, nombre, alias, ip_local, ruta_bd, activo, ultimo_ping
+                    cliente_id, nombre, alias, ip_local, ruta_bd, activo, ultimo_ping,
+                    version, daemon_version, auto_interfases, auto_agentes
                 FROM admin_agent_sesiones
                 WHERE ultimo_ping > NOW() - INTERVAL '24 hours'
                 ORDER BY cliente_id, ultimo_ping DESC, id DESC
@@ -512,7 +556,8 @@ def agentes():
         else:
             rows = conn.execute("""
                 SELECT DISTINCT ON (s.cliente_id)
-                    s.cliente_id, s.nombre, s.alias, s.ip_local, s.ruta_bd, s.activo, s.ultimo_ping
+                    s.cliente_id, s.nombre, s.alias, s.ip_local, s.ruta_bd, s.activo, s.ultimo_ping,
+                    s.version, s.daemon_version, s.auto_interfases, s.auto_agentes
                 FROM admin_agent_sesiones s
                 JOIN admin_agent_permisos p ON p.cliente_id = s.cliente_id
                 WHERE p.usuario_id = %s
@@ -533,6 +578,10 @@ def agentes():
                 'alias':      r['alias'] or '',
                 'ip_local':   r['ip_local'] or '',
                 'ruta_bd':    r['ruta_bd'] or '',
+                'version':    r['version'] or '',
+                'daemon_version': r['daemon_version'] or '',
+                'auto_interfases': r['auto_interfases'],
+                'auto_agentes': r['auto_agentes'],
                 'conectado':  bool(r['activo']) and lag < 30,
                 'lag':        lag,
             })
@@ -891,10 +940,89 @@ def sar_usuarios_delete(uid):
 
 # ── Página de permisos ────────────────────────────────────────────────────────
 
+@bp.route('/admin/agentes/versiones')
+@solo_admin
+def versiones_page():
+    return render_template('admin_agentes_versiones.html',
+                           agentes=VERSIONES_AGENTES, interfases=VERSIONES_INTERFASES)
+
+
+@bp.route('/admin/agentes/forzados')
+@solo_admin
+def forzados_page():
+    return render_template('admin_agentes_forzados.html')
+
+
 @bp.route('/admin/permisos-reportes')
 @solo_admin
 def permisos_reportes_page():
     return render_template('admin_permisos_reportes.html', reportes=REPORTES_CATALOGO)
+
+
+# ── Forzado de updates (consola Flota → consulta estructurada + auditoría) ────
+
+@bp.route('/api/admin-agent/forzar', methods=['POST'])
+@solo_admin
+def forzar():
+    data       = request.get_json() or {}
+    cliente_id = (data.get('cliente_id') or '').strip()
+    rama       = (data.get('rama') or '').strip().lower()
+    if not cliente_id or rama not in ('agentes', 'interfases'):
+        return jsonify({'ok': False, 'error': 'cliente_id y rama (agentes|interfases) requeridos'}), 400
+    conn = get_db_connection()
+    try:
+        _crear_tablas(conn)
+        sesion = conn.execute(
+            "SELECT id FROM admin_agent_sesiones WHERE cliente_id=%s AND activo=TRUE ORDER BY ultimo_ping DESC, id DESC LIMIT 1",
+            (cliente_id,)
+        ).fetchone()
+        if not sesion:
+            return jsonify({'ok': False, 'error': 'Agente no conectado'}), 404
+        row = conn.execute(
+            "INSERT INTO admin_agent_consultas (sesion_id, tipo, parametros) VALUES (%s,%s,%s) RETURNING id",
+            (sesion['id'], 'forzar_update', json.dumps({'rama': rama}))
+        ).fetchone()
+        frow = conn.execute(
+            "INSERT INTO admin_agent_forzados (cliente_id, rama, consulta_id, usuario_id) VALUES (%s,%s,%s,%s) RETURNING id",
+            (cliente_id, rama, row['id'], session.get('usuario_id'))
+        ).fetchone()
+        conn.commit()
+        return jsonify({'ok': True, 'consulta_id': row['id'], 'forzado_id': frow['id']})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/admin-agent/forzados', methods=['GET'])
+@solo_admin
+def forzados():
+    conn = get_db_connection()
+    try:
+        _crear_tablas(conn)
+        rows = conn.execute(
+            "SELECT id, cliente_id, rama, consulta_id, estado, detalle, usuario_id, created_at, respondida_at "
+            "FROM admin_agent_forzados ORDER BY id DESC LIMIT 100"
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            for k in ('created_at', 'respondida_at'):
+                v = d.get(k)
+                if v is not None and hasattr(v, 'isoformat'):
+                    d[k] = v.replace(tzinfo=timezone.utc).isoformat() if v.tzinfo is None else v.isoformat()
+            out.append(d)
+        return jsonify({'ok': True, 'forzados': out})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/admin-agent/versiones', methods=['GET'])
+@solo_admin
+def versiones():
+    return jsonify({'ok': True, 'agentes': VERSIONES_AGENTES, 'interfases': VERSIONES_INTERFASES})
 
 
 # ── Versiones de agentes — auto-update ────────────────────────────────────────
@@ -911,6 +1039,23 @@ VERSIONES_AGENTES = {
         'url': 'https://github.com/Rafaelolivares07/TUC-TUC/releases/download/agentes/AdminAgent.exe',
     },
 }
+
+
+VERSIONES_INTERFASES = {
+    # Declaración de lo publicado en el release tag "interfases".
+    # Daemon/Config van en 3.8 (switches); subir aquí al publicar los EXEs.
+    'base_url': 'https://github.com/Rafaelolivares07/TUC-TUC/releases/download/interfases',
+    'daemon':      {'version': '3.6', 'exe': 'AlegraDaemon.exe'},
+    'config':      {'version': '3.6', 'exe': 'ConfigurarAlegra.exe'},
+    'staging':     {'version': '3.6', 'exe': 'PROCESADOR_STAGING.EXE'},
+    'saneamiento': {'version': '3.6', 'exe': 'AsistenteSaneamiento.exe'},
+}
+
+
+@bp.route('/api/version/interfases', methods=['GET'])
+def api_version_interfases():
+    """Público — sin auth. El AdminAgent lo consulta para forzar rama interfases."""
+    return jsonify({'ok': True, **VERSIONES_INTERFASES})
 
 
 @bp.route('/api/version/agentes', methods=['GET'])

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Versiones Publicadas — Interfases y Agentes{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+
+  <h1 class="h3 mb-1">📦 Versiones Publicadas</h1>
+  <p class="text-muted small mb-3">Interfases y Agentes ·
+    <a href="/admin/agentes">🛰️ Flota</a> ·
+    <a href="/admin/agentes/forzados">📜 Forzados</a>
+  </p>
+
+  <div class="row">
+    <div class="col-md-6">
+      <div class="card shadow-sm mb-4">
+        <div class="card-header fw-semibold">Rama Agentes</div>
+        <div class="card-body p-0">
+          <table class="table table-sm mb-0 align-middle" style="font-size:.85rem;">
+            <thead class="table-light"><tr><th>Pieza</th><th>Versión</th><th>EXE</th></tr></thead>
+            <tbody>
+              {% for clave, info in agentes.items() %}
+              <tr>
+                <td class="fw-semibold">{{ clave }}</td>
+                <td class="font-monospace">{{ info.version }}</td>
+                <td><a href="{{ info.url }}" target="_blank" class="small">descargar</a></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <div class="card shadow-sm mb-4">
+        <div class="card-header fw-semibold">Rama Interfases</div>
+        <div class="card-body p-0">
+          <table class="table table-sm mb-0 align-middle" style="font-size:.85rem;">
+            <thead class="table-light"><tr><th>Pieza</th><th>Versión</th><th>EXE</th></tr></thead>
+            <tbody>
+              {% for clave, info in interfases.items() if clave != 'base_url' %}
+              <tr>
+                <td class="fw-semibold">{{ clave }}</td>
+                <td class="font-monospace">{{ info.version }}</td>
+                <td><a href="{{ interfases.base_url }}/{{ info.exe }}" target="_blank" class="small">{{ info.exe }}</a></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <p class="text-muted small">Para publicar: subir el EXE al release de GitHub y actualizar el dict en <code>app/blueprints/admin_agent_bp.py</code>.</p>
+
+</div>
+{% endblock %}

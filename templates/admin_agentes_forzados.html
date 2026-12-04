@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Forzados — Interfases y Agentes{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+
+  <h1 class="h3 mb-1">📜 Forzados</h1>
+  <p class="text-muted small mb-3">Interfases y Agentes · auditoría de actualizaciones forzadas ·
+    <a href="/admin/agentes">🛰️ Flota</a> ·
+    <a href="/admin/agentes/versiones">📦 Versiones</a>
+  </p>
+
+  <div class="card shadow-sm mb-4">
+    <div class="card-header fw-semibold">Últimos 100</div>
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-sm table-hover mb-0 align-middle" style="font-size:.85rem;">
+          <thead class="table-light">
+            <tr>
+              <th>#</th>
+              <th>Fecha</th>
+              <th>Máquina</th>
+              <th>Rama</th>
+              <th>Estado</th>
+              <th>Detalle</th>
+            </tr>
+          </thead>
+          <tbody id="tbl-forzados">
+            <tr><td colspan="6" class="text-center text-muted py-3">Cargando…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+function badgeEstado(e) {
+  if (e === 'lista') return '<span class="badge bg-success">lista</span>';
+  if (e === 'error') return '<span class="badge bg-danger">error</span>';
+  return '<span class="badge bg-warning text-dark">enviado</span>';
+}
+
+async function cargarForzados() {
+  const tbody = document.getElementById('tbl-forzados');
+  try {
+    const r = await fetch('/api/admin-agent/forzados');
+    const d = await r.json();
+    if (!d.ok) {
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-3">Error: ' + (d.error || '?') + '</td></tr>';
+      return;
+    }
+    if (d.forzados.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">Sin forzados aún</td></tr>';
+      return;
+    }
+    tbody.innerHTML = d.forzados.map(f => `
+      <tr>
+        <td class="font-monospace">${f.id}</td>
+        <td class="text-muted small">${(f.created_at || '').slice(0, 16).replace('T', ' ')}</td>
+        <td class="font-monospace">${f.cliente_id}</td>
+        <td>${f.rama}</td>
+        <td>${badgeEstado(f.estado)}</td>
+        <td class="font-monospace small text-muted" style="max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${(f.detalle || '').replace(/"/g, '&quot;')}">${f.detalle || '—'}</td>
+      </tr>
+    `).join('');
+  } catch(e) {
+    tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-3">Error de red</td></tr>';
+  }
+}
+
+cargarForzados();
+setInterval(cargarForzados, 15000);
+</script>
+{% endblock %}

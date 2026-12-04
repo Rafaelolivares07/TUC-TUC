@@ -1,31 +1,38 @@
 {% extends "base.html" %}
-{% block title %}Gestión de Agentes Administrator{% endblock %}
+{% block title %}Flota de Agentes — Interfases y Agentes{% endblock %}
 
 {% block content %}
 <div class="container-fluid py-4">
 
   <h1 class="h3 mb-4">
-    <i class="bi bi-hdd-network text-primary me-2"></i>Agentes Administrator
+    <i class="bi bi-hdd-network text-primary me-2"></i>Flota de Agentes
   </h1>
+  <p class="text-muted small mb-3">Interfases y Agentes ·
+    <a href="/admin/agentes/versiones">📦 Versiones publicadas</a> ·
+    <a href="/admin/agentes/forzados">📜 Forzados</a>
+  </p>
 
   <!-- Agentes registrados -->
   <div class="card shadow-sm mb-4">
-    <div class="card-header fw-semibold">Agentes registrados</div>
+    <div class="card-header fw-semibold">Flota — máquinas y BDs</div>
     <div class="card-body p-0">
       <div class="table-responsive">
         <table class="table table-sm table-hover mb-0 align-middle" style="font-size:.85rem;">
           <thead class="table-light">
             <tr>
               <th>Estado</th>
-              <th>Nombre</th>
-              <th>cliente_id</th>
-              <th>IP local</th>
+              <th>Máquina</th>
+              <th>Daemon</th>
+              <th>Agente</th>
               <th>Ruta BD</th>
-              <th>Último ping</th>
+              <th>Auto Interf.</th>
+              <th>Auto Agentes</th>
+              <th>Visto</th>
+              <th>Acción</th>
             </tr>
           </thead>
           <tbody id="tbl-agentes">
-            <tr><td colspan="6" class="text-center text-muted py-3">Cargando…</td></tr>
+            <tr><td colspan="9" class="text-center text-muted py-3">Cargando…</td></tr>
           </tbody>
         </table>
       </div>
@@ -89,19 +96,56 @@ async function cargarTodo() {
 function renderAgentes() {
   const tbody = document.getElementById('tbl-agentes');
   if (_agentes.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">Ningún agente se ha conectado aún</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-3">Ningún agente se ha conectado aún</td></tr>';
     return;
   }
   tbody.innerHTML = _agentes.map(a => `
     <tr>
       <td><span class="badge ${a.conectado ? 'bg-success' : 'bg-danger'}">${a.conectado ? '✅ Conectado' : '❌ Desconectado'}</span></td>
-      <td class="fw-semibold">${a.nombre}</td>
-      <td class="font-monospace text-muted">${a.cliente_id}</td>
-      <td class="font-monospace">${a.ip_local || '—'}</td>
+      <td><span class="fw-semibold">${a.nombre}</span><br><span class="font-monospace text-muted small">${a.cliente_id}</span><br><span class="font-monospace text-muted small">${a.ip_local || ''}</span></td>
+      <td class="font-monospace">${a.daemon_version || '—'}</td>
+      <td class="font-monospace">${a.version || '—'}</td>
       <td class="font-monospace small text-muted" style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${a.ruta_bd}">${a.ruta_bd || '—'}</td>
+      <td>${swBadge(a.auto_interfases)}</td>
+      <td>${swBadge(a.auto_agentes)}</td>
       <td class="text-muted small">${a.lag < 9999 ? a.lag + 's' : '—'}</td>
+      <td>
+        <div class="dropdown">
+          <button class="btn btn-sm btn-outline-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" ${a.conectado ? '' : 'disabled'}>Forzar</button>
+          <ul class="dropdown-menu">
+            <li><button class="dropdown-item" type="button" onclick="forzarUpdate('${a.cliente_id}', 'interfases')">Interfases</button></li>
+            <li><button class="dropdown-item" type="button" onclick="forzarUpdate('${a.cliente_id}', 'agentes')">Agentes</button></li>
+          </ul>
+        </div>
+      </td>
     </tr>
   `).join('');
+}
+
+function swBadge(v) {
+  if (v === true) return '<span class="badge bg-success">✅ Auto</span>';
+  if (v === false) return '<span class="badge bg-secondary">⛔ Off</span>';
+  return '<span class="text-muted">—</span>';
+}
+
+async function forzarUpdate(clienteId, rama) {
+  const nombre = rama === 'agentes' ? 'Agentes' : 'Interfases';
+  if (!confirm(`Forzar actualización de ${nombre} en ${clienteId}?\nIgnora el switch del usuario y queda en auditoría.`)) return;
+  try {
+    const r = await fetch('/api/admin-agent/forzar', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({cliente_id: clienteId, rama})
+    });
+    const d = await r.json();
+    if (d.ok) {
+      alert(`Orden enviada (forzado #${d.forzado_id}). El agente la recoge en su próximo ping.`);
+    } else {
+      alert('Error: ' + (d.error || 'desconocido'));
+    }
+  } catch(e) {
+    alert('Error de red');
+  }
 }
 
 function renderChecks(uid) {
@@ -162,8 +206,8 @@ async function guardarPermisos(uid) {
 }
 
 cargarTodo();
-setInterval(() => fetch('/api/admin-agent/agentes').then(r=>r.json()).then(d => {
+setInterval(() => { if (document.querySelector('#tbl-agentes .dropdown-menu.show')) return; fetch('/api/admin-agent/agentes').then(r=>r.json()).then(d => {
   if (d.ok) { _agentes = d.agentes; renderAgentes(); USUARIOS.forEach(u => renderChecks(u.id)); }
-}), 15000);
+})}, 15000);
 </script>
 {% endblock %}

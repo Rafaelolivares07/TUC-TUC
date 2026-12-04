@@ -1807,6 +1807,8 @@ def api_pedidos_promotores():
         return jsonify(ok=False, error="estado_invalido"), 400
     comercial.asegurar_comisiones()
     with get_db_connection() as conn:
+        from .vendedor import _asegurar_temporal as _aseg_tv
+        _aseg_tv(conn)
         despacho_min = comercial._leer_param_numerico(conn, comercial.PARAM_DESPACHO_MIN)
         filas = conn.execute("""
             SELECT p.id, p.numero, p.estado, p.confirmado_en,
@@ -1889,6 +1891,8 @@ def api_pedido_promotor_detalle(pedido_id):
         return jsonify(ok=False, error="pedido_invalido"), 400
     comercial.asegurar_comisiones()
     with get_db_connection() as conn:
+        from .vendedor import _asegurar_temporal as _aseg_tv
+        _aseg_tv(conn)
         cab = conn.execute("""
             SELECT p.id, p.numero, p.estado, p.confirmado_en,
                    t.nombre AS promotor, t.telefono AS promotor_telefono,

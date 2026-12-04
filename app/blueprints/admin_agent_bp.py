@@ -1035,7 +1035,7 @@ VERSIONES_AGENTES = {
         'url': 'https://github.com/Rafaelolivares07/TUC-TUC/releases/download/agentes/SarReportes.exe',
     },
     'admin_agent': {
-        'version': '1.3.1',
+        'version': '1.4.0',
         'url': 'https://github.com/Rafaelolivares07/TUC-TUC/releases/download/agentes/AdminAgent.exe',
     },
 }
@@ -1043,10 +1043,10 @@ VERSIONES_AGENTES = {
 
 VERSIONES_INTERFASES = {
     # Declaración de lo publicado en el release tag "interfases".
-    # Daemon/Config van en 3.8 (switches); subir aquí al publicar los EXEs.
+    # Publicado 2026-12-04: daemon/config 3.8 (switches); staging/saneamiento 3.6 (oct, sin cambios).
     'base_url': 'https://github.com/Rafaelolivares07/TUC-TUC/releases/download/interfases',
-    'daemon':      {'version': '3.6', 'exe': 'AlegraDaemon.exe'},
-    'config':      {'version': '3.6', 'exe': 'ConfigurarAlegra.exe'},
+    'daemon':      {'version': '3.8', 'exe': 'AlegraDaemon.exe'},
+    'config':      {'version': '3.8', 'exe': 'ConfigurarAlegra.exe'},
     'staging':     {'version': '3.6', 'exe': 'PROCESADOR_STAGING.EXE'},
     'saneamiento': {'version': '3.6', 'exe': 'AsistenteSaneamiento.exe'},
 }

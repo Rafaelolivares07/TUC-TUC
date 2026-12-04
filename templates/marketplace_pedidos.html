@@ -210,6 +210,10 @@
                             <div class="info-valor" style="color: #0d9488;">${fmt$(p.margen)}</div>
                         </div>
                         <div class="info-item">
+                            <div class="info-label">Pin promotor</div>
+                            <div class="info-valor">${p.promotor_lat != null ? p.promotor_lat + ', ' + p.promotor_lon : '—'}</div>
+                        </div>
+                        <div class="info-item">
                             <div class="info-label">Confirmado</div>
                             <div class="info-valor">${fmtFecha(p.confirmado_en)}</div>
                         </div>
@@ -252,7 +256,7 @@
                     <td class="num">${fmt$(l.precio)}</td>
                     <td class="num">${fmt$(l.precio * l.cantidad)}</td>
                     <td class="num">${fmt$(l.ganas * l.cantidad)}</td>
-                    <td>${l.contacto || '—'}${l.entregado ? ' ✓' : ''}${l.pagado ? ' 💰' : ''}</td>
+                    <td>${l.contacto || '—'}${l.entregado ? ' ✓' : ''}${l.pagado ? ' 💰' : ''}${l.contacto_direccion ? '<br><small style="color:#666">📍 ' + l.contacto_direccion + '</small>' : ''}</td>
                 </tr>`).join('');
             const filasReparto = reparto.length ? reparto.map(r => `
                 <tr>
@@ -284,6 +288,10 @@
                         <div class="info-item">
                             <div class="info-label">Confirmado</div>
                             <div class="info-valor">${fmtFecha(pedido.confirmado_en)}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Pin promotor</div>
+                            <div class="info-valor">${pedido.promotor_lat != null ? pedido.promotor_lat + ', ' + pedido.promotor_lon : '—'}</div>
                         </div>
                     </div>
                 </div>

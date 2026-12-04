@@ -134,6 +134,9 @@ for (const button of plans) {
 .mp-cart-err{background:#fbe4e4;border:1px solid #d99;color:#843333;border-radius:10px;padding:10px;font-size:.9rem}
 #mp-cart-pay{display:grid;gap:8px}
 .mp-cart-envio{font-size:.85rem;color:var(--muted);margin:0}
+.mp-geo{display:flex;align-items:center;gap:10px;margin:6px 0}
+.mp-geo button{border:1px solid var(--line);background:#fff;border-radius:100px;padding:8px 14px;font-weight:700}
+.mp-geo-txt{font-size:.85rem;color:var(--muted)}
 .mp-hello{font-weight:700;font-size:.9rem;white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis}
 .mp-login{font-weight:700;font-size:.9rem;white-space:nowrap;text-decoration:underline;text-underline-offset:4px}
 .mp-sell{font-size:.82rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
@@ -158,6 +161,7 @@ for (const button of plans) {
 <p><strong>Subtotal de productos <span id="mp-cart-subtotal">$0</span></strong></p>
 <p class="mp-cart-envio">Los precios de los productos excluyen el envío urbano y entre ciudades. El envío se cotiza por separado.</p>
 <div id="mp-cart-groups"></div>
+<div class="mp-geo"><button id="mp-cart-geo" type="button">📍 Usar mi ubicación</button><span id="mp-cart-geo-txt" class="mp-geo-txt"></span></div>
 <p class="mp-cart-err" id="mp-cart-err" hidden></p>
 <button class="btn lime" id="mp-cart-confirm" type="button">Confirmar pedido</button>
 <div id="mp-cart-pay" hidden></div>
@@ -274,6 +278,17 @@ function mpRender() {
   const total = mpCart.reduce((n, l) => n + l.pre * l.cantidad, 0);
   document.getElementById('mp-cart-subtotal').textContent = mpMoney(total);
 }
+let mpGeo = {lat: null, lon: null};
+function mpGeoPedir() {
+  const txt = document.getElementById('mp-cart-geo-txt');
+  if (!navigator.geolocation) { txt.textContent = 'GPS no disponible'; return; }
+  txt.textContent = 'Localizando...';
+  navigator.geolocation.getCurrentPosition(pos => {
+    mpGeo.lat = pos.coords.latitude; mpGeo.lon = pos.coords.longitude;
+    txt.textContent = 'Ubicación lista \u2713';
+  }, () => { txt.textContent = 'No se pudo obtener tu ubicación'; }, {enableHighAccuracy: true, timeout: 10000});
+}
+document.getElementById('mp-cart-geo').addEventListener('click', mpGeoPedir);
 async function mpPost(url, body) {
   const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   return r.json();
@@ -297,7 +312,7 @@ document.getElementById('mp-cart-confirm').addEventListener('click', async () =>
       const g = grupos[i];
       const ent = (document.querySelector('input[name="mp-ent-' + i + '"]:checked') || {}).value || 'domicilio';
       const dir = (document.querySelector('.mp-dir[data-group="' + i + '"]') || {}).value || '';
-      const base = {tipo_entrega: ent, direccion_cliente: dir.trim(), notas: '', metodo_pago: 'efectivo'};
+      const base = {tipo_entrega: ent, direccion_cliente: dir.trim(), notas: '', metodo_pago: 'efectivo', cliente_lat: mpGeo.lat, cliente_lon: mpGeo.lon};
       let url, cuerpo;
       if (g.t === 'plato') {
         url = '/api/marketplace/restaurante/' + g.slug + '/pedido';

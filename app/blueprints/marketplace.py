@@ -1811,6 +1811,7 @@ def api_pedidos_promotores():
         filas = conn.execute("""
             SELECT p.id, p.numero, p.estado, p.confirmado_en,
                    t.nombre AS promotor, t.telefono AS promotor_telefono,
+                   p.promotor_lat, p.promotor_lon,
                    COUNT(l.id) AS n_lineas,
                    COALESCE(SUM(l.precio * l.cantidad), 0) AS total,
                    COALESCE(SUM(l.ganas * l.cantidad), 0) AS ganas
@@ -1866,6 +1867,8 @@ def api_pedidos_promotores():
             "id": r["id"], "numero": r["numero"], "estado": r["estado"],
             "confirmado_en": r["confirmado_en"].isoformat() if r["confirmado_en"] else None,
             "promotor": r["promotor"], "promotor_telefono": r["promotor_telefono"],
+            "promotor_lat": float(r["promotor_lat"]) if r["promotor_lat"] is not None else None,
+            "promotor_lon": float(r["promotor_lon"]) if r["promotor_lon"] is not None else None,
             "n_lineas": int(r["n_lineas"] or 0), "total": total,
             "ganas": float(r["ganas"] or 0),
             "negocios": negocios.get(r["id"], []),
@@ -1888,7 +1891,8 @@ def api_pedido_promotor_detalle(pedido_id):
     with get_db_connection() as conn:
         cab = conn.execute("""
             SELECT p.id, p.numero, p.estado, p.confirmado_en,
-                   t.nombre AS promotor, t.telefono AS promotor_telefono
+                   t.nombre AS promotor, t.telefono AS promotor_telefono,
+                   p.promotor_lat, p.promotor_lon
               FROM pedido_vendedor_temporal p
               JOIN terceros t ON t.id = p.vendedor_id
              WHERE p.id = %s
@@ -1897,7 +1901,7 @@ def api_pedido_promotor_detalle(pedido_id):
             return jsonify(ok=False, error="no_encontrado"), 404
         lineas = conn.execute("""
             SELECT l.nombre, l.precio, l.cantidad, l.ganas, n.nombre AS negocio,
-                   l.contacto_nombre, l.contacto_telefono, l.entregado, l.pagado
+                   l.contacto_nombre, l.contacto_telefono, l.entregado, l.pagado, l.contacto_direccion
               FROM pedido_vendedor_temporal_linea l
               JOIN terceros n ON n.id = l.negocio_id
              WHERE l.pedido_id = %s ORDER BY l.id
@@ -1922,6 +1926,7 @@ def api_pedido_promotor_detalle(pedido_id):
         "precio": float(x["precio"] or 0), "cantidad": float(x["cantidad"] or 0),
         "ganas": float(x["ganas"] or 0),
         "contacto": x["contacto_nombre"], "contacto_telefono": x["contacto_telefono"],
+        "contacto_direccion": x["contacto_direccion"],
         "entregado": bool(x["entregado"]), "pagado": bool(x["pagado"]),
     } for x in lineas]
     out_rep = [{
@@ -1939,6 +1944,8 @@ def api_pedido_promotor_detalle(pedido_id):
         "total": total,
         "ganas": round(sum(x["ganas"] * x["cantidad"] for x in out_lineas), 2),
         "flete": round(sum(x["flete"] for x in out_rep), 2),
+        "promotor_lat": float(cab["promotor_lat"]) if cab["promotor_lat"] is not None else None,
+        "promotor_lon": float(cab["promotor_lon"]) if cab["promotor_lon"] is not None else None,
         "margen": _margen_tuctuc(round(sum(x["tuctuc_cop"] for x in out_rep), 2), round(sum(x["flete"] for x in out_rep), 2), _semaforo_despacho(total, despacho_min)),
     }, lineas=out_lineas, reparto=out_rep)
 

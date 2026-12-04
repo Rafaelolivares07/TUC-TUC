@@ -1473,8 +1473,9 @@ def api_tienda_productos(slug):
 
         productos = conn.execute(
             "SELECT id, nombre, categoria, precio, costo, imagen, disponible, orden, descripcion, codigo_barra, catalogo_id, iva_pct, "
-            f"{TIPO_OFERTA_SQL} AS tipo_oferta, c.comision_pct FROM productos p "
-            "LEFT JOIN marketplace_condiciones c ON c.producto_id=p.id AND c.negocio_id=p.negocio_id AND c.activa "
+            f"{TIPO_OFERTA_SQL} AS tipo_oferta, CASE WHEN c.activa THEN c.comision_pct END AS comision_pct, "
+            "c.activa AS marketplace_activo FROM productos p "
+            "LEFT JOIN marketplace_condiciones c ON c.producto_id=p.id AND c.negocio_id=p.negocio_id "
             f"WHERE p.negocio_id = %s{filtro_adicional} ORDER BY categoria, orden, nombre",
             (negocio['tercero_id'],)
         ).fetchall()
@@ -1589,6 +1590,7 @@ def api_tienda_productos(slug):
             }
             if not solo_publicos:
                 item['comision_pct'] = float(p['comision_pct']) if p['comision_pct'] is not None else None
+                item['marketplace_activo'] = p['marketplace_activo']
             resultado.append(item)
         if solo_publicos and request.host.split(':', 1)[0] in ('tuc-tuc.co', 'www.tuc-tuc.co'):
             for producto in resultado:
@@ -1639,6 +1641,8 @@ def api_tienda_producto_crear(slug):
         from ..marketplace_comisiones import (COMISION_MINIMA_PCT, activar_condiciones,
                                               asegurar_comisiones, porcentaje_comision)
         comision_raw = data.get('comision_pct')
+        mp_enviado = 'marketplace_activo' in data
+        mp_activo = bool(data.get('marketplace_activo')) if mp_enviado else None
         try:
             comision = porcentaje_comision(comision_raw) if comision_raw not in (None, '') else COMISION_MINIMA_PCT
         except ValueError as error:
@@ -1684,10 +1688,14 @@ def api_tienda_producto_crear(slug):
             ).fetchone()
             nuevo_id = row['id']
             _sync_precio(conn, tienda['tercero_id'], nuevo_id)
-        if not producto_id or comision_raw not in (None, ''):
-            # En edicion solo toca condiciones si el formulario mando el campo:
-            # no pisar un valor previo cuando otro cliente edita sin el campo.
-            activar_condiciones(conn, nuevo_id, tienda['tercero_id'], comision)
+        if mp_enviado and not mp_activo and comision_raw in (None, ''):
+            # Apagado sin comision: solo desactiva, conserva el % recordado.
+            conn.execute("UPDATE marketplace_condiciones SET activa=FALSE WHERE producto_id=%s AND negocio_id=%s",
+                         (nuevo_id, tienda['tercero_id']))
+        elif not producto_id or comision_raw not in (None, '') or mp_enviado:
+            # En edicion solo toca condiciones si el formulario mando comision
+            # o el interruptor (no pisar valores previos desde otros clientes).
+            activar_condiciones(conn, nuevo_id, tienda['tercero_id'], comision, activa=mp_activo)
         conn.commit()
         grupo_auto = None
         try:

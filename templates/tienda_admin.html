@@ -178,10 +178,6 @@
                         <label class="text-xs font-semibold text-gray-500 sm:w-28">Precio $
                             <input id="cat-precio" type="number" placeholder="Precio $" min="0" step="500" class="mt-1 w-full border rounded-lg px-3 py-2 text-sm font-normal">
                         </label>
-                        <label class="text-xs font-semibold text-gray-500 sm:w-32" title="Comisión para el Marketplace por promocionar y vender. Mínimo 10%. Solo la ves tú.">Comisión Marketplace %
-                            <input id="cat-comision" type="number" placeholder="Comisión %" title="Comisión para el Marketplace por promocionar y vender. Mínimo 10%. Solo la ves tú." value="10" min="10" max="99.99" step="0.5" class="mt-1 w-full border rounded-lg px-3 py-2 text-sm font-normal">
-                            <span class="font-normal text-gray-400">Por promocionar y vender · mín. 10%</span>
-                        </label>
                         <label class="text-xs font-semibold text-gray-500 sm:w-28">IVA
                             <select id="cat-iva" class="mt-1 w-full border rounded-lg px-3 py-2 text-sm font-normal" onchange="toggleIvaCustom(this)">
                               <option value="0">IVA 0%</option>
@@ -201,6 +197,19 @@
                         <textarea id="cat-descripcion" placeholder="Descripción opcional (materiales, tallas disponibles, colores...)" rows="2"
                             class="mt-1 border rounded-lg px-3 py-2 text-sm font-normal w-full resize-none text-gray-600" maxlength="300"></textarea>
                     </label>
+                    <div class="bg-violet-50 border border-violet-200 rounded-xl p-4">
+                        <label class="flex items-center gap-2 text-sm font-bold text-gray-700">
+                            <input id="cat-marketplace" type="checkbox" checked class="w-4 h-4 accent-violet-600" onchange="toggleMarketplace()">
+                            Vender en el Marketplace
+                        </label>
+                        <p class="text-xs text-gray-500 mt-1">No es obligatorio: si lo desactivas, tu oferta solo se vende en tu tienda, sin promotores ni comisión.</p>
+                        <div id="blk-comision" class="mt-3">
+                            <label class="text-xs font-semibold text-gray-500 block max-w-xs" title="Comisión para el Marketplace por promocionar y vender. Mínimo 10% estipulado por el Marketplace. Solo la ves tú.">Comisión Marketplace %
+                                <input id="cat-comision" type="number" placeholder="Comisión %" title="Comisión para el Marketplace por promocionar y vender. Mínimo 10% estipulado por el Marketplace. Solo la ves tú." value="10" min="10" max="99.99" step="0.5" class="mt-1 w-full border rounded-lg px-3 py-2 text-sm font-normal bg-white">
+                                <span class="font-normal text-gray-400">Por promocionar y vender · mínimo 10% estipulado por el Marketplace. Puedes ofrecer más para atraer promotores.</span>
+                            </label>
+                        </div>
+                    </div>
                     <div class="flex items-center gap-3">
                         <div id="preview-nuevo" class="w-16 h-16 rounded-lg overflow-hidden flex-shrink-0 bg-white cursor-pointer border-2 border-dashed border-gray-300 hover:border-rose-400 transition flex items-center justify-center relative" onclick="document.getElementById('inp-foto-nuevo').click()">
                             <svg class="w-6 h-6 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
@@ -3273,7 +3282,7 @@ async function buscarEnCatalogo(codigo) {
                 if (!encontrado) {
                     sel.value = '__nueva__';
                     const inp = document.getElementById('cat-categoria-nueva');
-                    inp.classList.remove('hidden');
+                    document.getElementById('lbl-cat-nueva').classList.remove('hidden');
                     inp.value = p.categoria;
                 }
             }
@@ -3316,6 +3325,8 @@ function editarProducto(id) {
     document.getElementById('cat-nombre').value = p.nombre;
     document.getElementById('cat-precio').value = p.precio;
     document.getElementById('cat-comision').value = (p.comision_pct != null ? p.comision_pct : 10);
+    document.getElementById('cat-marketplace').checked = (p.marketplace_activo !== false);
+    toggleMarketplace();
     document.getElementById('cat-descripcion').value = p.descripcion || '';
     document.getElementById('cat-codigo').value = p.codigo_barra || '';
     // Seleccionar categoría
@@ -3324,7 +3335,7 @@ function editarProducto(id) {
     if (opt) { sel.value = p.categoria; } else {
         sel.value = '__nueva__';
         document.getElementById('cat-categoria-nueva').value = p.categoria || '';
-        document.getElementById('cat-categoria-nueva').classList.remove('hidden');
+        document.getElementById('lbl-cat-nueva').classList.remove('hidden');
     }
     // Restaurar IVA
     const ivaVal = p.iva_pct ?? 0;
@@ -3333,10 +3344,10 @@ function editarProducto(id) {
     const knownRates = ['0','5','19'];
     if (knownRates.includes(String(ivaVal))) {
         ivaSelect.value = String(ivaVal);
-        ivaCustom.classList.add('hidden'); ivaCustom.value = '';
+        document.getElementById('lbl-iva-custom').classList.add('hidden'); ivaCustom.value = '';
     } else {
         ivaSelect.value = 'otro';
-        ivaCustom.classList.remove('hidden'); ivaCustom.value = ivaVal;
+        document.getElementById('lbl-iva-custom').classList.remove('hidden'); ivaCustom.value = ivaVal;
     }
     document.getElementById('form-producto-titulo').textContent = 'Editar oferta';
     document.getElementById('btn-guardar-producto').textContent = 'Guardar cambios';
@@ -3350,13 +3361,15 @@ function cancelarEdicion() {
     document.getElementById('cat-nombre').value = '';
     document.getElementById('cat-precio').value = '';
     document.getElementById('cat-comision').value = '10';
+    document.getElementById('cat-marketplace').checked = true;
+    toggleMarketplace();
     document.getElementById('cat-descripcion').value = '';
     document.getElementById('cat-codigo').value = '';
     document.getElementById('form-producto-titulo').textContent = 'Agregar oferta';
     document.getElementById('btn-guardar-producto').textContent = 'Agregar';
     document.getElementById('btn-cancelar-edicion').classList.add('hidden');
     document.getElementById('cat-iva').value = '19';
-    document.getElementById('cat-iva-custom').classList.add('hidden');
+    document.getElementById('lbl-iva-custom').classList.add('hidden');
     document.getElementById('cat-iva-custom').value = '';
 }
 
@@ -3463,15 +3476,21 @@ async function canonTiendaConfirmada(categoria) {
   }
 })();
 
+function toggleMarketplace() {
+    const on = document.getElementById('cat-marketplace').checked;
+    document.getElementById('blk-comision').classList.toggle('hidden', !on);
+}
+
 async function guardarProducto() {
     const nombre = document.getElementById('cat-nombre').value.trim();
     const categoria = getCategoriaSeleccionada();
     const precio = document.getElementById('cat-precio').value;
     if (!nombre) return toast('Escribe el nombre del producto', true);
     if (!precio || parseFloat(precio) <= 0) return toast('Ingresa un precio valido', true);
+    const mp = document.getElementById('cat-marketplace').checked;
     const comisionRaw = document.getElementById('cat-comision').value;
     const comision = comisionRaw === '' ? 10 : parseFloat(comisionRaw);
-    if (!(comision >= 10) || comision >= 100) return toast('La comisión va de 10% a 99.99%', true);
+    if (mp && (!(comision >= 10) || comision >= 100)) return toast('La comisión va de 10% a 99.99%', true);
     if (document.getElementById('cat-categoria-sel').value === '__nueva__' && categoria && !await canonTiendaConfirmada(categoria)) return;
 
     try {
@@ -3482,7 +3501,8 @@ async function guardarProducto() {
             descripcion: document.getElementById('cat-descripcion').value.trim(),
             codigo_barra: codigoBarraActual || document.getElementById('cat-codigo').value.trim() || null,
             catalogo_id: catalogoIdActual || null,
-            comision_pct: comision
+            comision_pct: (mp ? comision : null),
+            marketplace_activo: mp
         };
         if (productoEditandoId) body.id = productoEditandoId;
 
@@ -3504,7 +3524,7 @@ async function guardarProducto() {
             }
             const esEdicion = !!productoEditandoId;
             cancelarEdicion();
-            document.getElementById('cat-categoria-nueva').classList.add('hidden');
+            document.getElementById('lbl-cat-nueva').classList.add('hidden');
             document.getElementById('catalogo-badge').classList.add('hidden');
             catalogoIdActual = null;
             codigoBarraActual = null;

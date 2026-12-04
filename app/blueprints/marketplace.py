@@ -1687,7 +1687,7 @@ def _guardar_campana(conn, ficha, condiciones, moderador):
             abort(400, str(error))
         if parte <= 50 or request.form.get("acuerdo") != "1":
             abort(400, "Confirma el acuerdo con el ofertante y asigna al promotor más de la mitad de la comisión.")
-        comercial.activar_condiciones(conn, producto_id, negocio_id, comision, parte)
+        comercial.activar_condiciones(conn, producto_id, negocio_id, comision, parte, activa=True)
     elif accion == "enlace":
         canal = request.form.get("canal")
         if not condiciones or not condiciones["activa"] or canal not in comercial.CANALES:
@@ -2240,7 +2240,7 @@ def _aprobar_publicacion(conn, solicitud, tercero_elegido=None, negocio_elegido=
         conn.execute("DELETE FROM producto_imagenes WHERE producto_id=%s", (producto_id,))
     _sync_precio(conn, negocio_id, producto_id)
     if solicitud.get("comision_pct"):
-        comercial.activar_condiciones(conn, producto_id, negocio_id, solicitud["comision_pct"])
+        comercial.activar_condiciones(conn, producto_id, negocio_id, solicitud["comision_pct"], activa=True)
     if solicitud.get("cambiar_icono_ofertante"):
         conn.execute("UPDATE terceros SET icono_marketplace=%s WHERE id=%s",
                      (solicitud["icono_ofertante"], titular["id"]))

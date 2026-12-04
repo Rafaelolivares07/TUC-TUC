@@ -860,8 +860,9 @@ def api_opciones(slug):
         opciones = conn.execute(
             "SELECT id, categoria AS tipo, nombre, recargo, precio, imagen, disponible AS activo, "
             "descripcion, orden, COALESCE(es_adicion, FALSE) AS es_adicion, "
-            f"{TIPO_OFERTA_SQL} AS tipo_oferta, c.comision_pct FROM productos p "
-            "LEFT JOIN marketplace_condiciones c ON c.producto_id=p.id AND c.negocio_id=p.negocio_id AND c.activa "
+            f"{TIPO_OFERTA_SQL} AS tipo_oferta, CASE WHEN c.activa THEN c.comision_pct END AS comision_pct, "
+            "c.activa AS marketplace_activo FROM productos p "
+            "LEFT JOIN marketplace_condiciones c ON c.producto_id=p.id AND c.negocio_id=p.negocio_id "
             f"WHERE p.negocio_id = %s AND disponible = TRUE{filtro_publico} ORDER BY orden, id",
             (rest['tercero_id'],)
         ).fetchall()
@@ -882,6 +883,7 @@ def api_opciones(slug):
             d = dict(o)
             if solo_publicos:
                 d.pop('comision_pct', None)
+                d.pop('marketplace_activo', None)
             elif d.get('comision_pct') is not None:
                 d['comision_pct'] = float(d['comision_pct'])
             ops.append(d)
@@ -1024,8 +1026,11 @@ def api_opcion_crear(slug):
         return jsonify({'ok': False, 'error': 'Nombre requerido'}), 400
     from ..marketplace_comisiones import (COMISION_MINIMA_PCT, activar_condiciones,
                                           asegurar_comisiones, porcentaje_comision)
+    comision_raw = data.get('comision_pct')
+    mp_enviado = 'marketplace_activo' in data
+    mp_activo = bool(data.get('marketplace_activo')) if mp_enviado else None
     try:
-        comision = porcentaje_comision(data.get('comision_pct')) if data.get('comision_pct') not in (None, '') else COMISION_MINIMA_PCT
+        comision = porcentaje_comision(comision_raw) if comision_raw not in (None, '') else COMISION_MINIMA_PCT
     except ValueError as error:
         return jsonify({'ok': False, 'error': str(error)}), 400
     asegurar_comisiones()
@@ -1093,7 +1098,11 @@ def api_opcion_crear(slug):
             )
             _sync_precio(conn, rest['tercero_id'], r[0])
         _opid = opcion_id if opcion_id else r[0]
-        activar_condiciones(conn, _opid, rest['tercero_id'], comision)
+        if mp_enviado and not mp_activo and comision_raw in (None, ''):
+            conn.execute("UPDATE marketplace_condiciones SET activa=FALSE WHERE producto_id=%s AND negocio_id=%s",
+                         (_opid, rest['tercero_id']))
+        elif not opcion_id or comision_raw not in (None, '') or mp_enviado:
+            activar_condiciones(conn, _opid, rest['tercero_id'], comision, activa=mp_activo)
         conn.commit()
         grupo_auto = None
         try:

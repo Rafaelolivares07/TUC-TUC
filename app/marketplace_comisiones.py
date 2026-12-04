@@ -204,17 +204,20 @@ def asegurar_comisiones():
     asegurar_una_vez("marketplace.comisiones.p5", _params_p5)
 
 
-def activar_condiciones(conn, producto_id, negocio_id, comision, parte_promotor=None):
+def activar_condiciones(conn, producto_id, negocio_id, comision, parte_promotor=None, activa=None):
+    # activa None = conserva la vigente (TRUE al insertar); True/False = fuerza.
     conn.execute("""
-        INSERT INTO marketplace_condiciones (producto_id, negocio_id, comision_pct, parte_promotor_pct)
-        VALUES (%s,%s,%s,%s)
+        INSERT INTO marketplace_condiciones (producto_id, negocio_id, comision_pct, parte_promotor_pct, activa)
+        VALUES (%s,%s,%s,%s,COALESCE(%s,TRUE))
         ON CONFLICT (producto_id) DO UPDATE
             SET negocio_id=excluded.negocio_id, comision_pct=excluded.comision_pct,
                 parte_promotor_pct=CASE WHEN marketplace_condiciones.negocio_id=excluded.negocio_id
                     THEN COALESCE(%s, marketplace_condiciones.parte_promotor_pct)
-                    ELSE excluded.parte_promotor_pct END, activa=TRUE
+                    ELSE excluded.parte_promotor_pct END,
+                activa=COALESCE(%s, marketplace_condiciones.activa)
     """, (producto_id, negocio_id, comision,
-          parte_promotor or parte_promotor_db(conn), parte_promotor))
+          parte_promotor or parte_promotor_db(conn), activa,
+          parte_promotor, activa))
 
 
 def crear_campana(conn, producto_id, negocio_id, canal, promotor_id):

@@ -743,7 +743,8 @@ def admin_tienda_lista():
             t_dict['dias_usados'] = dias_usados
             t_dict['dias_restantes'] = max(0, (t['dias_pagados'] or 0) - dias_usados)
             tiendas.append(t_dict)
-        return render_template('tienda_admin.html', tiendas=tiendas, tienda=None)
+        from ..marketplace_comisiones import comision_minima_db as _minimo_db
+        return render_template('tienda_admin.html', tiendas=tiendas, tienda=None, comision_minima=_minimo_db())
     except Exception as e:
         return f"Error: {e}", 500
     finally:
@@ -790,7 +791,8 @@ def admin_tienda_detalle(slug):
         ).fetchone()
         if not tienda:
             return redirect('/admin/tienda')
-        return render_template('tienda_admin.html', tienda=tienda, tiendas=None)
+        from ..marketplace_comisiones import comision_minima_db as _minimo_db
+        return render_template('tienda_admin.html', tienda=tienda, tiendas=None, comision_minima=_minimo_db())
     except Exception as e:
         return f"Error: {e}", 500
     finally:
@@ -862,7 +864,8 @@ def mi_tienda(slug):
         if usuario_id and (es_admin_sistema or usuario_id == tienda['admin_id']):
             if tienda.get('plan_marketplace'):
                 return render_template('marketplace_vendedor.html', tienda=tienda)
-            return render_template('tienda_admin.html', tienda=tienda, tiendas=None, es_dueno=True)
+            from ..marketplace_comisiones import comision_minima_db as _minimo_db
+            return render_template('tienda_admin.html', tienda=tienda, tiendas=None, es_dueno=True, comision_minima=_minimo_db())
         if tienda.get('plan_marketplace'):
             return redirect("https://tuc-tuc.co/marketplace")
         return render_template('tienda_recuperar.html', tienda=tienda)

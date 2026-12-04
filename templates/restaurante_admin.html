@@ -213,10 +213,11 @@
                         class="border rounded-lg px-3 py-2 text-sm w-28 {{ 'hidden' if restaurante.tipo_restaurante == 'menu_dia' }}">
                     <label class="inline-flex items-center gap-1 text-xs font-semibold text-gray-500 flex-shrink-0 {{ 'hidden' if restaurante.tipo_restaurante == 'menu_dia' }}" title="Vender en el Marketplace: no es obligatorio. Si lo desactivas, solo se vende en tu restaurante, sin promotores ni comisión.">Marketplace<input id="cat-marketplace" type="checkbox" checked class="w-3.5 h-3.5 accent-violet-600" onchange="toggleMarketplaceR()">
                     </label>
-                    <label id="lbl-comision-r" class="text-xs font-semibold text-gray-500 flex-shrink-0 w-32 {{ 'hidden' if restaurante.tipo_restaurante == 'menu_dia' }}" title="Comisión para el Marketplace por promocionar y vender. Mínimo 10% estipulado por el Marketplace. Solo la ves tú.">Comisión Marketplace %
-                        <input id="cat-comision" type="number" placeholder="Comisión %" title="Comisión para el Marketplace por promocionar y vender. Mínimo 10% estipulado por el Marketplace. Solo la ves tú." value="10" min="10" max="99.99" step="0.5"
+                    <label id="lbl-comision-r" class="text-xs font-semibold text-gray-500 flex-shrink-0 w-32 {{ 'hidden' if restaurante.tipo_restaurante == 'menu_dia' }}" title="Comisión para el Marketplace por promocionar y vender. Mínimo {{ comision_minima }}% estipulado por el Marketplace. Solo la ves tú.">Comisión Marketplace %
+                        <input id="cat-comision" type="number" placeholder="Comisión %" title="Comisión para el Marketplace por promocionar y vender. Mínimo {{ comision_minima }}% estipulado por el Marketplace. Solo la ves tú." value="{{ comision_minima }}" min="{{ comision_minima }}" max="99.99" step="0.5"
                             class="mt-1 w-full border rounded-lg px-3 py-2 text-sm font-normal">
-                        <span class="font-normal text-gray-400">Por promocionar y vender · mín. 10% del Marketplace</span>
+                        <span class="font-normal text-gray-400">Por promocionar y vender · mín. {{ comision_minima }}% del Marketplace</span>
+                        <span id="hint-bajo-minimo" class="hidden font-normal text-amber-600">Bajo el mínimo actual ({{ comision_minima }}%): súbela para vender con promotores.</span>
                     </label>
                     <label class="inline-flex items-center gap-2 text-sm font-semibold text-gray-700 {{ 'hidden' if restaurante.tipo_restaurante == 'menu_dia' }}">
                         <input id="cat-es-adicion" type="checkbox" class="w-4 h-4 text-amber-600 rounded focus:ring-amber-500">
@@ -1670,6 +1671,13 @@ async function canonRestConfirmada(categoria) {
   }
 })();
 
+const COMISION_MIN = parseFloat('{{ comision_minima }}') || 10;
+function actualizarHintMinimo(stored) {
+    const hint = document.getElementById('hint-bajo-minimo');
+    if (!hint) return;
+    hint.classList.toggle('hidden', !(stored != null && parseFloat(stored) < COMISION_MIN));
+}
+
 function toggleMarketplaceR() {
     if (typeof TIPO_REST !== 'undefined' && TIPO_REST === 'menu_dia') return;
     const box = document.getElementById('cat-marketplace');
@@ -1688,8 +1696,8 @@ async function guardarOpcion() {
     const mpBox = document.getElementById('cat-marketplace');
     const mp = !mpBox || mpBox.checked;
     const comisionRaw = (document.getElementById('cat-comision') || {}).value;
-    const comision = (comisionRaw === '' || comisionRaw == null) ? 10 : parseFloat(comisionRaw);
-    if (mp && (!(comision >= 10) || comision >= 100)) return toast('La comisión va de 10% a 99.99%', false);
+    const comision = (comisionRaw === '' || comisionRaw == null) ? COMISION_MIN : parseFloat(comisionRaw);
+    if (mp && (!(comision >= COMISION_MIN) || comision >= 100)) return toast(`La comisión va de ${COMISION_MIN}% a 99.99%`, false);
     if (TIPO_REST !== 'menu_dia' && tipo && !await canonRestConfirmada(tipo)) return;
     if (_guardandoOpcion) return;
 
@@ -1781,7 +1789,8 @@ function editarOpcion(id) {
     if (esAdicionEl) esAdicionEl.checked = Boolean(opcion.es_adicion);
     if (TIPO_REST === 'carta' || TIPO_REST === 'ambos') {
         document.getElementById('cat-precio').value = Number(opcion.precio || 0);
-    const comEl = document.getElementById('cat-comision'); if (comEl) comEl.value = (opcion.comision_pct != null ? opcion.comision_pct : 10);
+    const comEl = document.getElementById('cat-comision'); if (comEl) comEl.value = (opcion.comision_pct != null ? opcion.comision_pct : COMISION_MIN);
+    actualizarHintMinimo(opcion.comision_pct);
     const mpEl = document.getElementById('cat-marketplace'); if (mpEl) mpEl.checked = (opcion.marketplace_activo !== false); toggleMarketplaceR();
     } else {
         document.getElementById('cat-recargo').value = Number(opcion.recargo || 0);
@@ -1808,7 +1817,8 @@ function limpiarFormCatalogo() {
         document.getElementById('cat-recargo').value = '0';
     } else {
         document.getElementById('cat-precio').value = '';
-        const comEl = document.getElementById('cat-comision'); if (comEl) comEl.value = '10';
+        const comEl = document.getElementById('cat-comision'); if (comEl) comEl.value = String(COMISION_MIN);
+        actualizarHintMinimo(null);
         const mpEl = document.getElementById('cat-marketplace'); if (mpEl) mpEl.checked = true; toggleMarketplaceR();
     }
 }

@@ -43,6 +43,7 @@ PARAM_COMISION_MIN = "comision_minima_pct"
 PARAM_PARTE_PROMOTOR = "parte_promotor_pct"
 PARAM_MARGEN_MIN = "margen_minimo_entrega"
 PARAM_DESPACHO_MIN = "despacho_minimo_tuctuc"
+PARAM_MINIMO_PREVIAS = "minimo_inhabilita_previas"
 
 
 def _leer_param_numerico(conn, nombre):
@@ -51,6 +52,21 @@ def _leer_param_numerico(conn, nombre):
                            (nombre,)).fetchone()
         if row and row["valor_numerico"] is not None:
             return float(row["valor_numerico"])
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+    return None
+
+
+def _leer_param_booleano(conn, nombre):
+    try:
+        row = conn.execute("SELECT valor_booleano FROM parametros_sistema WHERE nombre = %s",
+                           (nombre,)).fetchone()
+        if row and row["valor_booleano"] is not None:
+            # La columna es TEXT en PG real ('true'/'false'); tolera bool en fixtures.
+            return str(row["valor_booleano"]).strip().lower() in ("true", "t", "1", "si", "s")
     except Exception:
         try:
             conn.rollback()
@@ -78,6 +94,19 @@ def comision_minima_db(conn=None):
 
 def parte_promotor_db(conn=None):
     return _param_o_const(conn, PARAM_PARTE_PROMOTOR, PARTE_PROMOTOR_PREDETERMINADA)
+
+
+def minimo_inhabilita_previas_db(conn=None):
+    """Check retroactivo (defecto: False = previas intactas). conn None = propia corta."""
+    if conn is None:
+        try:
+            with get_db_connection() as propia:
+                valor = _leer_param_booleano(propia, PARAM_MINIMO_PREVIAS)
+        except Exception:
+            return False
+        return valor if valor is not None else False
+    valor = _leer_param_booleano(conn, PARAM_MINIMO_PREVIAS)
+    return valor if valor is not None else False
 
 
 def _crear_tablas():
@@ -196,12 +225,25 @@ def _params_p5():
         conn.commit()
 
 
+def _params_p6():
+    # P6: check retroactivo del minimo (off = previas intactas).
+    with get_db_connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("marketplace.comisiones.p6",))
+        conn.execute("""
+            INSERT INTO parametros_sistema (nombre, tipo, valor_booleano)
+            SELECT %s, 'booleano', FALSE
+            WHERE NOT EXISTS (SELECT 1 FROM parametros_sistema WHERE nombre = %s)
+        """, (PARAM_MINIMO_PREVIAS, PARAM_MINIMO_PREVIAS))
+        conn.commit()
+
+
 def asegurar_comisiones():
     asegurar_una_vez("marketplace.comisiones", _crear_tablas)
     asegurar_una_vez("marketplace.comisiones.p2", _condiciones_p2)
     asegurar_una_vez("marketplace.comisiones.p3", _anulada_p3)
     asegurar_una_vez("marketplace.comisiones.p4", _seguimiento_p4)
     asegurar_una_vez("marketplace.comisiones.p5", _params_p5)
+    asegurar_una_vez("marketplace.comisiones.p6", _params_p6)
 
 
 def activar_condiciones(conn, producto_id, negocio_id, comision, parte_promotor=None, activa=None):

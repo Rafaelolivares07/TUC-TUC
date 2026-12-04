@@ -579,7 +579,8 @@ def admin_restaurante_lista():
             d['dias_restantes'] = max(0, (r['dias_pagados'] or 0) - dias_usados)
             restaurantes.append(d)
         conn.close()
-        return render_template('restaurante_admin.html', restaurantes=restaurantes, restaurante=None)
+        from ..marketplace_comisiones import comision_minima_db as _minimo_db
+        return render_template('restaurante_admin.html', restaurantes=restaurantes, restaurante=None, comision_minima=_minimo_db())
     except Exception as e:
         return f"Error: {e}", 500
 
@@ -627,7 +628,8 @@ def admin_restaurante_detalle(slug):
         if not restaurante:
             return redirect(url_for('restaurantes.admin_restaurante_lista'))
         cliente_url = f"https://{restaurante['slug']}.tuc-tuc.co"
-        return render_template('restaurante_admin.html', restaurante=restaurante, restaurantes=None, cliente_url=cliente_url)
+        from ..marketplace_comisiones import comision_minima_db as _minimo_db
+        return render_template('restaurante_admin.html', restaurante=restaurante, restaurantes=None, cliente_url=cliente_url, comision_minima=_minimo_db())
     except Exception as e:
         return f"Error: {e}", 500
 
@@ -656,7 +658,8 @@ def mi_restaurante(slug):
         conn.close()
         if autenticado:
             cliente_url = f"https://{restaurante['slug']}.tuc-tuc.co"
-            return render_template('restaurante_admin.html', restaurante=restaurante, restaurantes=None, es_dueno=True, cliente_url=cliente_url)
+            from ..marketplace_comisiones import comision_minima_db as _minimo_db
+            return render_template('restaurante_admin.html', restaurante=restaurante, restaurantes=None, es_dueno=True, cliente_url=cliente_url, comision_minima=_minimo_db())
         return render_template('restaurante_recuperar.html', restaurante=restaurante)
     except Exception as e:
         return f"Error: {e}", 500

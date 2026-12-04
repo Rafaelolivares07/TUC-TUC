@@ -1500,6 +1500,10 @@
                                         <input type="number" id="despacho_minimo_tuctuc" class="px-3 py-1.5 border border-gray-300 rounded-lg w-28 text-right text-sm" placeholder="...">
                                     </div>
                                 </div>
+                                <div class="flex items-center justify-between">
+                                    <label class="text-sm font-medium text-gray-700" title="Prendida: las ofertas con comisión bajo el mínimo se ocultan del catálogo de promotores y no generan enlaces nuevos. Apagada: siguen vendiendo igual.">Mínimo inhabilita previas</label>
+                                    <input type="checkbox" id="minimo_inhabilita_previas" class="w-5 h-5 text-teal-600 rounded">
+                                </div>
                             </div>
                             <div id="mensaje-marketplace" class="hidden p-3 rounded-lg text-center"></div>
                         </div>
@@ -4240,7 +4244,8 @@
         const parametrosMarketplaceIds = [
             'comision_minima_pct',
             'parte_promotor_pct',
-            'despacho_minimo_tuctuc'
+            'despacho_minimo_tuctuc',
+            'minimo_inhabilita_previas'
         ];
 
         async function cargarParametrosMarketplace() {
@@ -4251,7 +4256,8 @@
                     if (data.ok && data.valor !== null) {
                         const elemento = document.getElementById(id);
                         if (elemento) {
-                            elemento.value = data.valor;
+                            if (elemento.type === 'checkbox') elemento.checked = (data.valor === true || data.valor === 'true');
+                            else elemento.value = data.valor;
                         }
                     }
                 } catch (error) {
@@ -4265,8 +4271,9 @@
             parametrosMarketplaceIds.forEach(id => {
                 const elemento = document.getElementById(id);
                 if (elemento) {
-                    elemento.addEventListener('blur', async () => {
-                        await guardarParametroMarketplace(id, elemento.value);
+                    const esCheck = elemento.type === 'checkbox';
+                    elemento.addEventListener(esCheck ? 'change' : 'blur', async () => {
+                        await guardarParametroMarketplace(id, esCheck ? elemento.checked : elemento.value);
                     });
                 }
             });

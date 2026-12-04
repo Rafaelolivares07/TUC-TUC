@@ -156,6 +156,15 @@ mapped AS (
 SELECT categoria, n, norm FROM mapped ORDER BY n DESC, categoria
 """
 
+_FILTRO_MINIMO_PREVIAS = (
+    # OJO: valor_booleano/valor_numerico son TEXT en PG real (legado).
+    "((SELECT valor_booleano FROM parametros_sistema "
+    f"WHERE nombre='{comercial.PARAM_MINIMO_PREVIAS}') IS DISTINCT FROM 'true' "
+    "OR c.comision_pct >= COALESCE((SELECT valor_numerico FROM parametros_sistema "
+    f"WHERE nombre='{comercial.PARAM_COMISION_MIN}'), '{float(comercial.COMISION_MINIMA_PCT)}')::numeric)"
+)
+
+
 _CATALOGO = f"""
 WITH base AS (
     SELECT 'productos' AS tipo, p.id, p.negocio_id, p.nombre, p.categoria,
@@ -170,7 +179,7 @@ WITH base AS (
 )
 SELECT b.*, c.comision_pct, c.parte_promotor_pct
   FROM base b
-  JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa
+  JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa AND {_FILTRO_MINIMO_PREVIAS}
  WHERE (%s = '' OR b.ambito = %s)
    AND (%s = '' OR tuctuc_canon(tuctuc_sing(b.categoria)) = %s)
    AND (%s = '' OR NOT EXISTS (
@@ -193,7 +202,7 @@ WITH base AS (
 norms AS (
   SELECT regexp_replace(b.categoria, '^\\d+\\.\\s*', '') AS categoria, tuctuc_sing(b.categoria) AS norm
     FROM base b
-    JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa
+    JOIN marketplace_condiciones c ON c.producto_id=b.id AND c.negocio_id=b.negocio_id AND c.activa AND {_FILTRO_MINIMO_PREVIAS}
    WHERE (%s = '' OR b.ambito = %s)
 ),
 mapped AS (
@@ -2093,8 +2102,8 @@ def enlace_promotor():
         if not valido:
             return jsonify(ok=False, error="Tu registro ya no es válido."), 403
         activa = conn.execute(
-            """SELECT 1 FROM marketplace_condiciones
-                WHERE producto_id=%s AND negocio_id=%s AND activa""",
+            """SELECT 1 FROM marketplace_condiciones c
+                WHERE c.producto_id=%s AND c.negocio_id=%s AND c.activa AND """ + _FILTRO_MINIMO_PREVIAS,
             (producto_id, ficha["negocio_id"])).fetchone()
         if not activa:
             return jsonify(ok=False, error="La oferta ya no tiene comisión."), 400

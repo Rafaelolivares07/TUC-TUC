@@ -84,6 +84,10 @@
                 <div class="numero" id="stat-flete">$0</div>
                 <div class="label">Flete visible</div>
             </div>
+            <div class="stat-card">
+                <div class="numero" id="stat-margen">$0</div>
+                <div class="label">Margen Tuc-Tuc</div>
+            </div>
         </div>
 
         <div class="filtros">
@@ -202,6 +206,10 @@
                             <div class="info-valor">${fmt$(p.comision_tuctuc)}</div>
                         </div>
                         <div class="info-item">
+                            <div class="info-label">Margen Tuc-Tuc</div>
+                            <div class="info-valor" style="color: #0d9488;">${fmt$(p.margen)}</div>
+                        </div>
+                        <div class="info-item">
                             <div class="info-label">Confirmado</div>
                             <div class="info-valor">${fmtFecha(p.confirmado_en)}</div>
                         </div>
@@ -220,6 +228,8 @@
                 fmt$(conf.reduce((s, p) => s + p.ganas, 0));
             document.getElementById('stat-flete').textContent =
                 fmt$(conf.reduce((s, p) => s + p.flete, 0));
+            document.getElementById('stat-margen').textContent =
+                fmt$(conf.reduce((s, p) => s + (p.margen || 0), 0));
         }
 
         async function verDetalle(pedidoId) {
@@ -312,6 +322,10 @@
                         <div class="info-item">
                             <div class="info-label">Flete</div>
                             <div class="info-valor">${fmtFlete(pedido.flete)}</div>
+                        </div>
+                        <div class="info-item">
+                            <div class="info-label">Margen Tuc-Tuc</div>
+                            <div class="info-valor">${fmt$(pedido.margen)}</div>
                         </div>
                     </div>
                 </div>`;

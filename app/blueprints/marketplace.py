@@ -1771,6 +1771,17 @@ def _semaforo_despacho(total, despacho_min):
     return "verde" if total >= despacho_min else "amarillo"
 
 
+def _margen_tuctuc(tuctuc_cop, flete, semaforo):
+    # Margen neto Tuc-Tuc por pedido (2026-12-04, orden Rafa): la parte
+    # Tuc-Tuc de la comision menos el flete solo cuando se absorbe
+    # (semaforo verde). En amarillo el flete se cobra y en gris no hay
+    # minimo definido: el margen es la parte integra.
+    margen = float(tuctuc_cop or 0)
+    if semaforo == "verde":
+        margen -= float(flete or 0)
+    return round(margen, 2)
+
+
 @bp.route("/admin/marketplace/pedidos")
 def pedidos_promotores():
     if _moderador_marketplace() is None:
@@ -1840,6 +1851,8 @@ def api_pedidos_promotores():
         total = float(r["total"] or 0)
         rep = reparto.get(r["id"], [])
         com = comisiones.get(r["id"], {"promotor": 0, "tuctuc": 0})
+        flete = round(sum(x["flete"] for x in rep), 2)
+        sem = _semaforo_despacho(total, despacho_min)
         salida.append({
             "id": r["id"], "numero": r["numero"], "estado": r["estado"],
             "confirmado_en": r["confirmado_en"].isoformat() if r["confirmado_en"] else None,
@@ -1847,8 +1860,9 @@ def api_pedidos_promotores():
             "n_lineas": int(r["n_lineas"] or 0), "total": total,
             "ganas": float(r["ganas"] or 0),
             "negocios": negocios.get(r["id"], []),
-            "flete": round(sum(x["flete"] for x in rep), 2),
-            "semaforo": _semaforo_despacho(total, despacho_min),
+            "flete": flete,
+            "semaforo": sem,
+            "margen": _margen_tuctuc(com["tuctuc"], flete, sem),
             "despacho_min": despacho_min,
             "comision_promotor": com["promotor"], "comision_tuctuc": com["tuctuc"],
         })
@@ -1893,6 +1907,7 @@ def api_pedido_promotor_detalle(pedido_id):
               JOIN pedidos pr ON pr.id = r.pedido_real_id
              WHERE r.pedido_id = %s ORDER BY r.id
         """, (pedido_id,)).fetchall()
+        despacho_min = comercial._leer_param_numerico(conn, comercial.PARAM_DESPACHO_MIN)
     out_lineas = [{
         "producto": x["nombre"], "negocio": x["negocio"],
         "precio": float(x["precio"] or 0), "cantidad": float(x["cantidad"] or 0),
@@ -1915,6 +1930,7 @@ def api_pedido_promotor_detalle(pedido_id):
         "total": total,
         "ganas": round(sum(x["ganas"] * x["cantidad"] for x in out_lineas), 2),
         "flete": round(sum(x["flete"] for x in out_rep), 2),
+        "margen": _margen_tuctuc(round(sum(x["tuctuc_cop"] for x in out_rep), 2), round(sum(x["flete"] for x in out_rep), 2), _semaforo_despacho(total, despacho_min)),
     }, lineas=out_lineas, reparto=out_rep)
 
 

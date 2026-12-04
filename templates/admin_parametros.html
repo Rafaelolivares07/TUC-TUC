@@ -1494,13 +1494,6 @@
                                     </div>
                                 </div>
                                 <div class="flex items-center justify-between">
-                                    <label class="text-sm font-medium text-gray-700">Margen mínimo por entrega</label>
-                                    <div class="flex items-center gap-1">
-                                        <span class="text-gray-600 text-sm">$</span>
-                                        <input type="number" id="margen_minimo_entrega" class="px-3 py-1.5 border border-gray-300 rounded-lg w-28 text-right text-sm" placeholder="...">
-                                    </div>
-                                </div>
-                                <div class="flex items-center justify-between">
                                     <label class="text-sm font-medium text-gray-700">Despacho mínimo Tuc-Tuc → promotor</label>
                                     <div class="flex items-center gap-1">
                                         <span class="text-gray-600 text-sm">$</span>
@@ -1509,6 +1502,32 @@
                                 </div>
                             </div>
                             <div id="mensaje-marketplace" class="hidden p-3 rounded-lg text-center"></div>
+                        </div>
+                        <div class="p-4 bg-teal-50 rounded-lg border border-teal-100">
+                            <h4 class="font-semibold text-gray-800 mb-3">SIMULADOR DE MARGEN</h4>
+                            <div class="space-y-2 mb-3">
+                                <div class="flex items-center justify-between">
+                                    <label class="text-sm font-medium text-gray-700">Valor del pedido</label>
+                                    <div class="flex items-center gap-1">
+                                        <span class="text-gray-600 text-sm">$</span>
+                                        <input type="number" id="sim_valor" class="px-3 py-1.5 border border-gray-300 rounded-lg w-32 text-right text-sm" value="50000" min="0" step="1000">
+                                    </div>
+                                </div>
+                                <div class="flex items-center justify-between">
+                                    <label class="text-sm font-medium text-gray-700">Comisión %</label>
+                                    <div class="flex items-center gap-1">
+                                        <input type="number" id="sim_comision" class="px-3 py-1.5 border border-gray-300 rounded-lg w-20 text-right text-sm" min="0" max="100" step="0.5" placeholder="= mínima" title="Vacía = usa la comisión mínima de arriba">
+                                        <span class="text-gray-600 text-sm">%</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="space-y-1 text-sm border-t border-teal-200 pt-3">
+                                <div class="flex justify-between"><span class="text-gray-600">Comisión total</span><strong id="sim_out_comision" class="text-gray-800">$0</strong></div>
+                                <div class="flex justify-between"><span class="text-gray-600">Gana promotor</span><strong id="sim_out_promotor" class="text-gray-800">$0</strong></div>
+                                <div class="flex justify-between"><span class="text-gray-600">Margen Tuc-Tuc</span><strong id="sim_out_margen" class="text-teal-700">$0</strong></div>
+                                <div class="flex justify-between items-center"><span class="text-gray-600">Flete</span><span id="sim_out_semaforo" class="text-xs font-semibold px-2 py-0.5 rounded"></span></div>
+                            </div>
+                            <p class="text-xs text-gray-400 mt-2">Usa la parte del promotor y el despacho mínimo de arriba. El margen es la parte Tuc-Tuc; si el flete se absorbe, réstalo.</p>
                         </div>
                     </div>
                 </div>
@@ -2209,6 +2228,7 @@
             inicializarEventosTransporte();
             cargarParametrosMarketplace();
             inicializarEventosMarketplace();
+            inicializarSimuladorMargen();
             cargarParametrosSede();
             inicializarEventosSede();
 
@@ -4220,7 +4240,6 @@
         const parametrosMarketplaceIds = [
             'comision_minima_pct',
             'parte_promotor_pct',
-            'margen_minimo_entrega',
             'despacho_minimo_tuctuc'
         ];
 
@@ -4239,6 +4258,7 @@
                     // Parámetro no encontrado, usar valor por defecto del HTML
                 }
             }
+            if (typeof simularMargen === 'function') simularMargen();
         }
 
         function inicializarEventosMarketplace() {
@@ -4277,6 +4297,39 @@
 
         // ==================== SEDE TUC-TUC ====================
 
+        function simularMargen() {
+            const fmtCOP = n => '$' + Math.round(n || 0).toLocaleString('es-CO');
+            const valor = parseFloat(document.getElementById('sim_valor').value) || 0;
+            let pct = parseFloat(document.getElementById('sim_comision').value);
+            if (isNaN(pct)) pct = parseFloat(document.getElementById('comision_minima_pct').value) || 0;
+            const parte = parseFloat(document.getElementById('parte_promotor_pct').value);
+            const pp = isNaN(parte) ? 80 : parte;
+            const comision = valor * pct / 100;
+            const ganaPromotor = comision * pp / 100;
+            document.getElementById('sim_out_comision').textContent = fmtCOP(comision);
+            document.getElementById('sim_out_promotor').textContent = fmtCOP(ganaPromotor);
+            document.getElementById('sim_out_margen').textContent = fmtCOP(comision - ganaPromotor);
+            const badge = document.getElementById('sim_out_semaforo');
+            const despTxt = (document.getElementById('despacho_minimo_tuctuc').value || '').trim();
+            if (despTxt === '') {
+                badge.className = 'text-xs font-semibold px-2 py-0.5 rounded bg-gray-200 text-gray-600';
+                badge.textContent = 'Sin mínimo definido';
+            } else if (valor >= parseFloat(despTxt)) {
+                badge.className = 'text-xs font-semibold px-2 py-0.5 rounded bg-green-100 text-green-700';
+                badge.textContent = 'Cubre mínimo (flete absorbido)';
+            } else {
+                badge.className = 'text-xs font-semibold px-2 py-0.5 rounded bg-yellow-100 text-yellow-700';
+                badge.textContent = 'Bajo mínimo (flete se cobra)';
+            }
+        }
+
+        function inicializarSimuladorMargen() {
+            ['sim_valor', 'sim_comision', 'comision_minima_pct', 'parte_promotor_pct', 'despacho_minimo_tuctuc'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.addEventListener('input', simularMargen);
+            });
+            simularMargen();
+        }
         const parametrosSedeIds = [
             'tuctuc_sede_direccion',
             'tuctuc_sede_lat',

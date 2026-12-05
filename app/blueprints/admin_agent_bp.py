@@ -1046,7 +1046,7 @@ VERSIONES_AGENTES = {
         'url': 'https://github.com/Rafaelolivares07/TUC-TUC/releases/download/agentes/SarReportes.exe',
     },
     'admin_agent': {
-        'version': '1.4.0',
+        'version': '1.4.1',
         'url': 'https://github.com/Rafaelolivares07/TUC-TUC/releases/download/agentes/AdminAgent.exe',
     },
 }

@@ -228,6 +228,39 @@
     </div>
   </div>
 
+  <!-- Sección C: Historial de egresos y documentos (paginado 30) -->
+  <div id="tes-seccion-historial" class="space-y-3 pt-3 border-t border-gray-200/60">
+    <div class="flex items-center justify-between border-b border-gray-100 pb-2 flex-wrap gap-2">
+      <div class="flex items-center gap-2">
+        <span class="text-base">📚</span>
+        <h4 class="text-xs sm:text-sm font-extrabold text-gray-800 uppercase tracking-wide">Historial de egresos y documentos</h4>
+        <span id="tes-hist-total" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-700 border border-slate-200">0 docs</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" id="tes-hist-prev" onclick="tes_cargarHistorial(TesoreriaState.histPage - 1)" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition">← Anterior</button>
+        <span id="tes-hist-pag" class="text-[11px] font-bold text-gray-500">Página 1 de 1</span>
+        <button type="button" id="tes-hist-next" onclick="tes_cargarHistorial(TesoreriaState.histPage + 1)" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-gray-100 hover:bg-gray-200 text-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition">Siguiente →</button>
+      </div>
+    </div>
+
+    <div class="overflow-x-auto custom-scrollbar">
+      <table class="w-full text-xs text-left">
+        <thead class="bg-gray-50 text-gray-500 text-[10px] uppercase font-bold border-b border-gray-200/60">
+          <tr>
+            <th class="px-3 py-2.5">Fecha</th>
+            <th class="px-3 py-2.5">Documento</th>
+            <th class="px-3 py-2.5">Descripción</th>
+            <th class="px-3 py-2.5 text-right">Total</th>
+            <th class="px-3 py-2.5 text-center w-24">PDF</th>
+          </tr>
+        </thead>
+        <tbody id="tes-tbody-historial" class="divide-y divide-gray-100">
+          <!-- Dinámico -->
+        </tbody>
+      </table>
+    </div>
+  </div>
+
   <!-- Modal / Alerta de Éxito de Liquidación con Botón de Descarga PDF -->
   <div id="tes-modal-exito" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4 backdrop-blur-xs">
     <div class="bg-white rounded-3xl max-w-md w-full p-6 text-center shadow-2xl border border-gray-100 space-y-4">
@@ -995,11 +1028,59 @@ async function tes_ejecutarLiquidacion() {
   }
 }
 
+function tes_esc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+async function tes_cargarHistorial(page) {
+  const tb = document.getElementById('tes-tbody-historial');
+  if (!tb) return;
+  page = Math.max(parseInt(page) || 1, 1);
+  TesoreriaState.histPage = page;
+  tb.innerHTML = '<tr><td colspan="5" class="px-3 py-4 text-center text-gray-400 text-xs">Cargando historial…</td></tr>';
+  try {
+    const r = await fetch(`/api/tesoreria/${TesoreriaState.negocioId}/historial?page=${page}`);
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || 'Error');
+    TesoreriaState.histPage = d.page;
+    document.getElementById('tes-hist-total').textContent = `${d.total} docs`;
+    document.getElementById('tes-hist-pag').textContent = `Página ${d.page} de ${d.pages}`;
+    document.getElementById('tes-hist-prev').disabled = d.page <= 1;
+    document.getElementById('tes-hist-next').disabled = d.page >= d.pages;
+    if (!d.docs.length) {
+      tb.innerHTML = '<tr><td colspan="5" class="px-3 py-4 text-center text-gray-400 text-xs">Sin documentos todavía.</td></tr>';
+      return;
+    }
+    tb.innerHTML = '';
+    for (const x of d.docs) {
+      const tr = document.createElement('tr');
+      tr.className = 'hover:bg-gray-50';
+      const doc = `${tes_esc(x.tipo_nombre || x.tipo || '')}${x.numero != null ? ' #' + tes_esc(x.numero) : ''}`;
+      const pdf = (x.tipo && x.numero != null)
+        ? `<a href="/api/contabilidad/${TesoreriaState.negocioId}/documento/${encodeURIComponent(x.tipo)}/${encodeURIComponent(x.numero)}/pdf?comprobante_id=${x.id}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-extrabold border border-indigo-200 transition">🖨️ PDF</a>`
+        : '<span class="text-gray-300 text-xs">—</span>';
+      tr.innerHTML =
+        `<td class="px-3 py-2.5 whitespace-nowrap text-gray-500">${tes_esc(x.fecha || '')}</td>` +
+        `<td class="px-3 py-2.5 font-bold text-gray-800">${doc}</td>` +
+        `<td class="px-3 py-2.5 text-gray-600">${tes_esc(x.descripcion || '')}</td>` +
+        `<td class="px-3 py-2.5 text-right font-mono font-extrabold text-gray-800">$${Number(x.total || 0).toLocaleString('es-CO', {minimumFractionDigits: 2})}</td>` +
+        `<td class="px-3 py-2.5 text-center">${pdf}</td>`;
+      tb.appendChild(tr);
+    }
+  } catch (e) {
+    console.error(e);
+    tb.innerHTML = '<tr><td colspan="5" class="px-3 py-4 text-center text-rose-500 text-xs">No se pudo cargar el historial.</td></tr>';
+  }
+}
+
 function tes_cerrarModalExito() {
   document.getElementById('tes-modal-exito').classList.add('hidden');
   document.getElementById('tes-modal-exito').classList.remove('flex');
   tes_deseleccionarEnte();
   tes_limpiarMontoObjetivo();
   tes_cargarCatalogos();
+  tes_cargarHistorial(1);
 }
+
+tes_cargarHistorial(1);
 </script>

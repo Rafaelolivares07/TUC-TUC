@@ -7852,6 +7852,51 @@ def admin_saldos_documentos(negocio_id):
 
 # ── API: Generar PDF de Comprobante (Recaudo/Egreso/Desembolso) ──────────
 
+@bp.route('/api/tesoreria/<int:negocio_id>/historial', methods=['GET'])
+def api_tesoreria_historial(negocio_id):
+    """Historial de egresos/documentos, reciente primero, paginas fijas de 30."""
+    if not session.get('usuario_id'):
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    from ..db import get_db_connection
+    try:
+        page = int(request.args.get('page', 1) or 1)
+    except (ValueError, TypeError):
+        page = 1
+    page = max(page, 1)
+    por_pagina = 30
+    try:
+        conn = get_db_connection()
+        tot = conn.execute(
+            "SELECT COUNT(*) AS n FROM comprobantes_contables WHERE negocio_id = %s",
+            (negocio_id,)).fetchone()['n']
+        pages = max((tot + por_pagina - 1) // por_pagina, 1)
+        page = min(page, pages)
+        off = (page - 1) * por_pagina
+        rows = conn.execute("""
+            SELECT c.id, c.tipo, c.numero_documento, c.fecha, c.descripcion,
+                   c.total_debitos, t.nombre AS tipo_nombre
+            FROM comprobantes_contables c
+            LEFT JOIN tipos_documento_negocio t ON t.id = c.tipo_documento_id
+            WHERE c.negocio_id = %s
+            ORDER BY c.id DESC
+            LIMIT 30 OFFSET %s
+        """, (negocio_id, off)).fetchall()
+        conn.close()
+        docs = [{'id': r['id'], 'tipo': r['tipo'], 'tipo_nombre': r['tipo_nombre'] or r['tipo'],
+                 'numero': r['numero_documento'],
+                 'fecha': r['fecha'].isoformat() if r['fecha'] else None,
+                 'descripcion': r['descripcion'],
+                 'total': float(r['total_debitos'] or 0)} for r in rows]
+        return jsonify({'ok': True, 'docs': docs, 'page': page,
+                        'por_pagina': por_pagina, 'total': tot, 'pages': pages})
+    except Exception as e:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
 def _pdf_sanitize(txt):
     if not txt:
         return ""

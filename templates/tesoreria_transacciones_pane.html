@@ -980,7 +980,8 @@ async function tes_ejecutarLiquidacion() {
     document.getElementById('tes-exito-doc-monto').textContent = `$${Number(data.total_procesado).toLocaleString('es-CO', {minimumFractionDigits: 2})}`;
 
     // PDF URL
-    const pdfUrl = `/api/contabilidad/${TesoreriaState.negocioId}/comprobantes/pdf/${data.tipo_documento}/${data.numero_documento}`;
+    const _compQ = data.comprobante_id ? `?comprobante_id=${data.comprobante_id}` : '';
+    const pdfUrl = `/api/contabilidad/${TesoreriaState.negocioId}/documento/${data.tipo_documento}/${data.numero_documento}/pdf${_compQ}`;
     document.getElementById('tes-exito-btn-pdf').href = pdfUrl;
 
     document.getElementById('tes-modal-exito').classList.remove('hidden');

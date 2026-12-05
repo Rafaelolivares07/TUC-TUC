@@ -3774,7 +3774,7 @@ def api_comprobante_post(negocio_id):
                 num_doc = num_doc_param or old_row['numero_documento']
             conn.execute("DELETE FROM movimientos_contables WHERE negocio_id = %s AND comprobante_id = %s", (negocio_id, comp_id))
         else:
-            comp_id = conn.execute("SELECT nextval('seq_comprobante_id')").fetchone()[0]
+            comp_id = conn.execute("SELECT nextval('comprobantes_contables_id_seq')").fetchone()[0]
             if tipo_doc_id:
                 td = conn.execute(
                     "SELECT id, codigo, consecutivo, numero_inicio FROM tipos_documento_negocio "
@@ -4003,86 +4003,53 @@ def api_documento_lineas(negocio_id, tipo_doc, numero_documento):
         conn = get_db_connection()
         comp_id_param = request.args.get('comprobante_id', type=int)
         
-        # Resolver tipo_doc numérico o string
+        # Doctrina Rafa (2026-12-05): documento = (tipo, numero) exactos.
+        # comprobante_id solo desambigua (AND). Lectura pura: prohibido UPDATE/commit.
         td_id = None
         try:
             td_id = int(tipo_doc)
         except (ValueError, TypeError):
             td_id = None
-
-        if comp_id_param:
-            lineas = conn.execute("""
-                SELECT m.id, m.tipo, m.cuenta, m.concepto, m.monto, m.cuenta_id,
-                       p.codigo AS cuenta_codigo, p.nombre AS cuenta_nombre, p.nivel AS cuenta_nivel,
-                       m.fecha, m.descripcion_general, m.tercero_id,
-                       m.tipo_documento, m.tipo_documento_id, m.comprobante_id,
-                       m.numero_documento, m.centro_utilidad_id
-                FROM movimientos_contables m
-                LEFT JOIN cuentas_puc p ON p.id = m.cuenta_id
-                WHERE m.comprobante_id = %s AND m.negocio_id = %s
-                ORDER BY m.id
-            """, (comp_id_param, negocio_id)).fetchall()
-        elif td_id:
-            lineas = conn.execute("""
-                SELECT m.id, m.tipo, m.cuenta, m.concepto, m.monto, m.cuenta_id,
-                       p.codigo AS cuenta_codigo, p.nombre AS cuenta_nombre, p.nivel AS cuenta_nivel,
-                       m.fecha, m.descripcion_general, m.tercero_id,
-                       m.tipo_documento, m.tipo_documento_id, m.comprobante_id,
-                       m.numero_documento, m.centro_utilidad_id
-                FROM movimientos_contables m
-                LEFT JOIN cuentas_puc p ON p.id = m.cuenta_id
-                WHERE (m.tipo_documento_id = %s OR m.tipo_documento = %s) 
-                  AND (m.numero_documento = %s OR %s = '0' OR %s = '' OR %s = 'doc') 
-                  AND m.negocio_id = %s
-                ORDER BY m.id
-            """, (td_id, str(tipo_doc), str(numero_documento), str(numero_documento), str(numero_documento), str(numero_documento), negocio_id)).fetchall()
-        else:
-            # Resolver tipo_documento_id a partir de nombre o código
-            td_row = conn.execute(
-                "SELECT id, codigo, nombre FROM tipos_documento_negocio WHERE negocio_id = %s AND (LOWER(codigo) = LOWER(%s) OR LOWER(nombre) = LOWER(%s)) LIMIT 1",
-                (negocio_id, tipo_doc, tipo_doc)
-            ).fetchone()
-            if td_row:
-                resolved_td_id = td_row['id']
-                resolved_td_cod = td_row['codigo']
-                resolved_td_nom = td_row['nombre']
-                lineas = conn.execute("""
-                    SELECT m.id, m.tipo, m.cuenta, m.concepto, m.monto, m.cuenta_id,
-                           p.codigo AS cuenta_codigo, p.nombre AS cuenta_nombre, p.nivel AS cuenta_nivel,
-                           m.fecha, m.descripcion_general, m.tercero_id,
-                           m.tipo_documento, m.tipo_documento_id, m.comprobante_id,
-                           m.numero_documento, m.centro_utilidad_id
-                    FROM movimientos_contables m
-                    LEFT JOIN cuentas_puc p ON p.id = m.cuenta_id
-                    WHERE (m.tipo_documento_id = %s OR m.tipo_documento = %s OR m.tipo_documento = %s OR LOWER(m.tipo_documento) = LOWER(%s)) 
-                      AND (m.numero_documento = %s OR %s = '0' OR %s = '' OR %s = 'doc') 
-                      AND m.negocio_id = %s
-                    ORDER BY m.id
-                """, (resolved_td_id, resolved_td_cod, resolved_td_nom, tipo_doc, str(numero_documento), str(numero_documento), str(numero_documento), str(numero_documento), negocio_id)).fetchall()
+        td_claves = []
+        if td_id is not None:
+            _r = conn.execute(
+                "SELECT id, codigo, nombre FROM tipos_documento_negocio WHERE id = %s AND negocio_id = %s",
+                (td_id, negocio_id)).fetchone()
+            if _r:
+                td_id, td_claves = _r['id'], [(_r['codigo'] or '').lower(), (_r['nombre'] or '').lower()]
             else:
-                lineas = conn.execute("""
-                    SELECT m.id, m.tipo, m.cuenta, m.concepto, m.monto, m.cuenta_id,
-                           p.codigo AS cuenta_codigo, p.nombre AS cuenta_nombre, p.nivel AS cuenta_nivel,
-                           m.fecha, m.descripcion_general, m.tercero_id,
-                           m.tipo_documento, m.tipo_documento_id, m.comprobante_id,
-                           m.numero_documento, m.centro_utilidad_id
-                    FROM movimientos_contables m
-                    LEFT JOIN cuentas_puc p ON p.id = m.cuenta_id
-                    WHERE (m.tipo_documento = %s OR LOWER(m.tipo_documento) = LOWER(%s) OR m.tipo_documento ILIKE %s) 
-                      AND (m.numero_documento = %s OR %s = '0' OR %s = '' OR %s = 'doc') 
-                      AND m.negocio_id = %s
-                    ORDER BY m.id
-                """, (tipo_doc, tipo_doc, f"%{tipo_doc}%", str(numero_documento), str(numero_documento), str(numero_documento), str(numero_documento), negocio_id)).fetchall()
-        
-        if lineas and any(not ln['comprobante_id'] for ln in lineas):
-            existing_cid = next((ln['comprobante_id'] for ln in lineas if ln['comprobante_id']), None)
-            new_cid = existing_cid or conn.execute("SELECT nextval('seq_comprobante_id')").fetchone()[0]
-            for ln in lineas:
-                if not ln['comprobante_id']:
-                    conn.execute("UPDATE movimientos_contables SET comprobante_id = %s WHERE id = %s", (new_cid, ln['id']))
-            conn.commit()
-            lineas = [dict(ln, comprobante_id=new_cid) if not ln['comprobante_id'] else ln for ln in lineas]
-
+                td_id = None
+        else:
+            _r = conn.execute(
+                "SELECT id, codigo, nombre FROM tipos_documento_negocio WHERE negocio_id = %s AND (LOWER(codigo) = LOWER(%s) OR LOWER(nombre) = LOWER(%s)) LIMIT 1",
+                (negocio_id, tipo_doc, tipo_doc)).fetchone()
+            if _r:
+                td_id, td_claves = _r['id'], [(_r['codigo'] or '').lower(), (_r['nombre'] or '').lower()]
+        if td_id is None and not comp_id_param:
+            lineas = []
+        else:
+            _conds = ["m.negocio_id = %s", "m.numero_documento = %s"]
+            _params = [negocio_id, str(numero_documento)]
+            if td_id is not None:
+                _conds.append("(m.tipo_documento_id = %s OR LOWER(m.tipo_documento) IN %s)")
+                _params += [td_id, tuple(td_claves)]
+            else:
+                _conds.append("LOWER(m.tipo_documento) = LOWER(%s)")
+                _params.append(str(tipo_doc))
+            if comp_id_param:
+                _conds.append("m.comprobante_id = %s")
+                _params.append(comp_id_param)
+            lineas = conn.execute("""
+                SELECT m.id, m.tipo, m.cuenta, m.concepto, m.monto, m.cuenta_id,
+                       p.codigo AS cuenta_codigo, p.nombre AS cuenta_nombre, p.nivel AS cuenta_nivel,
+                       m.fecha, m.descripcion_general, m.tercero_id,
+                       m.tipo_documento, m.tipo_documento_id, m.comprobante_id,
+                       m.numero_documento, m.centro_utilidad_id
+                FROM movimientos_contables m
+                LEFT JOIN cuentas_puc p ON p.id = m.cuenta_id
+                WHERE """ + " AND ".join(_conds) + """
+                ORDER BY m.id
+            """, _params).fetchall()
         # Obtener el tipo_documento_id del documento a partir de lineas o DB
         tipo_doc_id = None
         if lineas:
@@ -7035,7 +7002,7 @@ def api_saldos_procesar(negocio_id):
             'origen_id': str(cuenta_financiera_id)
         })
         
-        comp_id = conn.execute("SELECT nextval('seq_comprobante_id')").fetchone()[0]
+        comp_id = conn.execute("SELECT nextval('comprobantes_contables_id_seq')").fetchone()[0]
         desc_voucher = f"{'Recaudo' if tipo_movimiento == 'cobro' else 'Egreso'} - {tercero['nombre']}"
         
         conn.execute("""
@@ -7937,22 +7904,41 @@ def api_documento_pdf(negocio_id, tipo_doc, numero_documento):
         negocio = conn.execute("SELECT nombre, telefono, direccion FROM terceros WHERE id = %s", (negocio_id,)).fetchone()
         comp_id_param = request.args.get('comprobante_id', type=int)
         
-        if comp_id_param:
-            movs = conn.execute("""
-                SELECT mc.id, mc.cuenta, mc.concepto, mc.tipo, mc.monto, mc.tercero_id, t.nombre AS tercero_nombre,
-                       mc.registrado_por, t_reg.nombre AS reg_tercero_nombre, u.nombre AS usuario_nombre,
-                       mc.numero_documento, mc.tipo_documento, mc.origen_tipo, mc.origen_id, mc.fecha, mc.descripcion_general, mc.comprobante_id,
-                       mc.centro_utilidad_id, cu.codigo AS centro_codigo, cu.nombre AS centro_nombre,
-                       mc.meses_duracion, mc.cuota_numero, mc.cuota_total, mc.metodo_desembolso, mc.movimiento_origen_id
-                FROM movimientos_contables mc
-                LEFT JOIN terceros t ON t.id = mc.tercero_id
-                LEFT JOIN terceros t_reg ON t_reg.id = mc.registrado_por
-                LEFT JOIN usuarios u ON u.id = mc.registrado_por
-                LEFT JOIN centros_utilidad cu ON cu.id = mc.centro_utilidad_id
-                WHERE mc.comprobante_id = %s AND mc.negocio_id = %s
-                ORDER BY mc.tipo DESC, mc.id ASC
-            """, (comp_id_param, negocio_id)).fetchall()
+        # Doctrina Rafa (2026-12-05): documento = (tipo, numero) exactos; cid solo AND.
+        _td_id = None
+        try:
+            _td_id = int(tipo_doc)
+        except (ValueError, TypeError):
+            _td_id = None
+        _td_claves = []
+        if _td_id is not None:
+            _r = conn.execute(
+                "SELECT id, codigo, nombre FROM tipos_documento_negocio WHERE id = %s AND negocio_id = %s",
+                (_td_id, negocio_id)).fetchone()
+            if _r:
+                _td_id, _td_claves = _r['id'], [(_r['codigo'] or '').lower(), (_r['nombre'] or '').lower()]
+            else:
+                _td_id = None
         else:
+            _r = conn.execute(
+                "SELECT id, codigo, nombre FROM tipos_documento_negocio WHERE negocio_id = %s AND (LOWER(codigo) = LOWER(%s) OR LOWER(nombre) = LOWER(%s)) LIMIT 1",
+                (negocio_id, tipo_doc, tipo_doc)).fetchone()
+            if _r:
+                _td_id, _td_claves = _r['id'], [(_r['codigo'] or '').lower(), (_r['nombre'] or '').lower()]
+        if _td_id is None and not comp_id_param:
+            movs = []
+        else:
+            _conds = ["mc.negocio_id = %s", "mc.numero_documento = %s"]
+            _params = [negocio_id, num_doc_str]
+            if _td_id is not None:
+                _conds.append("(mc.tipo_documento_id = %s OR LOWER(mc.tipo_documento) IN %s)")
+                _params += [_td_id, tuple(_td_claves)]
+            else:
+                _conds.append("LOWER(mc.tipo_documento) = LOWER(%s)")
+                _params.append(str(tipo_doc))
+            if comp_id_param:
+                _conds.append("mc.comprobante_id = %s")
+                _params.append(comp_id_param)
             movs = conn.execute("""
                 SELECT mc.id, mc.cuenta, mc.concepto, mc.tipo, mc.monto, mc.tercero_id, t.nombre AS tercero_nombre,
                        mc.registrado_por, t_reg.nombre AS reg_tercero_nombre, u.nombre AS usuario_nombre,
@@ -7964,12 +7950,9 @@ def api_documento_pdf(negocio_id, tipo_doc, numero_documento):
                 LEFT JOIN terceros t_reg ON t_reg.id = mc.registrado_por
                 LEFT JOIN usuarios u ON u.id = mc.registrado_por
                 LEFT JOIN centros_utilidad cu ON cu.id = mc.centro_utilidad_id
-                WHERE (mc.tipo_documento = %s OR LOWER(mc.tipo_documento) = LOWER(%s) OR mc.tipo_documento ILIKE %s) 
-                  AND (mc.numero_documento = %s OR %s = '0' OR %s = '') 
-                  AND mc.negocio_id = %s
+                WHERE """ + " AND ".join(_conds) + """
                 ORDER BY mc.tipo DESC, mc.id ASC
-            """, (tipo_doc, tipo_doc, f"%{tipo_doc}%", num_doc_str, num_doc_str, num_doc_str, negocio_id)).fetchall()
-        
+            """, _params).fetchall()
         conn.close()
         
         if not movs:

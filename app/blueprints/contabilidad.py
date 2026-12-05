@@ -7808,11 +7808,11 @@ def api_tesoreria_procesar_pago(negocio_id):
         
         comp_row = conn.execute("""
             INSERT INTO comprobantes_contables
-            (negocio_id, tipo_documento, numero, fecha, concepto, total_debitos, total_creditos, creado_por, tipo_documento_id, tercero_id)
-            VALUES (%s, %s, %s, COALESCE(%s::date, CURRENT_DATE), %s, %s, %s, %s, %s, %s)
+            (negocio_id, tipo, numero_documento, fecha, descripcion, total_debitos, total_creditos, registrado_por, tipo_documento_id)
+            VALUES (%s, %s, %s, COALESCE(%s::date, CURRENT_DATE), %s, %s, %s, %s, %s)
             RETURNING id
         """, (negocio_id, td_row['codigo'], documento_numero, fecha_pago, comp_concepto, 
-              total_desembolso, total_desembolso, usuario_id, tipo_documento_id, tercero_id)).fetchone()
+              total_desembolso, total_desembolso, usuario_id, tipo_documento_id)).fetchone()
               
         comp_id = comp_row['id']
         

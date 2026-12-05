@@ -6765,6 +6765,36 @@ def api_saldos_documento_detalle(negocio_id):
 
 # ── API: Preparar Transacción de Cobro/Pago ───────────────────
 
+def _metodos_saldos(conn, negocio_id, tipo_mov):
+    """Metodos de pago para liquidar saldos/tesoreria SEGUN LA MATRIZ (2026-12-05).
+    Fuente: parametros_metodos_pago_negocio (pantalla madre: Matriz de
+    Disponibilidad y Activacion por Modulo). Solo lista metodos con
+    activo_saldos=TRUE y cuenta de saldos mapeada para el movimiento.
+    Incluye personalizados (no necesitan estar en el catalogo general);
+    el catalogo solo aporta nombre de respaldo. La cuenta es obligatoria
+    porque ambos procesar (saldos y tesoreria) devuelven 400 sin ella.
+    """
+    col = 'cuenta_recaudo_saldos_id' if tipo_mov == 'cobro' else 'cuenta_pago_saldos_id'
+    rows = conn.execute("""
+        SELECT pm.metodo_codigo AS codigo,
+               COALESCE(NULLIF(TRIM(pm.nombre), ''), c.nombre,
+                        INITCAP(REPLACE(pm.metodo_codigo, '_', ' '))) AS nombre,
+               pm.{col} AS cuenta_id,
+               cp.codigo AS cuenta_codigo, cp.nombre AS cuenta_nombre
+        FROM parametros_metodos_pago_negocio pm
+        LEFT JOIN metodos_pago_catalogo c ON c.codigo = pm.metodo_codigo
+        LEFT JOIN cuentas_puc cp ON cp.id = pm.{col}
+        WHERE pm.negocio_id = %s
+          AND COALESCE(pm.activo, TRUE) = TRUE
+          AND COALESCE(pm.activo_saldos, FALSE) = TRUE
+          AND pm.{col} IS NOT NULL
+        ORDER BY pm.orden ASC, pm.id ASC
+    """.replace('{col}', col), (negocio_id,)).fetchall()
+    return [{'codigo': r['codigo'], 'nombre': r['nombre'], 'cuenta_id': r['cuenta_id'],
+             'cuenta_codigo': r['cuenta_codigo'], 'cuenta_nombre': r['cuenta_nombre']}
+            for r in rows]
+
+
 @bp.route('/api/saldos/<int:negocio_id>/preparar', methods=['GET'])
 def api_saldos_preparar(negocio_id):
     if not session.get('usuario_id'):
@@ -6779,63 +6809,9 @@ def api_saldos_preparar(negocio_id):
         conn = get_db_connection()
         _asegurar_tipos_doc_saldos(conn, negocio_id)
         
-        # 1. Obtener Métodos de Pago Activos y sus cuentas mapeadas
-        cfg = conn.execute("SELECT metodos_pago FROM config_negocio WHERE tercero_id = %s", (negocio_id,)).fetchone()
-        activos = []
-        if cfg and cfg['metodos_pago']:
-            activos = cfg['metodos_pago']
-            if isinstance(activos, str):
-                import json
-                try: activos = json.loads(activos)
-                except Exception: activos = []
-        if not isinstance(activos, list):
-            activos = []
-        if 'credito' not in activos:
-            activos.append('credito')
-            
-        catalogo = []
-        if activos:
-            placeholders = ', '.join(['%s'] * len(activos))
-            catalogo = conn.execute(f"""
-                SELECT nombre, codigo 
-                FROM metodos_pago_catalogo 
-                WHERE codigo IN ({placeholders}) AND activo = TRUE
-                ORDER BY orden, nombre
-            """, tuple(activos)).fetchall()
-            
-        mappings = conn.execute("""
-            SELECT pm.metodo_codigo,
-                   pm.cuenta_recaudo_saldos_id, crs.codigo AS recaudo_saldos_codigo, crs.nombre AS recaudo_saldos_nombre,
-                   pm.cuenta_pago_saldos_id, cps.codigo AS pago_saldos_codigo, cps.nombre AS pago_saldos_nombre
-            FROM parametros_metodos_pago_negocio pm
-            LEFT JOIN cuentas_puc crs ON crs.id = pm.cuenta_recaudo_saldos_id
-            LEFT JOIN cuentas_puc cps ON cps.id = pm.cuenta_pago_saldos_id
-            WHERE pm.negocio_id = %s
-        """, (negocio_id,)).fetchall()
+        # 1. Metodos de pago segun la matriz (ver _metodos_saldos)
+        metodos = _metodos_saldos(conn, negocio_id, tipo_movimiento)
         
-        mapping_dict = {m['metodo_codigo']: dict(m) for m in mappings}
-        
-        metodos = []
-        for c in catalogo:
-            m = mapping_dict.get(c['codigo'], {})
-            
-            if tipo_movimiento == 'cobro':
-                cuenta_id = m.get('cuenta_recaudo_saldos_id')
-                cuenta_codigo = m.get('recaudo_saldos_codigo')
-                cuenta_nombre = m.get('recaudo_saldos_nombre')
-            else:
-                cuenta_id = m.get('cuenta_pago_saldos_id')
-                cuenta_codigo = m.get('pago_saldos_codigo')
-                cuenta_nombre = m.get('pago_saldos_nombre')
-                
-            metodos.append({
-                'codigo': c['codigo'],
-                'nombre': c['nombre'],
-                'cuenta_id': cuenta_id,
-                'cuenta_codigo': cuenta_codigo,
-                'cuenta_nombre': cuenta_nombre
-            })
-            
         # 2. Buscar Tipo Documento Activo
         doc_row = conn.execute("""
             SELECT id, nombre, codigo, COALESCE(consecutivo, 0) AS consecutivo, numero_inicio
@@ -7543,60 +7519,9 @@ def api_tesoreria_preparar(negocio_id):
                 'predeterminado': bool(d['predeterminado'])
             })
             
-        # 2. Métodos de Pago Activos y sus cuentas mapeadas
-        cfg = conn.execute("SELECT metodos_pago FROM config_negocio WHERE tercero_id = %s", (negocio_id,)).fetchone()
-        activos = []
-        if cfg and cfg['metodos_pago']:
-            activos = cfg['metodos_pago']
-            if isinstance(activos, str):
-                import json
-                try: activos = json.loads(activos)
-                except Exception: activos = []
-        if not isinstance(activos, list):
-            activos = []
-            
-        catalogo = []
-        if activos:
-            placeholders = ', '.join(['%s'] * len(activos))
-            catalogo = conn.execute(f"""
-                SELECT nombre, codigo 
-                FROM metodos_pago_catalogo 
-                WHERE codigo IN ({placeholders}) AND activo = TRUE
-                ORDER BY orden, nombre
-            """, tuple(activos)).fetchall()
-            
-        mappings = conn.execute("""
-            SELECT pm.metodo_codigo,
-                   pm.cuenta_recaudo_saldos_id, crs.codigo AS recaudo_saldos_codigo, crs.nombre AS recaudo_saldos_nombre,
-                   pm.cuenta_pago_saldos_id, cps.codigo AS pago_saldos_codigo, cps.nombre AS pago_saldos_nombre
-            FROM parametros_metodos_pago_negocio pm
-            LEFT JOIN cuentas_puc crs ON crs.id = pm.cuenta_recaudo_saldos_id
-            LEFT JOIN cuentas_puc cps ON cps.id = pm.cuenta_pago_saldos_id
-            WHERE pm.negocio_id = %s
-        """, (negocio_id,)).fetchall()
+        # 2. Metodos de pago segun la matriz (ver _metodos_saldos)
+        metodos = _metodos_saldos(conn, negocio_id, tipo_mov)
         
-        mapping_dict = {m['metodo_codigo']: dict(m) for m in mappings}
-        
-        metodos = []
-        for c in catalogo:
-            m = mapping_dict.get(c['codigo'], {})
-            if tipo_mov == 'cobro':
-                c_id = m.get('cuenta_recaudo_saldos_id')
-                c_cod = m.get('recaudo_saldos_codigo')
-                c_nom = m.get('recaudo_saldos_nombre')
-            else:
-                c_id = m.get('cuenta_pago_saldos_id')
-                c_cod = m.get('pago_saldos_codigo')
-                c_nom = m.get('pago_saldos_nombre')
-                
-            metodos.append({
-                'codigo': c['codigo'],
-                'nombre': c['nombre'],
-                'cuenta_id': c_id,
-                'cuenta_codigo': c_cod,
-                'cuenta_nombre': c_nom
-            })
-            
         conn.close()
         return jsonify({
             'ok': True,

@@ -159,6 +159,15 @@
       if (typeof inicializarModuloGastos === 'function') {
         inicializarModuloGastos();
       }
+      // Deep-link desk: ?seccion=gastos_fijos abre con Suscripciones y Gastos Fijos desplegados
+      try {
+        if (new URLSearchParams(window.location.search).get('seccion') === 'gastos_fijos') {
+          if (typeof cambiarModoTesoreria === 'function') cambiarModoTesoreria('operativos');
+          const _cs = document.getElementById('cuerpo-suscripciones');
+          if (_cs && _cs.classList.contains('hidden') && typeof toggleSeccionSuscripciones === 'function') toggleSeccionSuscripciones();
+          if (_cs && _cs.parentElement) _cs.parentElement.scrollIntoView({block: 'start'});
+        }
+      } catch (e) { /* deep-link opcional: nunca rompe la pagina */ }
     });
   </script>
 </body>

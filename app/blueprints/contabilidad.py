@@ -7775,8 +7775,8 @@ def api_tesoreria_procesar_pago(negocio_id):
         
         comp_row = conn.execute("""
             INSERT INTO comprobantes_contables
-            (negocio_id, tipo, numero_documento, fecha, descripcion, total_debitos, total_creditos, registrado_por, tipo_documento_id)
-            VALUES (%s, %s, %s, COALESCE(%s::date, CURRENT_DATE), %s, %s, %s, %s, %s)
+            (negocio_id, tipo, numero_documento, fecha, descripcion, total_debitos, total_creditos, registrado_por, tipo_documento_id, origen_tipo)
+            VALUES (%s, %s, %s, COALESCE(%s::date, CURRENT_DATE), %s, %s, %s, %s, %s, 'tesoreria')
             RETURNING id
         """, (negocio_id, td_row['codigo'], documento_numero, fecha_pago, comp_concepto, 
               total_desembolso, total_desembolso, usuario_id, tipo_documento_id)).fetchone()
@@ -7867,7 +7867,7 @@ def api_tesoreria_historial(negocio_id):
     try:
         conn = get_db_connection()
         tot = conn.execute(
-            "SELECT COUNT(*) AS n FROM comprobantes_contables WHERE negocio_id = %s",
+            "SELECT COUNT(*) AS n FROM comprobantes_contables WHERE negocio_id = %s AND origen_tipo = 'tesoreria'",
             (negocio_id,)).fetchone()['n']
         pages = max((tot + por_pagina - 1) // por_pagina, 1)
         page = min(page, pages)
@@ -7877,7 +7877,7 @@ def api_tesoreria_historial(negocio_id):
                    c.total_debitos, t.nombre AS tipo_nombre
             FROM comprobantes_contables c
             LEFT JOIN tipos_documento_negocio t ON t.id = c.tipo_documento_id
-            WHERE c.negocio_id = %s
+            WHERE c.negocio_id = %s AND c.origen_tipo = 'tesoreria'
             ORDER BY c.id DESC
             LIMIT 30 OFFSET %s
         """, (negocio_id, off)).fetchall()

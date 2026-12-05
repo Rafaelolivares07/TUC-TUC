@@ -10,6 +10,17 @@ from .auth import admin_required, solo_admin
 
 bp = Blueprint('admin_agent', __name__)
 
+
+def _sin_nuls(obj):
+    """Quita NULs de strings (recursivo): PG rechaza \\x00 hasta escapado."""
+    if isinstance(obj, str):
+        return obj.replace('\x00', '')
+    if isinstance(obj, dict):
+        return {k: _sin_nuls(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sin_nuls(v) for v in obj]
+    return obj
+
 _tablas_listas = False
 
 
@@ -321,8 +332,8 @@ def respuesta():
     data = request.get_json() or {}
     token       = data.get('token', '')
     consulta_id = data.get('consulta_id') or data.get('id')
-    resp_data   = data.get('respuesta')
-    error       = data.get('error')
+    resp_data   = _sin_nuls(data.get('respuesta'))
+    error       = _sin_nuls(data.get('error'))
     conn = get_db_connection()
     try:
         _crear_tablas(conn)

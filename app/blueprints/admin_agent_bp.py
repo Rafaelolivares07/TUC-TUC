@@ -1054,10 +1054,10 @@ VERSIONES_AGENTES = {
 
 VERSIONES_INTERFASES = {
     # Declaración de lo publicado en el release tag "interfases".
-    # Publicado 2026-12-05: daemon/config 3.10 (switch contabilizar incompletas); staging/saneamiento 3.6 (oct, sin cambios).
+    # Publicado 2026-12-06: daemon/config 3.11 (cont_inc default ON: se contabilizan); staging/saneamiento 3.6 (oct, sin cambios).
     'base_url': 'https://github.com/Rafaelolivares07/TUC-TUC/releases/download/interfases',
-    'daemon':      {'version': '3.10', 'exe': 'AlegraDaemon.exe'},
-    'config':      {'version': '3.10', 'exe': 'ConfigurarAlegra.exe'},
+    'daemon':      {'version': '3.11', 'exe': 'AlegraDaemon.exe'},
+    'config':      {'version': '3.11', 'exe': 'ConfigurarAlegra.exe'},
     'staging':     {'version': '3.6', 'exe': 'PROCESADOR_STAGING.EXE'},
     'saneamiento': {'version': '3.6', 'exe': 'AsistenteSaneamiento.exe'},
 }

@@ -1202,6 +1202,34 @@ def _asegurar_pagos_restaurante_impl(conn):
     conn.execute("ALTER TABLE pedido_pagos ADD COLUMN IF NOT EXISTS devuelta NUMERIC(12,2)")
 
 
+def _asegurar_registro(conn):
+    from app.asegurar import asegurar_una_vez
+    return asegurar_una_vez('negocios.registro', lambda: _asegurar_registro_impl(conn))
+
+
+def _asegurar_registro_impl(conn):
+    """Una sola tabla de negocios (orden Rafa 06-12): todos + activo + estado."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS negocios (
+            tercero_id INTEGER PRIMARY KEY REFERENCES terceros(id),
+            tipo TEXT NOT NULL,
+            nombre TEXT,
+            activo BOOLEAN NOT NULL DEFAULT TRUE,
+            estado TEXT NOT NULL DEFAULT 'activo'
+                CHECK (estado IN ('activo','inactivo','cerrado','renombrado',
+                                  'prospecto','muerto','fuera_zona','prueba')),
+            es_propio BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+    for tabla, tipo in (('tiendas', 'tienda'), ('restaurantes', 'restaurante')):
+        conn.execute("""
+            INSERT INTO negocios (tercero_id, tipo, nombre, activo)
+            SELECT tercero_id, '%s', nombre, COALESCE(activo, TRUE)
+              FROM %s WHERE tercero_id IS NOT NULL
+            ON CONFLICT (tercero_id) DO NOTHING
+        """ % (tipo, tabla))
+
 @bp.route('/api/negocio/<int:tercero_id>/metodo-info', methods=['POST'])
 def api_metodo_info(tercero_id):
     if 'usuario_id' not in session:

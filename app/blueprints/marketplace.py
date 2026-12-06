@@ -50,10 +50,14 @@ _PRODUCTOS_PUBLICOS = """
       JOIN tiendas t ON t.tercero_id = p.negocio_id
      WHERE t.activo IS TRUE AND (t.fecha_vence IS NULL OR t.fecha_vence >= CURRENT_DATE)
        AND p.disponible IS TRUE AND p.precio > 0 AND COALESCE(p.es_adicion, FALSE) = FALSE
+       AND NOT EXISTS (SELECT 1 FROM negocios n WHERE n.tercero_id = p.negocio_id AND n.activo IS FALSE)
 """
-_RESTAURANTES_PUBLICOS = """
+_RESTAURANTES_PUBLICOS = f"""
       FROM restaurantes r
      WHERE r.activo IS TRUE AND COALESCE(r.es_ejemplo, FALSE) = FALSE
+       AND NOT EXISTS (SELECT 1 FROM negocios n WHERE n.tercero_id = r.tercero_id AND n.activo IS FALSE)
+       AND ((SELECT valor_booleano FROM parametros_sistema WHERE nombre='{comercial.PARAM_LOGISTICA}') IS NOT DISTINCT FROM 'true'
+            OR EXISTS (SELECT 1 FROM config_negocio cn WHERE cn.tercero_id = r.tercero_id AND COALESCE(cn.domicilio_tarifa, 0) > 0))
 """
 _FOTO_PRODUCTO = """
     COALESCE(NULLIF(btrim(p.imagen), ''), (
@@ -82,7 +86,7 @@ _AMBITO_PRODUCTO = f"CASE WHEN p.medicamento_id IS NOT NULL THEN 'medicamentos' 
 _AMBITO_CARTA = f"CASE WHEN {TIPO_OFERTA_SQL} = 'servicio' THEN 'servicios' ELSE 'restaurantes' END"
 
 
-_PLATOS_PUBLICOS = """
+_PLATOS_PUBLICOS = f"""
       FROM productos p
       JOIN restaurantes r ON r.tercero_id = p.negocio_id
      WHERE r.activo IS TRUE AND COALESCE(r.es_ejemplo, FALSE) = FALSE
@@ -90,6 +94,9 @@ _PLATOS_PUBLICOS = """
        AND p.disponible IS TRUE AND p.precio > 0 AND COALESCE(p.es_adicion, FALSE) = FALSE
        AND (r.tipo_restaurante = 'carta' OR lower(btrim(COALESCE(p.categoria, '')))
             NOT IN ('sopa', 'proteina', 'proteína', 'principio'))
+       AND NOT EXISTS (SELECT 1 FROM negocios n WHERE n.tercero_id = p.negocio_id AND n.activo IS FALSE)
+       AND ((SELECT valor_booleano FROM parametros_sistema WHERE nombre='{comercial.PARAM_LOGISTICA}') IS NOT DISTINCT FROM 'true'
+            OR EXISTS (SELECT 1 FROM config_negocio cn WHERE cn.tercero_id = r.tercero_id AND COALESCE(cn.domicilio_tarifa, 0) > 0))
 """
 _FICHA_CAMPANA = f"""
     SELECT 'productos' AS tipo, p.id, p.negocio_id, p.nombre, p.categoria, t.nombre AS negocio, t.slug,

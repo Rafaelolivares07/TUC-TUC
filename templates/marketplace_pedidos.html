@@ -52,6 +52,17 @@
         table.detalle td { padding: 0.6rem; border-top: 1px solid #eee; }
         table.detalle td.num, table.detalle th.num { text-align: right; }
         .loading, .empty { text-align: center; padding: 3rem; color: #999; }
+.params-tablero { background: white; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 2rem; }
+.params-tablero summary { padding: 1.2rem 1.5rem; cursor: pointer; font-weight: 700; font-size: 1.1rem; list-style: none; }
+.params-tablero summary::-webkit-details-marker { display: none; }
+.params-tablero summary::before { content: "\25B6 "; color: #667eea; }
+.params-tablero[open] summary::before { content: "\25BC "; }
+.params-grid { padding: 0 1.5rem 1rem 1.5rem; display: flex; flex-direction: column; gap: 0.8rem; }
+.params-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.params-row label { font-weight: 600; }
+.params-row input[type=number] { width: 110px; padding: 0.5rem; border: 2px solid #e0e0e0; border-radius: 8px; text-align: right; }
+.params-row input[type=checkbox] { width: 1.3rem; height: 1.3rem; }
+.params-msg { margin: 0 1.5rem 1.2rem 1.5rem; padding: 0.7rem; border-radius: 8px; text-align: center; }
     </style>
 </head>
 <body>
@@ -101,6 +112,18 @@
                 <option value="anulado">Anulados</option>
             </select>
         </div>
+
+        <details class="params-tablero">
+            <summary>Parámetros marketplace</summary>
+            <div class="params-grid">
+                <div class="params-row"><label>Comisión mínima</label><span><input type="number" id="comision_minima_pct" value="10" min="0" max="100" step="0.5"> %</span></div>
+                <div class="params-row"><label>Parte del promotor</label><span><input type="number" id="parte_promotor_pct" value="80" min="0" max="100" step="0.5"> %</span></div>
+                <div class="params-row"><label>Despacho mínimo Tuc-Tuc → promotor</label><span>$ <input type="number" id="despacho_minimo_tuctuc" placeholder="..."></span></div>
+                <div class="params-row"><label title="Prendida: las ofertas bajo el mínimo se ocultan y no generan enlaces nuevos.">Mínimo inhabilita previas</label><input type="checkbox" id="minimo_inhabilita_previas"></div>
+                <div class="params-row"><label title="Apagada: solo entran restaurantes con domicilio resuelto (tarifa>0). Prendida: entran TODOS (logística Tuc-Tuc).">Logística propia</label><input type="checkbox" id="logistica_propia"></div>
+            </div>
+            <div id="mensaje-params-tablero" class="params-msg" style="display:none"></div>
+        </details>
 
         <div class="pedidos-lista" id="listaPedidos">
             <div class="loading">Cargando pedidos...</div>
@@ -344,6 +367,40 @@
             document.getElementById('modalDetalle').classList.remove('active');
         }
 
+        const PARAMS_MK = ["comision_minima_pct", "parte_promotor_pct", "despacho_minimo_tuctuc", "minimo_inhabilita_previas", "logistica_propia"];
+        async function cargarParamsTablero() {
+            for (const id of PARAMS_MK) {
+                try {
+                    const res = await fetch("/api/parametro/" + id);
+                    const data = await res.json();
+                    if (data.ok && data.valor !== null) {
+                        const el = document.getElementById(id);
+                        if (el) { if (el.type === "checkbox") el.checked = (data.valor === true || data.valor === "true"); else el.value = data.valor; }
+                    }
+                } catch (e) { /* default HTML */ }
+            }
+        }
+        async function guardarParamTablero(nombre, valor) {
+            const msg = document.getElementById("mensaje-params-tablero");
+            try {
+                const res = await fetch("/api/parametro/" + nombre, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ valor: valor }) });
+                const data = await res.json();
+                msg.style.display = "block";
+                msg.style.background = data.ok ? "#d4edda" : "#f8d7da";
+                msg.style.color = data.ok ? "#155724" : "#721c24";
+                msg.textContent = data.ok ? "Guardado" : ("Error: " + data.error);
+                setTimeout(() => { msg.style.display = "none"; }, 3000);
+            } catch (e) { console.error("params tablero", nombre, e); }
+        }
+        function initParamsTablero() {
+            PARAMS_MK.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) { const c = el.type === "checkbox"; el.addEventListener(c ? "change" : "blur", () => guardarParamTablero(id, c ? el.checked : el.value)); }
+            });
+            cargarParamsTablero();
+        }
+
+        initParamsTablero();
         cargarPedidos();
         setInterval(cargarPedidos, 30000);
     </script>

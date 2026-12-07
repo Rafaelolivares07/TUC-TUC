@@ -688,6 +688,10 @@ CLAVE_TRANSPORTE = "vial.transporte"
 ESTADOS_ACTIVOS_VIAJE = ("pendiente", "aceptada", "recogiendo", "en_curso")
 TIPOS_SERVICIO = ("transporte", "acompanamiento")
 
+_COLS_EXTRA_SESIONES = (
+    ("ultima_lat", "numeric"), ("ultima_lon", "numeric"),
+)
+
 _COLS_EXTRA_SOLICITUD = (
     ("origen_lat", "numeric"), ("origen_lon", "numeric"),
     ("destino_lat", "numeric"), ("destino_lon", "numeric"),
@@ -718,7 +722,8 @@ def _crear_tablas_transporte():
                 login_timestamp timestamp DEFAULT NOW(),
                 logout_timestamp timestamp,
                 ultima_actividad text NOT NULL DEFAULT '',
-                estado text NOT NULL DEFAULT 'activo'
+                estado text NOT NULL DEFAULT 'activo',
+                ultima_lat numeric, ultima_lon numeric
             )
         """)
         conn.execute("""
@@ -758,6 +763,8 @@ def _crear_tablas_transporte():
         """)
         for col, tipo in _COLS_EXTRA_SOLICITUD:
             conn.execute("ALTER TABLE solicitudes_transporte ADD COLUMN IF NOT EXISTS %s %s" % (col, tipo))
+        for col, tipo in _COLS_EXTRA_SESIONES:
+            conn.execute("ALTER TABLE sesiones_colaboradores ADD COLUMN IF NOT EXISTS %s %s" % (col, tipo))
         conn.execute("CREATE INDEX IF NOT EXISTS idx_colaboradores_activos ON colaboradores_entrega(activo) WHERE activo = 'true'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sesiones_activas ON sesiones_colaboradores(estado, logout_timestamp, ultima_actividad) WHERE estado = 'activo' AND logout_timestamp IS NULL")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_tercero ON solicitudes_transporte(tercero_id)")
@@ -881,12 +888,31 @@ def _colaborador_activo(conn, tercero_id):
                         (tercero_id,)).fetchone()
 
 
-def heartbeat_colaborador(conn, tercero_id):
+def _validar_coord(valor, limite, nombre):
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        raise ValueError("%s inválida" % nombre)
+    if abs(numero) > limite:
+        raise ValueError("%s fuera de rango" % nombre)
+    return numero
+
+
+def heartbeat_colaborador(conn, tercero_id, lat=None, lon=None):
+    if (lat is None) != (lon is None):
+        raise ValueError("lat y lon van juntos")
+    if lat is not None:
+        lat = _validar_coord(lat, 90, "lat")
+        lon = _validar_coord(lon, 180, "lon")
     col = _colaborador_activo(conn, tercero_id)
     if not col:
         return False
-    conn.execute("UPDATE sesiones_colaboradores SET ultima_actividad = %s WHERE colaborador_id = %s AND estado = 'activo' AND logout_timestamp IS NULL",
-                 (_sello_ahora(), col["id"]))
+    if lat is None:
+        conn.execute("UPDATE sesiones_colaboradores SET ultima_actividad = %s WHERE colaborador_id = %s AND estado = 'activo' AND logout_timestamp IS NULL",
+                     (_sello_ahora(), col["id"]))
+    else:
+        conn.execute("UPDATE sesiones_colaboradores SET ultima_actividad = %s, ultima_lat = %s, ultima_lon = %s WHERE colaborador_id = %s AND estado = 'activo' AND logout_timestamp IS NULL",
+                     (_sello_ahora(), lat, lon, col["id"]))
     conn.commit()
     return True
 
@@ -917,6 +943,33 @@ def contar_colaboradores_activos(conn):
     row = conn.execute("SELECT COUNT(*) AS total FROM sesiones_colaboradores WHERE estado = 'activo' AND logout_timestamp IS NULL AND ultima_actividad > %s",
                        (corte,)).fetchone()
     return int(row["total"])
+
+
+def listar_activos_detalle(conn):
+    """Activos con posicion y disposicion para el motor de oferta: libre =
+    sin viaje en curso asignado (conductor_id + estado activo de viaje)."""
+    corte = (datetime.now(BOGOTA) - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+    filas = conn.execute("""
+        SELECT s.colaborador_id, c.tercero_id, t.nombre, t.telefono,
+               s.ultima_actividad, s.ultima_lat, s.ultima_lon,
+               (SELECT v.id FROM solicitudes_transporte v
+                 WHERE v.conductor_id = c.id
+                   AND v.estado IN ('pendiente', 'aceptada', 'recogiendo', 'en_curso')
+                 LIMIT 1) AS viaje_id
+        FROM sesiones_colaboradores s
+        INNER JOIN colaboradores_entrega c ON c.id = s.colaborador_id
+        INNER JOIN terceros t ON t.id = c.tercero_id
+        WHERE s.estado = 'activo' AND s.logout_timestamp IS NULL
+          AND s.ultima_actividad > %s AND c.activo = 'true'
+        ORDER BY s.ultima_actividad DESC
+    """, (corte,)).fetchall()
+    return [{"colaborador_id": r["colaborador_id"], "tercero_id": r["tercero_id"],
+             "nombre": r["nombre"], "telefono": r["telefono"],
+             "ultima_actividad": r["ultima_actividad"],
+             "lat": float(r["ultima_lat"]) if r["ultima_lat"] is not None else None,
+             "lon": float(r["ultima_lon"]) if r["ultima_lon"] is not None else None,
+             "libre": r["viaje_id"] is None,
+             "solicitud_id": r["viaje_id"]} for r in filas]
 
 
 def validar_solapamiento_pasajero(conn, tercero_id, fecha_programada_str, tiempo_estimado_minutos):

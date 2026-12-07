@@ -268,12 +268,17 @@ def rep_buscar_terceros():
 
 @bp.post("/api/colaboradores/heartbeat")
 def col_heartbeat():
+    data = request.get_json(silent=True) or {}
     vial_mod.asegurar_transporte()
     with get_db_connection() as conn:
         tid = _tercero_sesion(conn)
         if not tid:
             return jsonify(ok=False, error="No hay sesión activa"), 401
-        if not vial_mod.heartbeat_colaborador(conn, tid):
+        try:
+            vivo = vial_mod.heartbeat_colaborador(conn, tid, data.get("lat"), data.get("lon"))
+        except ValueError as e:
+            return jsonify(ok=False, error=str(e)), 400
+        if not vivo:
             return jsonify(ok=False, error="Usuario no es colaborador activo"), 403
     return jsonify(ok=True, message="Heartbeat registrado")
 
@@ -305,6 +310,8 @@ def col_cerrar():
 def col_activos():
     vial_mod.asegurar_transporte()
     with get_db_connection() as conn:
+        if request.args.get("detalle") == "1":
+            return jsonify(ok=True, activos=vial_mod.listar_activos_detalle(conn))
         n = vial_mod.contar_colaboradores_activos(conn)
     return jsonify(ok=True, colaboradores_activos=n)
 

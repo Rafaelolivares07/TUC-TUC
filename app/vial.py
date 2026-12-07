@@ -692,6 +692,14 @@ _COLS_EXTRA_SESIONES = (
     ("ultima_lat", "numeric"), ("ultima_lon", "numeric"),
 )
 
+_DEFAULTS_TRANSPORTE = (
+    ("colaboradores_entrega", "activo", "'true'"),
+    ("colaboradores_entrega", "fecha_creacion", "NOW()"),
+    ("sesiones_colaboradores", "estado", "'activo'"),
+    ("sesiones_colaboradores", "ultima_actividad", "''"),
+    ("sesiones_colaboradores", "login_timestamp", "NOW()"),
+)
+
 _COLS_EXTRA_SOLICITUD = (
     ("origen_lat", "numeric"), ("origen_lon", "numeric"),
     ("destino_lat", "numeric"), ("destino_lon", "numeric"),
@@ -765,6 +773,8 @@ def _crear_tablas_transporte():
             conn.execute("ALTER TABLE solicitudes_transporte ADD COLUMN IF NOT EXISTS %s %s" % (col, tipo))
         for col, tipo in _COLS_EXTRA_SESIONES:
             conn.execute("ALTER TABLE sesiones_colaboradores ADD COLUMN IF NOT EXISTS %s %s" % (col, tipo))
+        for tabla, col, default in _DEFAULTS_TRANSPORTE:
+            conn.execute("ALTER TABLE %s ALTER COLUMN %s SET DEFAULT %s" % (tabla, col, default))
         conn.execute("CREATE INDEX IF NOT EXISTS idx_colaboradores_activos ON colaboradores_entrega(activo) WHERE activo = 'true'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sesiones_activas ON sesiones_colaboradores(estado, logout_timestamp, ultima_actividad) WHERE estado = 'activo' AND logout_timestamp IS NULL")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_tercero ON solicitudes_transporte(tercero_id)")
@@ -923,7 +933,7 @@ def iniciar_sesion_colaborador(conn, tercero_id):
         return False
     conn.execute("UPDATE sesiones_colaboradores SET logout_timestamp = NOW(), estado = 'inactivo' WHERE colaborador_id = %s AND logout_timestamp IS NULL",
                  (col["id"],))
-    conn.execute("INSERT INTO sesiones_colaboradores (colaborador_id, ultima_actividad) VALUES (%s, %s)",
+    conn.execute("INSERT INTO sesiones_colaboradores (colaborador_id, ultima_actividad, estado) VALUES (%s, %s, 'activo')",
                  (col["id"], _sello_ahora()))
     conn.commit()
     return True

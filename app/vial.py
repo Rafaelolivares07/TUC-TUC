@@ -859,15 +859,32 @@ def agregar_colaborador(conn, tercero_id):
 
 
 def crear_y_agregar_colaborador(conn, nombre, telefono):
+    """Crea tercero+colaborador; si el celular ya existe lo RECONOCE (doctrina:
+    telefono = id universal, jamas duplicar). Retorna (tercero_id, reconocido)."""
     nombre = (nombre or "").strip()
     telefono = (telefono or "").strip()
     if not nombre or not telefono:
         raise ValueError("Nombre y teléfono requeridos")
+    digitos = "".join(ch for ch in telefono if ch.isdigit())
+    ex = conn.execute("""SELECT id FROM terceros WHERE telefono IN (%s, %s, %s)
+                         ORDER BY id LIMIT 1""",
+                      (telefono, digitos, "57" + digitos)).fetchone()
+    if ex:
+        tid = ex["id"]
+        try:
+            conn.execute("INSERT INTO colaboradores_entrega (tercero_id, activo) VALUES (%s, 'true')", (tid,))
+        except Exception as e:
+            conn.rollback()
+            if getattr(e, "pgcode", "") == "23505":
+                raise ValueError("ya_existe")
+            raise
+        conn.commit()
+        return (tid, True)
     t = conn.execute("INSERT INTO terceros (nombre, telefono, tipo_tercero) VALUES (%s, %s, 'persona') RETURNING id",
                      (nombre, telefono)).fetchone()
     conn.execute("INSERT INTO colaboradores_entrega (tercero_id, activo) VALUES (%s, 'true')", (t["id"],))
     conn.commit()
-    return t["id"]
+    return (t["id"], False)
 
 
 def toggle_colaborador(conn, cid, activo):
@@ -1131,7 +1148,9 @@ def datos_sesion_colaborador(conn, tercero_id):
         WHERE c.tercero_id = %s
     """, (tercero_id,)).fetchone()
     if not col:
-        return {"es_colaborador": False}
+        t = conn.execute("SELECT nombre, telefono FROM terceros WHERE id = %s", (tercero_id,)).fetchone()
+        return {"es_colaborador": False, "nombre": t["nombre"] if t else None,
+                "telefono": t["telefono"] if t else None}
     datos = {"es_colaborador": _texto_bool(col["activo"]), "nombre": col["nombre"],
              "telefono": col["telefono"], "colaborador_id": col["id"]}
     if not datos["es_colaborador"]:

@@ -222,10 +222,16 @@ def rep_crear_agregar():
     vial_mod.asegurar_transporte()
     try:
         with get_db_connection() as conn:
-            tid = vial_mod.crear_y_agregar_colaborador(conn, data.get("nombre"), data.get("telefono"))
+            tid, reconocido = vial_mod.crear_y_agregar_colaborador(conn, data.get("nombre"), data.get("telefono"))
     except ValueError as e:
+        if str(e) == "ya_existe":
+            return jsonify(ok=False, error="Ese celular ya es colaborador"), 409
         return jsonify(ok=False, error=str(e)), 400
-    return jsonify(ok=True, message="Repartidor creado y agregado correctamente", tercero_id=tid)
+    if reconocido:
+        return jsonify(ok=True, message="Celular reconocido y agregado como repartidor",
+                       tercero_id=tid, reconocido=True)
+    return jsonify(ok=True, message="Repartidor creado y agregado correctamente",
+                   tercero_id=tid, reconocido=False)
 
 
 @bp.post("/api/colaboradores-entrega/<int:cid>/toggle")
@@ -365,6 +371,8 @@ def repartidor_acceso_token(token):
     session["nombre"] = col["nombre"]
     session["telefono"] = col["telefono"] or ""
     session["rol"] = "Cliente"
+    session["marketplace_pin_id"] = col["tercero_id"]
+    session.pop("chat_tercero_id", None)
     session.permanent = True
     return redirect("/r/pos")
 

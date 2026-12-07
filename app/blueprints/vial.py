@@ -1,5 +1,5 @@
 """API vial: estado del grafo, ruta y tarifa (trazos V1 TukTuk)."""
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, session
 
 from .. import vial as vial_mod
 from ..db import get_db_connection
@@ -171,3 +171,178 @@ def vial_geocode():
     if coords:
         return jsonify(ok=True, lat=coords[0], lon=coords[1], fuente="nominatim")
     return jsonify(ok=False, error="Sin resultados."), 404
+
+
+# ---------------------------------------------------------------------------
+# Repartidores y solicitudes (port V1 acordeon admin_parametros 2026-12-07).
+# ---------------------------------------------------------------------------
+
+def _tercero_sesion(conn):
+    """chat_tercero_id manda; usuario_id solo si es tercero real y no admin."""
+    tid = session.get("chat_tercero_id")
+    if type(tid) is int and tid > 0:
+        return tid
+    uid = session.get("usuario_id")
+    if type(uid) is int and uid > 0 and session.get("rol") != "Administrador":
+        row = conn.execute("SELECT id FROM terceros WHERE id = %s", (uid,)).fetchone()
+        if row:
+            return row["id"]
+    return None
+
+
+@bp.get("/api/colaboradores-entrega")
+@admin_required
+def rep_listar():
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        return jsonify(ok=True, colaboradores=vial_mod.listar_colaboradores(conn))
+
+
+@bp.post("/api/colaboradores-entrega")
+@admin_required
+def rep_agregar():
+    data = request.get_json(silent=True) or {}
+    vial_mod.asegurar_transporte()
+    try:
+        with get_db_connection() as conn:
+            vial_mod.agregar_colaborador(conn, data.get("tercero_id"))
+    except LookupError:
+        return jsonify(ok=False, error="Tercero no encontrado"), 404
+    except ValueError as e:
+        if str(e) == "ya_existe":
+            return jsonify(ok=False, error="Ese tercero ya es colaborador"), 409
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, message="Colaborador agregado correctamente")
+
+
+@bp.post("/api/colaboradores-entrega/crear-y-agregar")
+@admin_required
+def rep_crear_agregar():
+    data = request.get_json(silent=True) or {}
+    vial_mod.asegurar_transporte()
+    try:
+        with get_db_connection() as conn:
+            tid = vial_mod.crear_y_agregar_colaborador(conn, data.get("nombre"), data.get("telefono"))
+    except ValueError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, message="Repartidor creado y agregado correctamente", tercero_id=tid)
+
+
+@bp.post("/api/colaboradores-entrega/<int:cid>/toggle")
+@admin_required
+def rep_toggle(cid):
+    data = request.get_json(silent=True) or {}
+    vial_mod.asegurar_transporte()
+    try:
+        with get_db_connection() as conn:
+            n = vial_mod.toggle_colaborador(conn, cid, data.get("activo"))
+    except ValueError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    if not n:
+        return jsonify(ok=False, error="Colaborador no encontrado"), 404
+    return jsonify(ok=True, message="Estado actualizado correctamente")
+
+
+@bp.delete("/api/colaboradores-entrega/<int:cid>")
+@admin_required
+def rep_eliminar(cid):
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        n = vial_mod.eliminar_colaborador(conn, cid)
+    if not n:
+        return jsonify(ok=False, error="Colaborador no encontrado"), 404
+    return jsonify(ok=True, message="Colaborador eliminado correctamente")
+
+
+@bp.get("/api/terceros/buscar")
+@admin_required
+def rep_buscar_terceros():
+    vial_mod.asegurar_transporte()
+    try:
+        with get_db_connection() as conn:
+            res = vial_mod.buscar_terceros(conn, request.args.get("q", ""))
+    except ValueError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, terceros=res)
+
+
+@bp.post("/api/colaboradores/heartbeat")
+def col_heartbeat():
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        tid = _tercero_sesion(conn)
+        if not tid:
+            return jsonify(ok=False, error="No hay sesión activa"), 401
+        if not vial_mod.heartbeat_colaborador(conn, tid):
+            return jsonify(ok=False, error="Usuario no es colaborador activo"), 403
+    return jsonify(ok=True, message="Heartbeat registrado")
+
+
+@bp.post("/api/colaboradores/iniciar-sesion")
+def col_iniciar():
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        tid = _tercero_sesion(conn)
+        if not tid:
+            return jsonify(ok=False, error="No hay sesión activa"), 401
+        es = vial_mod.iniciar_sesion_colaborador(conn, tid)
+    if es:
+        return jsonify(ok=True, es_colaborador=True, mensaje="Sesión de colaborador iniciada")
+    return jsonify(ok=True, es_colaborador=False)
+
+
+@bp.post("/api/colaboradores/cerrar-sesion")
+def col_cerrar():
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        tid = _tercero_sesion(conn)
+        if tid:
+            vial_mod.cerrar_sesion_colaborador(conn, tid)
+    return jsonify(ok=True, mensaje="Sesión cerrada")
+
+
+@bp.get("/api/colaboradores/activos")
+def col_activos():
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        n = vial_mod.contar_colaboradores_activos(conn)
+    return jsonify(ok=True, colaboradores_activos=n)
+
+
+@bp.post("/api/solicitar-servicio")
+def solicitar_servicio():
+    data = request.get_json(silent=True) or {}
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        tid = _tercero_sesion(conn)
+        nuevo = False
+        if tid:
+            row = conn.execute("SELECT nombre, telefono FROM terceros WHERE id = %s", (tid,)).fetchone()
+            nombre, telefono = row["nombre"], row["telefono"]
+        else:
+            nombre = (data.get("nombre") or "").strip()
+            telefono = (data.get("telefono") or "").strip()
+            if not nombre or not telefono:
+                return jsonify(ok=False, error="Teléfono y nombre son requeridos"), 400
+            ex = conn.execute("SELECT id, nombre FROM terceros WHERE telefono = %s", (telefono,)).fetchone()
+            if ex:
+                tid, nombre = ex["id"], ex["nombre"]
+            else:
+                ins = conn.execute("INSERT INTO terceros (nombre, telefono, tipo_tercero) VALUES (%s, %s, 'persona') RETURNING id",
+                                   (nombre, telefono)).fetchone()
+                tid = ins["id"]
+                conn.commit()
+                nuevo = True
+            session["usuario_id"] = tid
+            session["chat_tercero_id"] = tid
+            session["nombre"] = nombre
+            session["telefono"] = telefono
+            session["rol"] = "Cliente"
+            session.permanent = True
+        try:
+            sid = vial_mod.crear_solicitud_servicio(conn, tid, data)
+        except ValueError as e:
+            return jsonify(ok=False, error=str(e)), 400
+        vial_mod.avisar_solicitud_telegram(conn, sid, nombre, telefono, data)
+    return jsonify(ok=True, solicitud_id=sid, mensaje="Solicitud creada exitosamente",
+                   usuario={"id": tid, "nombre": nombre, "telefono": telefono, "nuevo": nuevo})

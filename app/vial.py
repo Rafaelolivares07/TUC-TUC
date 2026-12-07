@@ -7,7 +7,7 @@ Tarifa: modo carro con parametros de parametros_sistema (transporte_*).
 """
 import heapq
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import requests
@@ -673,3 +673,333 @@ def eliminar_peaje(conn, pid):
     cur = conn.execute("DELETE FROM peajes WHERE id = %s", (pid,))
     conn.commit()
     return cur.rowcount
+
+
+# ---------------------------------------------------------------------------
+# Repartidores y solicitudes de transporte (port V1 admin_parametros 2026-12-07).
+# V1 JAMAS se toca: solo lectura como contrato (monolito + crear_tablas_*).
+# Deriva prod (sonda 07-dic, tablas existen VACIAS): activo y ultima_actividad
+# son TEXT en real, no boolean/timestamp: se lee/escribe texto.
+# solicitudes_transporte trae solo columnas base: aqui se agregan 13 extra.
+# ---------------------------------------------------------------------------
+
+CLAVE_TRANSPORTE = "vial.transporte"
+
+ESTADOS_ACTIVOS_VIAJE = ("pendiente", "aceptada", "recogiendo", "en_curso")
+TIPOS_SERVICIO = ("transporte", "acompanamiento")
+
+_COLS_EXTRA_SOLICITUD = (
+    ("origen_lat", "numeric"), ("origen_lon", "numeric"),
+    ("destino_lat", "numeric"), ("destino_lon", "numeric"),
+    ("fecha_programada", "timestamp"), ("hora_programada", "text"),
+    ("horas_programadas", "integer"),
+    ("conductor_placa", "text"), ("conductor_color", "text"),
+    ("conductor_marca", "text"), ("conductor_modelo", "text"),
+    ("conductor_lat", "numeric"), ("conductor_lon", "numeric"),
+)
+
+
+def _crear_tablas_transporte():
+    with get_db_connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (CLAVE_TRANSPORTE,))
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS colaboradores_entrega (
+                id serial PRIMARY KEY,
+                tercero_id integer NOT NULL REFERENCES terceros(id) ON DELETE CASCADE,
+                activo text NOT NULL DEFAULT 'true',
+                fecha_creacion timestamp DEFAULT NOW(),
+                UNIQUE(tercero_id)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sesiones_colaboradores (
+                id serial PRIMARY KEY,
+                colaborador_id integer NOT NULL REFERENCES colaboradores_entrega(id) ON DELETE CASCADE,
+                login_timestamp timestamp DEFAULT NOW(),
+                logout_timestamp timestamp,
+                ultima_actividad text NOT NULL DEFAULT '',
+                estado text NOT NULL DEFAULT 'activo'
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS solicitudes_transporte (
+                id serial PRIMARY KEY,
+                tercero_id integer NOT NULL REFERENCES terceros(id) ON DELETE CASCADE,
+                tipo_servicio varchar(20) NOT NULL,
+                origen_direccion_id integer REFERENCES terceros_direcciones(id) ON DELETE SET NULL,
+                destino_direccion_id integer REFERENCES terceros_direcciones(id) ON DELETE SET NULL,
+                origen_texto text,
+                destino_texto text,
+                origen_lat numeric, origen_lon numeric,
+                destino_lat numeric, destino_lon numeric,
+                horas_acompanamiento integer,
+                distancia_km numeric(10, 2),
+                tiempo_estimado_minutos integer,
+                precio numeric(10, 2),
+                estado varchar(20) DEFAULT 'pendiente',
+                fecha_solicitud timestamp DEFAULT CURRENT_TIMESTAMP,
+                fecha_servicio timestamp,
+                fecha_programada timestamp,
+                hora_programada text,
+                horas_programadas integer,
+                notas text,
+                conductor_id integer REFERENCES colaboradores_entrega(id) ON DELETE SET NULL,
+                conductor_placa text, conductor_color text,
+                conductor_marca text, conductor_modelo text,
+                conductor_lat numeric, conductor_lon numeric,
+                fecha_asignacion timestamp,
+                fecha_completado timestamp,
+                fecha_creacion timestamp DEFAULT CURRENT_TIMESTAMP,
+                fecha_actualizacion timestamp DEFAULT CURRENT_TIMESTAMP,
+                CONSTRAINT ck_solicitudes_estado CHECK (estado IN
+                    ('pendiente', 'aceptada', 'recogiendo', 'en_curso',
+                     'completada', 'cancelada', 'cancelada_conductor'))
+            )
+        """)
+        for col, tipo in _COLS_EXTRA_SOLICITUD:
+            conn.execute("ALTER TABLE solicitudes_transporte ADD COLUMN IF NOT EXISTS %s %s" % (col, tipo))
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_colaboradores_activos ON colaboradores_entrega(activo) WHERE activo = 'true'")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sesiones_activas ON sesiones_colaboradores(estado, logout_timestamp, ultima_actividad) WHERE estado = 'activo' AND logout_timestamp IS NULL")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_tercero ON solicitudes_transporte(tercero_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_estado ON solicitudes_transporte(estado)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_fecha ON solicitudes_transporte(fecha_solicitud DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_conductor ON solicitudes_transporte(conductor_id)")
+        conn.commit()
+
+
+def asegurar_transporte():
+    asegurar_una_vez(CLAVE_TRANSPORTE, _crear_tablas_transporte)
+
+
+def _texto_bool(v):
+    return str(v).strip().lower() in ("true", "1", "t", "si", "sí", "on")
+
+
+def _sello_ahora():
+    return datetime.now(BOGOTA).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _iso(dt):
+    return dt.isoformat() if dt is not None else None
+
+
+def listar_colaboradores(conn):
+    filas = conn.execute("""
+        SELECT c.id, c.tercero_id, c.activo, c.fecha_creacion, t.nombre, t.telefono
+        FROM colaboradores_entrega c
+        INNER JOIN terceros t ON c.tercero_id = t.id
+        ORDER BY c.fecha_creacion DESC
+    """).fetchall()
+    return [{"id": r["id"], "tercero_id": r["tercero_id"], "activo": _texto_bool(r["activo"]),
+             "fecha_creacion": _iso(r["fecha_creacion"]), "nombre": r["nombre"],
+             "telefono": r["telefono"]} for r in filas]
+
+
+def agregar_colaborador(conn, tercero_id):
+    if not tercero_id:
+        raise ValueError("tercero_id requerido")
+    ok = conn.execute("SELECT id FROM terceros WHERE id = %s", (tercero_id,)).fetchone()
+    if not ok:
+        raise LookupError("Tercero no encontrado")
+    try:
+        conn.execute("INSERT INTO colaboradores_entrega (tercero_id, activo) VALUES (%s, 'true')",
+                     (tercero_id,))
+    except Exception as e:
+        conn.rollback()
+        if getattr(e, "pgcode", "") == "23505":
+            raise ValueError("ya_existe")
+        raise
+    conn.commit()
+    return True
+
+
+def crear_y_agregar_colaborador(conn, nombre, telefono):
+    nombre = (nombre or "").strip()
+    telefono = (telefono or "").strip()
+    if not nombre or not telefono:
+        raise ValueError("Nombre y teléfono requeridos")
+    t = conn.execute("INSERT INTO terceros (nombre, telefono, tipo_tercero) VALUES (%s, %s, 'persona') RETURNING id",
+                     (nombre, telefono)).fetchone()
+    conn.execute("INSERT INTO colaboradores_entrega (tercero_id, activo) VALUES (%s, 'true')", (t["id"],))
+    conn.commit()
+    return t["id"]
+
+
+def toggle_colaborador(conn, cid, activo):
+    if activo is None:
+        raise ValueError("activo requerido")
+    if isinstance(activo, str):
+        val = "true" if _texto_bool(activo) else "false"
+    else:
+        val = "true" if activo else "false"
+    cur = conn.execute("UPDATE colaboradores_entrega SET activo = %s WHERE id = %s", (val, cid))
+    conn.commit()
+    return cur.rowcount
+
+
+def eliminar_colaborador(conn, cid):
+    cur = conn.execute("DELETE FROM colaboradores_entrega WHERE id = %s", (cid,))
+    conn.commit()
+    return cur.rowcount
+
+
+def buscar_terceros(conn, q):
+    q = (q or "").strip()
+    if not q:
+        raise ValueError("Parámetro q requerido")
+    esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    like = "%%%s%%" % esc
+    filas = conn.execute("""
+        SELECT id, nombre, telefono FROM terceros
+        WHERE nombre ILIKE %s ESCAPE '\\' OR COALESCE(telefono, '') ILIKE %s ESCAPE '\\'
+        LIMIT 10
+    """, (like, like)).fetchall()
+    return [{"id": r["id"], "nombre": r["nombre"], "telefono": r["telefono"]} for r in filas]
+
+
+def _colaborador_activo(conn, tercero_id):
+    return conn.execute("SELECT id FROM colaboradores_entrega WHERE tercero_id = %s AND activo = 'true'",
+                        (tercero_id,)).fetchone()
+
+
+def heartbeat_colaborador(conn, tercero_id):
+    col = _colaborador_activo(conn, tercero_id)
+    if not col:
+        return False
+    conn.execute("UPDATE sesiones_colaboradores SET ultima_actividad = %s WHERE colaborador_id = %s AND estado = 'activo' AND logout_timestamp IS NULL",
+                 (_sello_ahora(), col["id"]))
+    conn.commit()
+    return True
+
+
+def iniciar_sesion_colaborador(conn, tercero_id):
+    col = _colaborador_activo(conn, tercero_id)
+    if not col:
+        return False
+    conn.execute("UPDATE sesiones_colaboradores SET logout_timestamp = NOW(), estado = 'inactivo' WHERE colaborador_id = %s AND logout_timestamp IS NULL",
+                 (col["id"],))
+    conn.execute("INSERT INTO sesiones_colaboradores (colaborador_id, ultima_actividad) VALUES (%s, %s)",
+                 (col["id"], _sello_ahora()))
+    conn.commit()
+    return True
+
+
+def cerrar_sesion_colaborador(conn, tercero_id):
+    col = conn.execute("SELECT id FROM colaboradores_entrega WHERE tercero_id = %s", (tercero_id,)).fetchone()
+    if col:
+        conn.execute("UPDATE sesiones_colaboradores SET logout_timestamp = NOW(), estado = 'inactivo' WHERE colaborador_id = %s AND logout_timestamp IS NULL",
+                     (col["id"],))
+        conn.commit()
+    return True
+
+
+def contar_colaboradores_activos(conn):
+    corte = (datetime.now(BOGOTA) - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+    row = conn.execute("SELECT COUNT(*) AS total FROM sesiones_colaboradores WHERE estado = 'activo' AND logout_timestamp IS NULL AND ultima_actividad > %s",
+                       (corte,)).fetchone()
+    return int(row["total"])
+
+
+def validar_solapamiento_pasajero(conn, tercero_id, fecha_programada_str, tiempo_estimado_minutos):
+    """Port V1 verbatim: inmediato exige cero viajes activos; programado exige
+    cero solapes (margen 5 min). Retorna (puede, mensaje_error|None)."""
+    viaje_activo = conn.execute("""
+        SELECT id, estado, origen_texto, destino_texto, fecha_programada
+        FROM solicitudes_transporte
+        WHERE tercero_id = %s
+          AND estado IN ('pendiente', 'aceptada', 'recogiendo', 'en_curso')
+          AND (fecha_programada IS NULL OR fecha_programada <= NOW() + INTERVAL '15 minutes')
+        LIMIT 1
+    """, (tercero_id,)).fetchone()
+    if not fecha_programada_str:
+        if viaje_activo:
+            return (False, "Ya tienes un viaje activo en curso. Complétalo antes de solicitar otro.")
+        return (True, None)
+    try:
+        fecha_programada = datetime.fromisoformat(str(fecha_programada_str).replace("Z", "+00:00"))
+        if fecha_programada.tzinfo:
+            fecha_programada = fecha_programada.replace(tzinfo=None)
+    except Exception:
+        fecha_programada = datetime.strptime(str(fecha_programada_str), "%Y-%m-%d %H:%M:%S")
+    tiempo_nuevo = tiempo_estimado_minutos or 30
+    hora_fin_nuevo = fecha_programada + timedelta(minutes=tiempo_nuevo)
+    prog = conn.execute("""
+        SELECT id, fecha_programada, tiempo_estimado_minutos, origen_texto, destino_texto
+        FROM solicitudes_transporte
+        WHERE tercero_id = %s AND estado IN ('pendiente', 'aceptada')
+          AND fecha_programada IS NOT NULL AND fecha_programada > NOW()
+    """, (tercero_id,)).fetchall()
+    for v in prog:
+        ini = v["fecha_programada"]
+        fin = ini + timedelta(minutes=(v["tiempo_estimado_minutos"] or 30))
+        if not (hora_fin_nuevo + timedelta(minutes=5) <= ini or
+                fecha_programada >= fin + timedelta(minutes=5)):
+            return (False, "Ya tienes un viaje programado a las %s (%s). Los viajes no pueden solaparse."
+                    % (ini.strftime("%H:%M"), v["destino_texto"]))
+    return (True, None)
+
+
+def crear_solicitud_servicio(conn, tercero_id, data):
+    tipo = (data.get("tipo_servicio") or "").strip()
+    if tipo not in TIPOS_SERVICIO:
+        raise ValueError("tipo_servicio inválido (transporte|acompanamiento)")
+    puede, msg = validar_solapamiento_pasajero(conn, tercero_id, data.get("fecha_programada"),
+                                               data.get("tiempo_estimado_minutos"))
+    if not puede:
+        raise ValueError(msg)
+    row = conn.execute("""
+        INSERT INTO solicitudes_transporte (
+            tercero_id, tipo_servicio, origen_texto, destino_texto,
+            origen_lat, origen_lon, destino_lat, destino_lon,
+            distancia_km, tiempo_estimado_minutos, precio,
+            horas_acompanamiento, notas, estado, fecha_solicitud, fecha_servicio,
+            fecha_programada, hora_programada, horas_programadas
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pendiente', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, %s, %s, %s)
+        RETURNING id
+    """, (tercero_id, tipo, data.get("origen_texto"), data.get("destino_texto"),
+          data.get("origen_lat"), data.get("origen_lon"), data.get("destino_lat"), data.get("destino_lon"),
+          data.get("distancia_km"), data.get("tiempo_estimado_minutos"), data.get("precio"),
+          data.get("horas_acompanamiento"), data.get("notas"),
+          data.get("fecha_programada"), data.get("hora_programada"), data.get("horas_programadas"))).fetchone()
+    conn.commit()
+    return row["id"]
+
+
+def avisar_solicitud_telegram(conn, solicitud_id, nombre, telefono, data):
+    """Best-effort al chat configurado. Nunca levanta: False si no pudo."""
+    try:
+        cfg = conn.execute('SELECT telegram_token, telegram_chat_id, notificaciones_activas FROM "CONFIGURACION_SISTEMA" WHERE id = 1').fetchone()
+        if not cfg or not cfg["telegram_token"] or not cfg["telegram_chat_id"]:
+            return False
+        if "notificaciones_activas" in cfg and not cfg["notificaciones_activas"]:
+            return False
+        tipo = data.get("tipo_servicio")
+        precio = data.get("precio")
+        tarifa = ("$%s" % format(float(precio), ",.0f")) if precio not in (None, "") else "por confirmar"
+        lineas = ["SOLICITUD DE SERVICIO #%s" % solicitud_id,
+                  "Cliente: %s" % nombre, "Tel: %s" % telefono,
+                  "Tipo: %s" % (tipo or "").upper()]
+        if tipo == "transporte":
+            lineas += ["Origen: %s" % data.get("origen_texto"),
+                       "Destino: %s" % data.get("destino_texto"),
+                       "Distancia: %s km" % data.get("distancia_km"),
+                       "Tiempo: %s min" % data.get("tiempo_estimado_minutos"),
+                       "Tarifa: %s" % tarifa,
+                       "Waze cliente: https://waze.com/ul?ll=%s,%s&navigate=yes" % (data.get("origen_lat"), data.get("origen_lon")),
+                       "Waze destino: https://waze.com/ul?ll=%s,%s&navigate=yes" % (data.get("destino_lat"), data.get("destino_lon"))]
+        elif tipo == "acompanamiento":
+            lineas += ["Horas: %s" % data.get("horas_acompanamiento"), "Tarifa: %s" % tarifa]
+        if data.get("notas"):
+            lineas.append("Notas: %s" % data.get("notas"))
+        r = requests.post("https://api.telegram.org/bot%s/sendMessage" % cfg["telegram_token"],
+                          json={"chat_id": str(cfg["telegram_chat_id"]), "text": "\n".join(lineas)},
+                          timeout=20)
+        return r.status_code == 200
+    except Exception as e:
+        print("[vial] telegram solicitud: %s" % e)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False

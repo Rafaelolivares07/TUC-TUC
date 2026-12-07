@@ -958,12 +958,19 @@ def heartbeat_colaborador(conn, tercero_id, lat=None, lon=None):
     col = _colaborador_activo(conn, tercero_id)
     if not col:
         return False
+    sello = _sello_ahora()
     if lat is None:
-        conn.execute("UPDATE sesiones_colaboradores SET ultima_actividad = %s WHERE colaborador_id = %s AND estado = 'activo' AND logout_timestamp IS NULL",
-                     (_sello_ahora(), col["id"]))
+        cur = conn.execute("UPDATE sesiones_colaboradores SET ultima_actividad = %s WHERE colaborador_id = %s AND estado = 'activo' AND logout_timestamp IS NULL",
+                           (sello, col["id"]))
     else:
-        conn.execute("UPDATE sesiones_colaboradores SET ultima_actividad = %s, ultima_lat = %s, ultima_lon = %s WHERE colaborador_id = %s AND estado = 'activo' AND logout_timestamp IS NULL",
-                     (_sello_ahora(), lat, lon, col["id"]))
+        cur = conn.execute("UPDATE sesiones_colaboradores SET ultima_actividad = %s, ultima_lat = %s, ultima_lon = %s WHERE colaborador_id = %s AND estado = 'activo' AND logout_timestamp IS NULL",
+                           (sello, lat, lon, col["id"]))
+    if cur.rowcount == 0:
+        # Sin turno abierto: la posicion ES presencia -> se abre solo (mejora V2).
+        conn.execute("UPDATE sesiones_colaboradores SET logout_timestamp = NOW(), estado = 'inactivo' WHERE colaborador_id = %s AND logout_timestamp IS NULL",
+                     (col["id"],))
+        conn.execute("INSERT INTO sesiones_colaboradores (colaborador_id, ultima_actividad, ultima_lat, ultima_lon, estado) VALUES (%s, %s, %s, %s, 'activo')",
+                     (col["id"], sello, lat, lon))
     conn.commit()
     return True
 

@@ -391,6 +391,38 @@ def rep_link(cid):
     return jsonify(ok=True, link="%sr/repartidor/%s" % (request.host_url, token))
 
 
+@bp.post("/api/admin/colaboradores/<int:cid>/enviar-link")
+@admin_required
+def rep_enviar_link(cid):
+    """Envia el link personal por whatsapp (URL directa al chat) o telegram (bot)."""
+    data = request.get_json(silent=True) or {}
+    canal = (data.get("canal") or "").strip().lower()
+    if canal not in ("whatsapp", "telegram"):
+        return jsonify(ok=False, error="canal inválido (whatsapp|telegram)"), 400
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        col = conn.execute("""SELECT c.id, c.tercero_id, t.nombre, t.telefono
+                              FROM colaboradores_entrega c
+                              INNER JOIN terceros t ON t.id = c.tercero_id
+                              WHERE c.id = %s""", (cid,)).fetchone()
+        if not col:
+            return jsonify(ok=False, error="Colaborador no encontrado"), 404
+        token = vial_mod.asegurar_token_colaborador(conn, cid)
+        link = "%sr/repartidor/%s" % (request.host_url, token)
+        if canal == "whatsapp":
+            url = vial_mod.url_whatsapp_link(col["nombre"], col["telefono"], link)
+            if not url:
+                return jsonify(ok=False, error="Celular no válido para WhatsApp"), 400
+            return jsonify(ok=True, wa_url=url)
+        resultado = vial_mod.enviar_link_telegram(conn, col["tercero_id"], col["nombre"], link)
+        if resultado is None:
+            return jsonify(ok=False, necesita_telegram=True,
+                           error="Sin Telegram vinculado: pídele que abra TucTuc en Telegram primero"), 409
+        if not resultado:
+            return jsonify(ok=False, error="El bot no pudo enviar el mensaje"), 502
+    return jsonify(ok=True, message="Link enviado por Telegram")
+
+
 @bp.get("/api/colaboradores/yo")
 def col_yo():
     """Estado propio de sesion para /r/pos."""

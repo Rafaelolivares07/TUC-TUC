@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import secrets
+import urllib.parse
 
 import requests
 
@@ -1139,6 +1140,51 @@ def asegurar_token_colaborador(conn, cid):
     conn.execute("UPDATE colaboradores_entrega SET token_acceso = %s WHERE id = %s", (token, cid))
     conn.commit()
     return token
+
+
+def _telefono_wa_e164(telefono):
+    """Normaliza a E164 colombiano para wa.me; None si no sirve."""
+    dig = "".join(ch for ch in (telefono or "") if ch.isdigit())
+    if len(dig) == 10:
+        return "57" + dig
+    if len(dig) == 12 and dig.startswith("57"):
+        return dig
+    return None
+
+
+def mensaje_link_repartidor(nombre, link):
+    return ("Hola %s, este es tu acceso de repartidor TucTuc:\n%s\n\n"
+            "Ábrelo en tu celular, abre turno y envía tu posición." % (nombre, link))
+
+
+def url_whatsapp_link(nombre, telefono, link):
+    """wa.me DIRECTO al chat del contacto (con telefono, sin picker)."""
+    e164 = _telefono_wa_e164(telefono)
+    if not e164:
+        return None
+    return "https://wa.me/%s?text=%s" % (e164, urllib.parse.quote(mensaje_link_repartidor(nombre, link)))
+
+
+def enviar_link_telegram(conn, tercero_id, nombre, link):
+    """Envia el link por el bot al chat del tercero.
+    True enviado, False fallo bot, None sin Telegram vinculado."""
+    try:
+        cfg = conn.execute('SELECT telegram_token FROM "CONFIGURACION_SISTEMA" WHERE id = 1').fetchone()
+        terc = conn.execute("SELECT telegram_chat_id FROM terceros WHERE id = %s", (tercero_id,)).fetchone()
+        if not cfg or not cfg["telegram_token"] or not terc or not terc["telegram_chat_id"]:
+            return None
+        r = requests.post("https://api.telegram.org/bot%s/sendMessage" % cfg["telegram_token"],
+                          json={"chat_id": str(terc["telegram_chat_id"]),
+                                "text": mensaje_link_repartidor(nombre, link)},
+                          timeout=20)
+        return r.status_code == 200
+    except Exception as e:
+        print("[vial] telegram link: %s" % e)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False
 
 
 def colaborador_por_token(conn, token):

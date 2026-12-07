@@ -2082,7 +2082,7 @@
                     container.innerHTML = data.terceros.map(t => `
                         <div class="p-2 bg-white border border-gray-200 rounded mt-1 flex justify-between items-center">
                             <span class="text-sm">${t.nombre} - ${t.telefono || 'Sin teléfono'}</span>
-                            <button onclick="agregarColaborador(${t.id})" class="text-xs bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700">
+                            <button onclick="agregarColaborador(${t.id}, ${t.telefono ? 'true' : 'false'})" class="text-xs bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700">
                                 Agregar
                             </button>
                         </div>
@@ -2096,12 +2096,19 @@
             }
         }
 
-        async function agregarColaborador(terceroId) {
+        async function agregarColaborador(terceroId, tieneTel) {
+            let telefono = null;
+            if (!tieneTel) {
+                telefono = prompt('Este contacto no tiene celular (obligatorio para repartidor). Escríbelo:');
+                if (telefono === null) return;
+                telefono = telefono.trim();
+                if (!telefono) { alert('Sin celular no se puede agregar.'); return; }
+            }
             try {
                 const res = await fetch('/api/colaboradores-entrega', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ tercero_id: terceroId })
+                    body: JSON.stringify({ tercero_id: terceroId, telefono: telefono })
                 });
 
                 const data = await res.json();

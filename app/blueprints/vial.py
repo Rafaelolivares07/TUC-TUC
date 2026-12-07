@@ -205,12 +205,14 @@ def rep_agregar():
     vial_mod.asegurar_transporte()
     try:
         with get_db_connection() as conn:
-            vial_mod.agregar_colaborador(conn, data.get("tercero_id"))
+            vial_mod.agregar_colaborador(conn, data.get("tercero_id"), data.get("telefono"))
     except LookupError:
         return jsonify(ok=False, error="Tercero no encontrado"), 404
     except ValueError as e:
         if str(e) == "ya_existe":
             return jsonify(ok=False, error="Ese tercero ya es colaborador"), 409
+        if str(e) == "telefono_en_uso":
+            return jsonify(ok=False, error="Ese celular ya es de otro tercero"), 409
         return jsonify(ok=False, error=str(e)), 400
     return jsonify(ok=True, message="Colaborador agregado correctamente")
 

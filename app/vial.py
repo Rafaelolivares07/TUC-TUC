@@ -840,12 +840,26 @@ def listar_colaboradores(conn):
              "telefono": r["telefono"]} for r in filas]
 
 
-def agregar_colaborador(conn, tercero_id):
+def agregar_colaborador(conn, tercero_id, telefono=None):
+    """Agrega colaborador; si el tercero no tiene celular es obligatorio darlo
+    (doctrina Rafa: repartidor sin celular no existe). No duplica telefonos."""
     if not tercero_id:
         raise ValueError("tercero_id requerido")
-    ok = conn.execute("SELECT id FROM terceros WHERE id = %s", (tercero_id,)).fetchone()
-    if not ok:
+    t = conn.execute("SELECT id, telefono FROM terceros WHERE id = %s", (tercero_id,)).fetchone()
+    if not t:
         raise LookupError("Tercero no encontrado")
+    if not (t["telefono"] or "").strip():
+        tel = "".join(ch for ch in (telefono or "") if ch.isdigit())
+        if len(tel) == 12 and tel.startswith("57"):
+            tel = tel[2:]
+        if len(tel) != 10 or not tel.startswith("3"):
+            raise ValueError("Celular colombiano de 10 dígitos requerido")
+        dup = conn.execute("""SELECT id FROM terceros
+                              WHERE regexp_replace(COALESCE(telefono,''),'[^0-9]','','g') IN (%s, %s)
+                                AND id <> %s LIMIT 1""", (tel, "57" + tel, tercero_id)).fetchone()
+        if dup:
+            raise ValueError("telefono_en_uso")
+        conn.execute("UPDATE terceros SET telefono = %s WHERE id = %s", (tel, tercero_id))
     try:
         conn.execute("INSERT INTO colaboradores_entrega (tercero_id, activo) VALUES (%s, 'true')",
                      (tercero_id,))

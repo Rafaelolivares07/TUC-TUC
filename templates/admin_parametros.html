@@ -586,6 +586,36 @@
                             </p>
                         </div>
 
+                        <!-- Operativo en vivo (pruebas) -->
+                        <div class="mt-6 p-4 bg-amber-50 rounded-lg border border-amber-200">
+                            <div class="flex items-center justify-between mb-3">
+                                <h4 class="font-semibold text-gray-800">Operativo en vivo (pruebas)</h4>
+                                <button onclick="cargarActivosDetalle()" class="bg-amber-600 text-white px-4 py-2 rounded-lg hover:bg-amber-700 transition font-medium">
+                                    Actualizar
+                                </button>
+                            </div>
+                            <div id="lista-activos-detalle" class="space-y-2 mb-4">
+                                <p class="text-sm text-gray-500">Pulsa Actualizar para ver repartidores activos.</p>
+                            </div>
+                            <div class="border-t border-amber-200 pt-4">
+                                <p class="text-sm text-gray-600 mb-3">Simular como colaborador (solo pruebas, usa el ID de la lista de arriba):</p>
+                                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                    <input type="number" id="sim-colaborador-id" placeholder="ID colaborador" class="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
+                                    <input type="text" id="sim-lat" placeholder="Lat (ej. 3.4516)" class="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
+                                    <input type="text" id="sim-lon" placeholder="Lon (ej. -76.5320)" class="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
+                                    <button onclick="simularSesion('iniciar')" class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition font-medium">
+                                        Iniciar sesion
+                                    </button>
+                                    <button onclick="simularHeartbeat()" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition font-medium">
+                                        Heartbeat
+                                    </button>
+                                    <button onclick="simularSesion('cerrar')" class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition font-medium">
+                                        Cerrar sesion
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
                     </div>
                 </div>
             </div>
@@ -2141,6 +2171,91 @@
             } catch (error) {
                 console.error('Error eliminando colaborador:', error);
                 alert('Error al eliminar colaborador');
+            }
+        }
+
+
+        async function cargarActivosDetalle() {
+            const box = document.getElementById('lista-activos-detalle');
+            try {
+                const res = await fetch('/api/colaboradores/activos?detalle=1');
+                const data = await res.json();
+                if (!data.ok) {
+                    box.innerHTML = '<p class="text-sm text-red-600">Error: ' + data.error + '</p>';
+                    return;
+                }
+                if (!data.activos.length) {
+                    box.innerHTML = '<p class="text-sm text-gray-500">Sin repartidores activos.</p>';
+                    return;
+                }
+                box.innerHTML = data.activos.map(a => `
+                    <div class="p-2 bg-white border border-gray-200 rounded">
+                        <div>
+                            <span class="font-semibold text-gray-800">#${a.colaborador_id} ${a.nombre}</span>
+                            <span class="text-gray-600 ml-2 text-sm">${a.telefono || ''}</span>
+                            ${a.libre ? '<span class="ml-2 text-xs bg-green-100 text-green-700 px-2 py-1 rounded">Libre</span>' : '<span class="ml-2 text-xs bg-orange-100 text-orange-700 px-2 py-1 rounded">En viaje #' + a.solicitud_id + '</span>'}
+                        </div>
+                        <div class="text-xs text-gray-500 mt-1">pos: ${a.lat ?? '--'}, ${a.lon ?? '--'} · act: ${a.ultima_actividad}</div>
+                    </div>
+                `).join('');
+            } catch (error) {
+                console.error('Error cargando activos:', error);
+                box.innerHTML = '<p class="text-sm text-red-600">Error cargando activos.</p>';
+            }
+        }
+
+        function simColaboradorId() {
+            const id = document.getElementById('sim-colaborador-id').value.trim();
+            if (!id) alert('Pon el ID del colaborador');
+            return id;
+        }
+
+        async function simularSesion(accion) {
+            const id = simColaboradorId();
+            if (!id) return;
+            try {
+                const res = await fetch(`/api/admin/colaboradores/${id}/simular-sesion`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ accion: accion })
+                });
+                const data = await res.json();
+                if (data.ok) {
+                    cargarActivosDetalle();
+                } else {
+                    alert('Error: ' + data.error);
+                }
+            } catch (error) {
+                console.error('Error simulando sesion:', error);
+                alert('Error simulando sesion');
+            }
+        }
+
+        async function simularHeartbeat() {
+            const id = simColaboradorId();
+            if (!id) return;
+            const latTxt = document.getElementById('sim-lat').value.trim();
+            const lonTxt = document.getElementById('sim-lon').value.trim();
+            const body = {};
+            if (latTxt !== '' || lonTxt !== '') {
+                body.lat = latTxt === '' ? null : Number(latTxt);
+                body.lon = lonTxt === '' ? null : Number(lonTxt);
+            }
+            try {
+                const res = await fetch(`/api/admin/colaboradores/${id}/simular-heartbeat`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+                const data = await res.json();
+                if (data.ok) {
+                    cargarActivosDetalle();
+                } else {
+                    alert('Error: ' + data.error);
+                }
+            } catch (error) {
+                console.error('Error simulando heartbeat:', error);
+                alert('Error simulando heartbeat');
             }
         }
 

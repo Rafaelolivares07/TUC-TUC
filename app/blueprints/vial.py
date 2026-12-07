@@ -306,6 +306,45 @@ def col_cerrar():
     return jsonify(ok=True, mensaje="Sesión cerrada")
 
 
+@bp.post("/api/admin/colaboradores/<int:cid>/simular-heartbeat")
+@admin_required
+def rep_simular_heartbeat(cid):
+    """Solo pruebas: heartbeat como un colaborador (sin su sesion)."""
+    data = request.get_json(silent=True) or {}
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        col = conn.execute("SELECT tercero_id FROM colaboradores_entrega WHERE id = %s", (cid,)).fetchone()
+        if not col:
+            return jsonify(ok=False, error="Colaborador no encontrado"), 404
+        try:
+            vivo = vial_mod.heartbeat_colaborador(conn, col["tercero_id"], data.get("lat"), data.get("lon"))
+        except ValueError as e:
+            return jsonify(ok=False, error=str(e)), 400
+        if not vivo:
+            return jsonify(ok=False, error="Colaborador inactivo"), 403
+    return jsonify(ok=True, message="Heartbeat simulado")
+
+
+@bp.post("/api/admin/colaboradores/<int:cid>/simular-sesion")
+@admin_required
+def rep_simular_sesion(cid):
+    """Solo pruebas: iniciar/cerrar sesion como un colaborador."""
+    data = request.get_json(silent=True) or {}
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        col = conn.execute("SELECT tercero_id FROM colaboradores_entrega WHERE id = %s", (cid,)).fetchone()
+        if not col:
+            return jsonify(ok=False, error="Colaborador no encontrado"), 404
+        accion = (data.get("accion") or "").strip()
+        if accion == "iniciar":
+            es = vial_mod.iniciar_sesion_colaborador(conn, col["tercero_id"])
+            return jsonify(ok=True, es_colaborador=es)
+        if accion == "cerrar":
+            vial_mod.cerrar_sesion_colaborador(conn, col["tercero_id"])
+            return jsonify(ok=True, mensaje="Sesión cerrada")
+    return jsonify(ok=False, error="accion inválida (iniciar|cerrar)"), 400
+
+
 @bp.get("/api/colaboradores/activos")
 def col_activos():
     vial_mod.asegurar_transporte()

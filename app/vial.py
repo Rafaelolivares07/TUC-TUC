@@ -833,7 +833,7 @@ def listar_colaboradores(conn):
         SELECT c.id, c.tercero_id, c.activo, c.fecha_creacion, t.nombre, t.telefono
         FROM colaboradores_entrega c
         INNER JOIN terceros t ON c.tercero_id = t.id
-        ORDER BY c.fecha_creacion DESC
+        ORDER BY c.id DESC
     """).fetchall()
     return [{"id": r["id"], "tercero_id": r["tercero_id"], "activo": _texto_bool(r["activo"]),
              "fecha_creacion": _iso(r["fecha_creacion"]), "nombre": r["nombre"],

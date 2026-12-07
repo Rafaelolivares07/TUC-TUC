@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
+<title>Soy repartidor - TucTuc</title>
+<script src="/static/js/tailwind.js"></script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+<div class="max-w-md mx-auto p-4">
+    <div class="bg-white rounded-xl shadow p-5 mb-4">
+        <h1 class="text-xl font-bold text-gray-800">Soy repartidor TucTuc</h1>
+        <p id="estado-linea" class="text-sm text-gray-500 mt-1">Conectando...</p>
+    </div>
+
+    <div id="panel-login" class="bg-white rounded-xl shadow p-5 mb-4 hidden">
+        <h2 class="font-semibold text-gray-800 mb-3">Entrar con celular y PIN</h2>
+        <input type="tel" id="login-tel" placeholder="Celular (300...)" autocomplete="tel"
+               class="w-full px-3 py-3 border border-gray-300 rounded-lg mb-3 text-base">
+        <input type="password" id="login-pin" placeholder="PIN (4 números)" inputmode="numeric" maxlength="4" autocomplete="off"
+               class="w-full px-3 py-3 border border-gray-300 rounded-lg mb-3 text-base">
+        <input type="text" id="login-nombre" placeholder="Tu nombre (solo primera vez)" autocomplete="name"
+               class="w-full px-3 py-3 border border-gray-300 rounded-lg mb-3 text-base">
+        <button onclick="entrarConPin()" class="w-full bg-green-600 text-white rounded-xl py-3 font-bold hover:bg-green-700 active:scale-95 transition">
+            Entrar
+        </button>
+        <p id="login-error" class="text-sm text-red-600 mt-3 hidden"></p>
+        <p class="text-xs text-gray-400 mt-3">¿Sin PIN? Pídele tu link personal al administrador por WhatsApp.</p>
+    </div>
+
+    <div id="panel-no-colab" class="bg-white rounded-xl shadow p-5 mb-4 hidden">
+        <p class="text-gray-700">Hola <span id="nocolab-nombre" class="font-semibold"></span>. Tu cuenta existe pero no estás registrado como repartidor. Habla con el administrador.</p>
+    </div>
+
+    <div id="panel-turno" class="hidden">
+        <div class="bg-white rounded-xl shadow p-5 mb-4">
+            <div class="flex items-center justify-between mb-2">
+                <h2 id="turno-nombre" class="font-semibold text-gray-800"></h2>
+                <span id="turno-badge" class="text-xs px-2 py-1 rounded"></span>
+            </div>
+            <p id="turno-detalle" class="text-sm text-gray-500"></p>
+            <div class="grid grid-cols-2 gap-3 mt-4">
+                <button id="btn-abrir" onclick="abrirTurno()" class="bg-green-600 text-white rounded-xl py-3 font-bold hover:bg-green-700 active:scale-95 transition">
+                    Abrir turno
+                </button>
+                <button id="btn-cerrar" onclick="cerrarTurno()" class="bg-gray-600 text-white rounded-xl py-3 font-bold hover:bg-gray-700 active:scale-95 transition">
+                    Cerrar turno
+                </button>
+            </div>
+        </div>
+        <div class="bg-white rounded-xl shadow p-5 mb-4">
+            <h2 class="font-semibold text-gray-800 mb-3">Mi posición</h2>
+            <button onclick="enviarPosicion()" class="w-full bg-blue-600 text-white rounded-xl py-3 font-bold hover:bg-blue-700 active:scale-95 transition mb-3">
+                Enviar mi posición ahora
+            </button>
+            <label class="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" id="auto-pos" onchange="cambiarAuto()" class="w-5 h-5">
+                Enviar sola cada 2 minutos
+            </label>
+            <p id="pos-estado" class="text-sm text-gray-500 mt-3"></p>
+        </div>
+    </div>
+</div>
+
+<script>
+let autoTimer = null;
+
+async function postJson(url, body) {
+    const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {})
+    });
+    return await res.json().catch(() => ({ ok: false, error: 'Respuesta inválida' }));
+}
+
+async function cargarYo() {
+    try {
+        const res = await fetch('/api/colaboradores/yo');
+        if (res.status === 401) return { sesion: false };
+        const data = await res.json();
+        return { sesion: true, ...data };
+    } catch (e) {
+        return { sesion: false, red: false };
+    }
+}
+
+function mostrar(id) {
+    ['panel-login', 'panel-no-colab', 'panel-turno'].forEach(p => {
+        document.getElementById(p).classList.toggle('hidden', p !== id);
+    });
+}
+
+async function init() {
+    const yo = await cargarYo();
+    if (yo.red === false) {
+        document.getElementById('estado-linea').textContent = 'Sin conexión. Revisa tus datos.';
+        return;
+    }
+    if (!yo.sesion) {
+        document.getElementById('estado-linea').textContent = 'Entra con tu celular y PIN.';
+        mostrar('panel-login');
+        return;
+    }
+    if (!yo.es_colaborador) {
+        document.getElementById('nocolab-nombre').textContent = yo.nombre || '';
+        document.getElementById('estado-linea').textContent = 'Cuenta reconocida.';
+        mostrar('panel-no-colab');
+        return;
+    }
+    pintarTurno(yo);
+    mostrar('panel-turno');
+}
+
+function pintarTurno(yo) {
+    document.getElementById('estado-linea').textContent = 'Sesión activa.';
+    document.getElementById('turno-nombre').textContent = yo.nombre || 'Repartidor';
+    const badge = document.getElementById('turno-badge');
+    if (yo.sesion_abierta) {
+        badge.textContent = yo.libre ? 'Turno abierto · Libre' : 'Turno abierto · En viaje';
+        badge.className = 'text-xs px-2 py-1 rounded ' + (yo.libre ? 'bg-green-100 text-green-700' : 'bg-orange-100 text-orange-700');
+    } else {
+        badge.textContent = 'Turno cerrado';
+        badge.className = 'text-xs px-2 py-1 rounded bg-gray-100 text-gray-600';
+    }
+    document.getElementById('turno-detalle').textContent =
+        'Última actividad: ' + (yo.ultima_actividad || '--') +
+        (yo.lat != null ? ' · pos: ' + yo.lat + ', ' + yo.lon : '');
+    document.getElementById('btn-abrir').disabled = !!yo.sesion_abierta;
+    document.getElementById('btn-abrir').classList.toggle('opacity-40', !!yo.sesion_abierta);
+    document.getElementById('btn-cerrar').disabled = !yo.sesion_abierta;
+    document.getElementById('btn-cerrar').classList.toggle('opacity-40', !yo.sesion_abierta);
+}
+
+async function refrescar() {
+    const yo = await cargarYo();
+    if (yo.sesion && yo.es_colaborador) pintarTurno(yo);
+}
+
+async function entrarConPin() {
+    const err = document.getElementById('login-error');
+    err.classList.add('hidden');
+    const data = await postJson('/api/marketplace/identificar', {
+        telefono: document.getElementById('login-tel').value.trim(),
+        pin: document.getElementById('login-pin').value.trim(),
+        nombre: document.getElementById('login-nombre').value.trim()
+    });
+    if (data.ok) {
+        init();
+    } else {
+        err.textContent = data.error || 'No se pudo entrar.';
+        err.classList.remove('hidden');
+    }
+}
+
+async function abrirTurno() {
+    const data = await postJson('/api/colaboradores/iniciar-sesion', {});
+    if (!data.ok || !data.es_colaborador) alert('No se pudo abrir el turno.');
+    refrescar();
+}
+
+async function cerrarTurno() {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('auto-pos').checked = false; }
+    await postJson('/api/colaboradores/cerrar-sesion', {});
+    refrescar();
+}
+
+function leerGps() {
+    return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) { reject(new Error('Sin GPS')); return; }
+        navigator.geolocation.getCurrentPosition(
+            p => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
+            () => reject(new Error('Permiso de ubicación negado')),
+            { enableHighAccuracy: true, timeout: 15000 }
+        );
+    });
+}
+
+async function enviarPosicion() {
+    const est = document.getElementById('pos-estado');
+    est.textContent = 'Leyendo GPS...';
+    try {
+        const pos = await leerGps();
+        const data = await postJson('/api/colaboradores/heartbeat', pos);
+        if (data.ok) {
+            est.textContent = 'Enviada ' + new Date().toLocaleTimeString() + ' (' + pos.lat.toFixed(5) + ', ' + pos.lon.toFixed(5) + ')';
+            refrescar();
+        } else {
+            est.textContent = 'Error: ' + (data.error || 'no se pudo');
+        }
+    } catch (e) {
+        est.textContent = 'Error: ' + e.message + '. Activa el GPS y dale permiso al navegador.';
+    }
+}
+
+function cambiarAuto() {
+    if (document.getElementById('auto-pos').checked) {
+        enviarPosicion();
+        autoTimer = setInterval(enviarPosicion, 120000);
+    } else if (autoTimer) {
+        clearInterval(autoTimer);
+        autoTimer = null;
+    }
+}
+
+init();
+</script>
+</body>
+</html>

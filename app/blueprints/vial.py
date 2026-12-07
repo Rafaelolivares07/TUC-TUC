@@ -1,5 +1,5 @@
 """API vial: estado del grafo, ruta y tarifa (trazos V1 TukTuk)."""
-from flask import Blueprint, jsonify, request, session
+from flask import Blueprint, jsonify, make_response, redirect, render_template, request, session
 
 from .. import vial as vial_mod
 from ..db import get_db_connection
@@ -343,6 +343,54 @@ def rep_simular_sesion(cid):
             vial_mod.cerrar_sesion_colaborador(conn, col["tercero_id"])
             return jsonify(ok=True, mensaje="Sesión cerrada")
     return jsonify(ok=False, error="accion inválida (iniciar|cerrar)"), 400
+
+
+@bp.get("/r/pos")
+def repartidor_pos():
+    """Pagina movil del repartidor: PIN o link, turno y posicion."""
+    resp = make_response(render_template("repartidor_pos.html"))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@bp.get("/r/repartidor/<token>")
+def repartidor_acceso_token(token):
+    """Link personal: reconoce al colaborador y abre /r/pos con sesion."""
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        col = vial_mod.colaborador_por_token(conn, token)
+    if not col:
+        return "Enlace inválido o revocado", 404
+    session["usuario_id"] = col["tercero_id"]
+    session["nombre"] = col["nombre"]
+    session["telefono"] = col["telefono"] or ""
+    session["rol"] = "Cliente"
+    session.permanent = True
+    return redirect("/r/pos")
+
+
+@bp.post("/api/admin/colaboradores/<int:cid>/link")
+@admin_required
+def rep_link(cid):
+    """Genera/devuelve el link personal del colaborador (enviar por WhatsApp)."""
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        token = vial_mod.asegurar_token_colaborador(conn, cid)
+    if not token:
+        return jsonify(ok=False, error="Colaborador no encontrado"), 404
+    return jsonify(ok=True, link="%sr/repartidor/%s" % (request.host_url, token))
+
+
+@bp.get("/api/colaboradores/yo")
+def col_yo():
+    """Estado propio de sesion para /r/pos."""
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        tid = _tercero_sesion(conn)
+        if not tid:
+            return jsonify(ok=False, error="No hay sesión activa"), 401
+        datos = vial_mod.datos_sesion_colaborador(conn, tid)
+    return jsonify(ok=True, **datos)
 
 
 @bp.get("/api/colaboradores/activos")

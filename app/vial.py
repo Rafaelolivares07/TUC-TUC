@@ -10,6 +10,8 @@ import math
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import secrets
+
 import requests
 
 from .asegurar import asegurar_una_vez
@@ -692,6 +694,10 @@ _COLS_EXTRA_SESIONES = (
     ("ultima_lat", "numeric"), ("ultima_lon", "numeric"),
 )
 
+_COLS_EXTRA_COLABORADOR = (
+    ("token_acceso", "text"),
+)
+
 _DEFAULTS_TRANSPORTE = (
     ("colaboradores_entrega", "activo", "'true'"),
     ("colaboradores_entrega", "fecha_creacion", "NOW()"),
@@ -720,6 +726,7 @@ def _crear_tablas_transporte():
                 tercero_id integer NOT NULL REFERENCES terceros(id) ON DELETE CASCADE,
                 activo text NOT NULL DEFAULT 'true',
                 fecha_creacion timestamp DEFAULT NOW(),
+                token_acceso text,
                 UNIQUE(tercero_id)
             )
         """)
@@ -773,6 +780,8 @@ def _crear_tablas_transporte():
             conn.execute("ALTER TABLE solicitudes_transporte ADD COLUMN IF NOT EXISTS %s %s" % (col, tipo))
         for col, tipo in _COLS_EXTRA_SESIONES:
             conn.execute("ALTER TABLE sesiones_colaboradores ADD COLUMN IF NOT EXISTS %s %s" % (col, tipo))
+        for col, tipo in _COLS_EXTRA_COLABORADOR:
+            conn.execute("ALTER TABLE colaboradores_entrega ADD COLUMN IF NOT EXISTS %s %s" % (col, tipo))
         for tabla, col, default in _DEFAULTS_TRANSPORTE:
             conn.execute("ALTER TABLE %s ALTER COLUMN %s SET DEFAULT %s" % (tabla, col, default))
         conn.execute("CREATE INDEX IF NOT EXISTS idx_colaboradores_activos ON colaboradores_entrega(activo) WHERE activo = 'true'")
@@ -1085,3 +1094,62 @@ def avisar_solicitud_telegram(conn, solicitud_id, nombre, telefono, data):
         except Exception:
             pass
         return False
+
+
+def asegurar_token_colaborador(conn, cid):
+    """Token de acceso personal (link /r/repartidor/<token>). Idempotente.
+    Retorna el token o None si no existe el colaborador."""
+    row = conn.execute("SELECT token_acceso FROM colaboradores_entrega WHERE id = %s", (cid,)).fetchone()
+    if not row:
+        return None
+    if row["token_acceso"]:
+        return row["token_acceso"]
+    token = secrets.token_urlsafe(18)
+    conn.execute("UPDATE colaboradores_entrega SET token_acceso = %s WHERE id = %s", (token, cid))
+    conn.commit()
+    return token
+
+
+def colaborador_por_token(conn, token):
+    """Fila para acceso por link; solo colaboradores activos."""
+    if not token:
+        return None
+    return conn.execute("""
+        SELECT c.id, c.tercero_id, t.nombre, t.telefono
+        FROM colaboradores_entrega c
+        INNER JOIN terceros t ON t.id = c.tercero_id
+        WHERE c.token_acceso = %s AND c.activo = 'true'
+    """, (token,)).fetchone()
+
+
+def datos_sesion_colaborador(conn, tercero_id):
+    """Estado propio para /r/pos: identidad + turno + disposicion."""
+    col = conn.execute("""
+        SELECT c.id, t.nombre, t.telefono, c.activo
+        FROM colaboradores_entrega c
+        INNER JOIN terceros t ON t.id = c.tercero_id
+        WHERE c.tercero_id = %s
+    """, (tercero_id,)).fetchone()
+    if not col:
+        return {"es_colaborador": False}
+    datos = {"es_colaborador": _texto_bool(col["activo"]), "nombre": col["nombre"],
+             "telefono": col["telefono"], "colaborador_id": col["id"]}
+    if not datos["es_colaborador"]:
+        return datos
+    ses = conn.execute("""
+        SELECT ultima_actividad, ultima_lat, ultima_lon
+        FROM sesiones_colaboradores
+        WHERE colaborador_id = %s AND estado = 'activo' AND logout_timestamp IS NULL
+    """, (col["id"],)).fetchone()
+    datos["sesion_abierta"] = ses is not None
+    if ses:
+        datos["ultima_actividad"] = ses["ultima_actividad"]
+        datos["lat"] = float(ses["ultima_lat"]) if ses["ultima_lat"] is not None else None
+        datos["lon"] = float(ses["ultima_lon"]) if ses["ultima_lon"] is not None else None
+    viaje = conn.execute("""
+        SELECT id FROM solicitudes_transporte WHERE conductor_id = %s
+          AND estado IN ('pendiente', 'aceptada', 'recogiendo', 'en_curso') LIMIT 1
+    """, (col["id"],)).fetchone()
+    datos["libre"] = viaje is None
+    datos["solicitud_id"] = viaje["id"] if viaje else None
+    return datos

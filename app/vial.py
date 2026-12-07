@@ -764,7 +764,26 @@ def _crear_tablas_transporte():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_estado ON solicitudes_transporte(estado)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_fecha ON solicitudes_transporte(fecha_solicitud DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_conductor ON solicitudes_transporte(conductor_id)")
+        _asegurar_secuencias_transporte(conn)
         conn.commit()
+
+
+def _asegurar_secuencias_transporte(conn):
+    """Prod creo las 3 tablas con id integer SIN default de secuencia (sonda
+    07-dic: INSERT sin id = NotNullViolation). Se ata secuencia + UNIQUE.
+    Idempotente; en BD fresca (serial) es no-op."""
+    for tabla in ("colaboradores_entrega", "sesiones_colaboradores", "solicitudes_transporte"):
+        seq = tabla + "_id_seq"
+        conn.execute("CREATE SEQUENCE IF NOT EXISTS %s" % seq)
+        conn.execute("ALTER TABLE %s ALTER COLUMN id SET DEFAULT nextval('%s')" % (tabla, seq))
+        conn.execute("SELECT setval('%s', (SELECT COALESCE(MAX(id), 1) FROM %s))" % (seq, tabla))
+    conn.execute("""
+        DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_colaboradores_tercero') THEN
+                ALTER TABLE colaboradores_entrega ADD CONSTRAINT uq_colaboradores_tercero UNIQUE (tercero_id);
+            END IF;
+        END $$
+    """)
 
 
 def asegurar_transporte():

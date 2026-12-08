@@ -355,7 +355,7 @@ def rep_simular_sesion(cid):
 
 @bp.get("/r/pos")
 def repartidor_pos():
-    """Pagina movil del repartidor: PIN o link, turno y posicion."""
+    """Pagina movil del repartidor: PIN o link, conexión y posición."""
     resp = make_response(render_template("repartidor_pos.html"))
     resp.headers["Cache-Control"] = "no-store"
     return resp

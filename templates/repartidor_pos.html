@@ -32,19 +32,19 @@
         <p class="text-gray-700">Hola <span id="nocolab-nombre" class="font-semibold"></span>. Tu cuenta existe pero no estás registrado como repartidor. Habla con el administrador.</p>
     </div>
 
-    <div id="panel-turno" class="hidden">
+    <div id="panel-conexion" class="hidden">
         <div class="bg-white rounded-xl shadow p-5 mb-4">
             <div class="flex items-center justify-between mb-2">
-                <h2 id="turno-nombre" class="font-semibold text-gray-800"></h2>
-                <span id="turno-badge" class="text-xs px-2 py-1 rounded"></span>
+                <h2 id="conexion-nombre" class="font-semibold text-gray-800"></h2>
+                <span id="conexion-badge" class="text-xs px-2 py-1 rounded"></span>
             </div>
-            <p id="turno-detalle" class="text-sm text-gray-500"></p>
+            <p id="conexion-detalle" class="text-sm text-gray-500"></p>
             <div class="grid grid-cols-2 gap-3 mt-4">
-                <button id="btn-abrir" onclick="abrirTurno()" class="bg-green-600 text-white rounded-xl py-3 font-bold hover:bg-green-700 active:scale-95 transition">
-                    Abrir turno
+                <button id="btn-conectar" onclick="conectar()" class="bg-green-600 text-white rounded-xl py-3 font-bold hover:bg-green-700 active:scale-95 transition">
+                    Conectarme
                 </button>
-                <button id="btn-cerrar" onclick="cerrarTurno()" class="bg-gray-600 text-white rounded-xl py-3 font-bold hover:bg-gray-700 active:scale-95 transition">
-                    Cerrar turno
+                <button id="btn-desconectar" onclick="desconectar()" class="bg-gray-600 text-white rounded-xl py-3 font-bold hover:bg-gray-700 active:scale-95 transition">
+                    Desconectarme
                 </button>
             </div>
         </div>
@@ -86,7 +86,7 @@ async function cargarYo() {
 }
 
 function mostrar(id) {
-    ['panel-login', 'panel-no-colab', 'panel-turno'].forEach(p => {
+    ['panel-login', 'panel-no-colab', 'panel-conexion'].forEach(p => {
         document.getElementById(p).classList.toggle('hidden', p !== id);
     });
 }
@@ -108,33 +108,33 @@ async function init() {
         mostrar('panel-no-colab');
         return;
     }
-    pintarTurno(yo);
-    mostrar('panel-turno');
+    pintarConexion(yo);
+    mostrar('panel-conexion');
 }
 
-function pintarTurno(yo) {
+function pintarConexion(yo) {
     document.getElementById('estado-linea').textContent = 'Sesión activa.';
-    document.getElementById('turno-nombre').textContent = yo.nombre || 'Repartidor';
-    const badge = document.getElementById('turno-badge');
+    document.getElementById('conexion-nombre').textContent = yo.nombre || 'Repartidor';
+    const badge = document.getElementById('conexion-badge');
     if (yo.sesion_abierta) {
-        badge.textContent = yo.libre ? 'Turno abierto · Libre' : 'Turno abierto · En viaje';
+        badge.textContent = yo.libre ? 'Conectado · Libre' : 'Conectado · En viaje';
         badge.className = 'text-xs px-2 py-1 rounded ' + (yo.libre ? 'bg-green-100 text-green-700' : 'bg-orange-100 text-orange-700');
     } else {
-        badge.textContent = 'Turno cerrado';
+        badge.textContent = 'Desconectado';
         badge.className = 'text-xs px-2 py-1 rounded bg-gray-100 text-gray-600';
     }
-    document.getElementById('turno-detalle').textContent =
+    document.getElementById('conexion-detalle').textContent =
         'Última actividad: ' + (yo.ultima_actividad || '--') +
         (yo.lat != null ? ' · pos: ' + yo.lat + ', ' + yo.lon : '');
-    document.getElementById('btn-abrir').disabled = !!yo.sesion_abierta;
-    document.getElementById('btn-abrir').classList.toggle('opacity-40', !!yo.sesion_abierta);
-    document.getElementById('btn-cerrar').disabled = !yo.sesion_abierta;
-    document.getElementById('btn-cerrar').classList.toggle('opacity-40', !yo.sesion_abierta);
+    document.getElementById('btn-conectar').disabled = !!yo.sesion_abierta;
+    document.getElementById('btn-conectar').classList.toggle('opacity-40', !!yo.sesion_abierta);
+    document.getElementById('btn-desconectar').disabled = !yo.sesion_abierta;
+    document.getElementById('btn-desconectar').classList.toggle('opacity-40', !yo.sesion_abierta);
 }
 
 async function refrescar() {
     const yo = await cargarYo();
-    if (yo.sesion && yo.es_colaborador) pintarTurno(yo);
+    if (yo.sesion && yo.es_colaborador) pintarConexion(yo);
 }
 
 async function entrarConPin() {
@@ -153,13 +153,13 @@ async function entrarConPin() {
     }
 }
 
-async function abrirTurno() {
+async function conectar() {
     const data = await postJson('/api/colaboradores/iniciar-sesion', {});
-    if (!data.ok || !data.es_colaborador) alert('No se pudo abrir el turno.');
+    if (!data.ok || !data.es_colaborador) alert('No se pudo conectar.');
     refrescar();
 }
 
-async function cerrarTurno() {
+async function desconectar() {
     if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('auto-pos').checked = false; }
     await postJson('/api/colaboradores/cerrar-sesion', {});
     refrescar();

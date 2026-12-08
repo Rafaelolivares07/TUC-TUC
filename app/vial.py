@@ -970,7 +970,7 @@ def heartbeat_colaborador(conn, tercero_id, lat=None, lon=None):
         cur = conn.execute("UPDATE sesiones_colaboradores SET ultima_actividad = %s, ultima_lat = %s, ultima_lon = %s WHERE colaborador_id = %s AND estado = 'activo' AND logout_timestamp IS NULL",
                            (sello, lat, lon, col["id"]))
     if cur.rowcount == 0:
-        # Sin turno abierto: la posicion ES presencia -> se abre solo (mejora V2).
+        # Sin sesión abierta: la posicion ES presencia -> se abre sola (mejora V2).
         conn.execute("UPDATE sesiones_colaboradores SET logout_timestamp = NOW(), estado = 'inactivo' WHERE colaborador_id = %s AND logout_timestamp IS NULL",
                      (col["id"],))
         conn.execute("INSERT INTO sesiones_colaboradores (colaborador_id, ultima_actividad, ultima_lat, ultima_lon, estado) VALUES (%s, %s, %s, %s, 'activo')",
@@ -1165,7 +1165,7 @@ def _telefono_wa_e164(telefono):
 
 def mensaje_link_repartidor(nombre, link):
     return ("Hola %s, este es tu acceso de repartidor TucTuc:\n%s\n\n"
-            "Ábrelo en tu celular, abre turno y envía tu posición." % (nombre, link))
+            "Ábrelo en tu celular, conéctate y envía tu posición." % (nombre, link))
 
 
 def url_whatsapp_link(nombre, telefono, link):
@@ -1211,7 +1211,7 @@ def colaborador_por_token(conn, token):
 
 
 def datos_sesion_colaborador(conn, tercero_id):
-    """Estado propio para /r/pos: identidad + turno + disposicion."""
+    """Estado propio para /r/pos: identidad + conexión + disposición."""
     col = conn.execute("""
         SELECT c.id, t.nombre, t.telefono, c.activo
         FROM colaboradores_entrega c

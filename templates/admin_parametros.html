@@ -571,7 +571,7 @@
 
                         <!-- Lista de Repartidores -->
                         <div>
-                            <h4 class="font-semibold text-gray-800 mb-3">Repartidores Activos</h4>
+                            <h4 class="font-semibold text-gray-800 mb-3">Repartidores registrados</h4>
                             <div id="lista-colaboradores" class="space-y-2">
                                 <!-- Se llenará dinámicamente -->
                             </div>
@@ -595,8 +595,9 @@
                                 </button>
                             </div>
                             <div id="lista-activos-detalle" class="space-y-2 mb-4">
-                                <p class="text-sm text-gray-500">Pulsa Actualizar para ver repartidores activos.</p>
+                                <p class="text-sm text-gray-500">Pulsa Actualizar para ver repartidores conectados.</p>
                             </div>
+                            <div id="mapa-operativo" class="w-full rounded-lg border border-amber-200 mb-4" style="height: 320px;"></div>
                             <div class="border-t border-amber-200 pt-4">
                                 <p class="text-sm text-gray-600 mb-3">Simular como colaborador (solo pruebas, usa el ID de la lista de arriba):</p>
                                 <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -2034,11 +2035,11 @@
                     <div>
                         <span class="font-semibold text-gray-800">${c.nombre}</span>
                         <span class="text-gray-600 ml-3">- ${c.telefono}</span>
-                        ${c.activo ? '<span class="ml-2 text-xs bg-green-100 text-green-700 px-2 py-1 rounded">Activo</span>' : '<span class="ml-2 text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded">Inactivo</span>'}
+                        ${c.activo ? '<span class="ml-2 text-xs bg-green-100 text-green-700 px-2 py-1 rounded">Habilitado</span>' : '<span class="ml-2 text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded">Deshabilitado</span>'}
                     </div>
                     <div class="flex gap-2">
                         <button onclick="toggleEstadoColaborador(${c.id}, ${c.activo})" class="text-blue-600 hover:text-blue-800 hover:bg-blue-50 px-3 py-1 rounded transition font-medium">
-                            ${c.activo ? 'Desactivar' : 'Activar'}
+                            ${c.activo ? 'Deshabilitar' : 'Habilitar'}
                         </button>
                         <button onclick="copiarLinkColaborador(${c.id})" class="text-purple-600 hover:text-purple-800 hover:bg-purple-50 px-3 py-1 rounded transition font-medium">
                             Link
@@ -2239,11 +2240,16 @@
                     box.innerHTML = '<p class="text-sm text-red-600">Error: ' + data.error + '</p>';
                     return;
                 }
+                initMapaOperativo();
                 if (!data.activos.length) {
-                    box.innerHTML = '<p class="text-sm text-gray-500">Sin repartidores activos.</p>';
+                    box.innerHTML = '<p class="text-sm text-gray-500">Ningún repartidor conectado en este momento.</p>';
+                    pintarMapaOperativo([]);
                     return;
                 }
-                box.innerHTML = data.activos.map(a => `
+                const n = data.activos.length;
+                box.innerHTML = '<p class="text-sm font-semibold text-gray-700 mb-2">' +
+                    (n === 1 ? '1 repartidor conectado' : n + ' repartidores conectados') + '</p>' +
+                    data.activos.map(a => `
                     <div class="p-2 bg-white border border-gray-200 rounded">
                         <div>
                             <span class="font-semibold text-gray-800">#${a.colaborador_id} ${a.nombre}</span>
@@ -2253,10 +2259,74 @@
                         <div class="text-xs text-gray-500 mt-1">pos: ${a.lat ?? '--'}, ${a.lon ?? '--'} · act: ${a.ultima_actividad}</div>
                     </div>
                 `).join('');
+                pintarMapaOperativo(data.activos);
             } catch (error) {
                 console.error('Error cargando activos:', error);
                 box.innerHTML = '<p class="text-sm text-red-600">Error cargando activos.</p>';
             }
+        }
+
+        let mapaOperativo = null;
+        let capaOperativo = null;
+        let marcadorSedeOperativo = null;
+
+        function iconoOperativo(color) {
+            return L.icon({
+                iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-' + color + '.png',
+                shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+                iconSize: [25, 41],
+                iconAnchor: [12, 41],
+                popupAnchor: [1, -34],
+                shadowSize: [41, 41]
+            });
+        }
+
+        function initMapaOperativo() {
+            if (mapaOperativo) {
+                setTimeout(() => mapaOperativo.invalidateSize(), 100);
+                return;
+            }
+            mapaOperativo = L.map('mapa-operativo').setView(CALI_CENTER, ZOOM_INICIAL);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap'
+            }).addTo(mapaOperativo);
+            capaOperativo = L.layerGroup().addTo(mapaOperativo);
+            setTimeout(() => mapaOperativo.invalidateSize(), 100);
+            pintarSedeEnMapa();
+        }
+
+        async function pintarSedeEnMapa() {
+            try {
+                const [rLat, rLon] = await Promise.all([
+                    fetch('/api/parametro/tuctuc_sede_lat').then(r => r.json()),
+                    fetch('/api/parametro/tuctuc_sede_lon').then(r => r.json())
+                ]);
+                const lat = parseFloat(rLat.valor);
+                const lon = parseFloat(rLon.valor);
+                if (isNaN(lat) || isNaN(lon)) return;
+                marcadorSedeOperativo = L.marker([lat, lon], { icon: iconoOperativo('red') });
+                marcadorSedeOperativo.addTo(capaOperativo).bindPopup('<strong>🏠 Sede Tuc-Tuc</strong>');
+            } catch (error) {
+                console.error('Error pintando sede:', error);
+            }
+        }
+
+        function pintarMapaOperativo(activos) {
+            if (!mapaOperativo || !capaOperativo) return;
+            capaOperativo.clearLayers();
+            if (marcadorSedeOperativo) marcadorSedeOperativo.addTo(capaOperativo);
+            const puntos = [];
+            (activos || []).forEach(a => {
+                const lat = parseFloat(a.lat);
+                const lon = parseFloat(a.lon);
+                if (isNaN(lat) || isNaN(lon)) return;
+                const m = L.marker([lat, lon], { icon: iconoOperativo(a.libre ? 'green' : 'orange') }).addTo(capaOperativo);
+                m.bindPopup('<strong>#' + a.colaborador_id + ' ' + a.nombre + '</strong><br>' +
+                    (a.telefono || '') + '<br>' + (a.libre ? 'Libre' : 'En viaje #' + a.solicitud_id) +
+                    '<br><span style="color:#6b7280">act: ' + a.ultima_actividad + '</span>');
+                puntos.push([lat, lon]);
+            });
+            if (puntos.length) mapaOperativo.fitBounds(puntos, { padding: [40, 40] });
         }
 
         function simColaboradorId() {

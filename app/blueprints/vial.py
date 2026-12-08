@@ -477,6 +477,26 @@ def col_mi_viaje_responder():
     return jsonify(ok=True, resultado=res)
 
 
+@bp.post("/api/colaboradores/mi-viaje/cancelar")
+def col_mi_viaje_cancelar():
+    """Cancela el viaje aceptado propio (antes de recoger)."""
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        tid = _tercero_sesion(conn)
+        if not tid:
+            return jsonify(ok=False, error="No hay sesión activa"), 401
+        data = request.get_json(silent=True) or {}
+        ok, res = vial_mod.cancelar_mi_viaje(conn, tid, data.get("motivo"), data.get("detalle", ""))
+    errores = {"sin_viaje": ("Sin viaje activo", 404),
+               "no_cancelable": ("Solo se puede cancelar antes de recoger.", 400),
+               "motivo_invalido": ("Motivo inválido.", 400),
+               "detalle_requerido": ("Explica el motivo.", 400)}
+    if not ok:
+        msg, code = errores.get(res, ("No se pudo cancelar.", 400))
+        return jsonify(ok=False, error=msg), code
+    return jsonify(ok=True, resultado=res)
+
+
 @bp.get("/api/colaboradores/activos")
 def col_activos():
     vial_mod.asegurar_transporte()

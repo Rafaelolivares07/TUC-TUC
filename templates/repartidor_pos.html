@@ -47,7 +47,7 @@
     </div>
 
     <div id="panel-conexion" class="hidden">
-        <div class="bg-white rounded-xl shadow p-5 mb-4">
+        <div id="panel-conexion-btns" class="bg-white rounded-xl shadow p-5 mb-4">
             <div class="grid grid-cols-2 gap-3">
                 <button id="btn-conectar" onclick="conectar()" class="bg-green-600 text-white rounded-xl py-3 font-bold hover:bg-green-700 active:scale-95 transition">
                     Conectarme
@@ -89,8 +89,25 @@
             <button id="btn-avanzar" onclick="avanzarViaje()" class="w-full bg-green-600 text-white rounded-xl py-3 font-bold hover:bg-green-700 active:scale-95 transition mt-3">
                 Avanzar
             </button>
+            <div id="zona-cancelar" class="hidden mt-3 pt-3 border-t border-gray-100">
+                <button id="btn-cancelar" onclick="mostrarCancelar()" class="w-full text-red-600 font-semibold py-2 active:scale-95 transition">
+                    Cancelar viaje
+                </button>
+                <div id="form-cancelar" class="hidden">
+                    <select id="motivo-cancelar" onchange="motivoCambio()" class="w-full px-3 py-3 border border-gray-300 rounded-lg mb-2 text-base bg-white">
+                        <option>No puedo hacerlo</option>
+                        <option>Problema con el vehículo</option>
+                        <option>No aparece el cliente</option>
+                        <option>Otro...</option>
+                    </select>
+                    <input type="text" id="detalle-cancelar" placeholder="Explica por qué" class="hidden w-full px-3 py-3 border border-gray-300 rounded-lg mb-2 text-base">
+                    <button onclick="confirmarCancelar()" class="w-full bg-red-600 text-white rounded-xl py-3 font-bold hover:bg-red-700 active:scale-95 transition">
+                        Confirmar cancelación
+                    </button>
+                </div>
+            </div>
         </div>
-        <div class="bg-white rounded-xl shadow p-5 mb-4">
+        <div id="panel-posicion" class="bg-white rounded-xl shadow p-5 mb-4">
             <h2 class="font-semibold text-gray-800 mb-3">Mi posición</h2>
             <button onclick="enviarPosicion()" class="w-full bg-blue-600 text-white rounded-xl py-3 font-bold hover:bg-blue-700 active:scale-95 transition mb-3">
                 Enviar mi posición ahora
@@ -193,6 +210,8 @@ function pintarConexion(yo) {
     document.getElementById('btn-desconectar').disabled = noSale;
     document.getElementById('btn-desconectar').classList.toggle('opacity-40', noSale);
     document.getElementById('aviso-viaje').classList.toggle('hidden', !enViaje);
+    document.getElementById('panel-conexion-btns').classList.toggle('hidden', enViaje);
+    document.getElementById('panel-posicion').classList.toggle('hidden', conectadoActual);
     aplicarAuto();
 }
 
@@ -241,6 +260,28 @@ function pintarDestino(v) {
     if (v.notas) partes.push(v.notas);
     document.getElementById('destino-dato').textContent = partes.join(' · ');
     document.getElementById('btn-avanzar').textContent = DESTINO_BOTON[v.estado] || 'Avanzar';
+    document.getElementById('zona-cancelar').classList.toggle('hidden', v.estado !== 'aceptada');
+    document.getElementById('form-cancelar').classList.add('hidden');
+    document.getElementById('btn-cancelar').classList.remove('hidden');
+}
+
+function mostrarCancelar() {
+    document.getElementById('form-cancelar').classList.remove('hidden');
+    document.getElementById('btn-cancelar').classList.add('hidden');
+}
+
+function motivoCambio() {
+    const otro = document.getElementById('motivo-cancelar').value === 'Otro...';
+    document.getElementById('detalle-cancelar').classList.toggle('hidden', !otro);
+}
+
+async function confirmarCancelar() {
+    const motivo = document.getElementById('motivo-cancelar').value;
+    const detalle = document.getElementById('detalle-cancelar').value.trim();
+    const data = await postJson('/api/colaboradores/mi-viaje/cancelar', { motivo: motivo, detalle: detalle });
+    if (!data.ok) { alert(data.error || 'No se pudo cancelar.'); return; }
+    document.getElementById('detalle-cancelar').value = '';
+    refrescar();
 }
 
 function pintarOferta(v) {

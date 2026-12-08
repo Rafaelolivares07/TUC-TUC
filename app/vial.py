@@ -719,6 +719,7 @@ _COLS_EXTRA_SOLICITUD = (
     ("conductor_placa", "text"), ("conductor_color", "text"),
     ("conductor_marca", "text"), ("conductor_modelo", "text"),
     ("conductor_lat", "numeric"), ("conductor_lon", "numeric"),
+    ("motivo_cancelacion", "text"),
 )
 
 
@@ -1352,3 +1353,37 @@ def responder_oferta(conn, tercero_id, acepta):
                      "fecha_actualizacion = CURRENT_TIMESTAMP WHERE id = %s", (v["id"],))
     conn.commit()
     return True, ("aceptada" if acepta else "rechazada")
+
+
+MOTIVOS_CANCELACION = ("No puedo hacerlo", "Problema con el vehículo",
+                       "No aparece el cliente", "Otro...")
+
+
+def cancelar_mi_viaje(conn, tercero_id, motivo, detalle=""):
+    """Cancela el viaje aceptado (antes de recoger). (True, x) o (False, codigo)."""
+    col = conn.execute("SELECT id FROM colaboradores_entrega WHERE tercero_id = %s",
+                       (tercero_id,)).fetchone()
+    if not col:
+        return False, "sin_viaje"
+    v = conn.execute("""
+        SELECT id, estado FROM solicitudes_transporte WHERE conductor_id = %s
+          AND estado IN ('aceptada', 'recogiendo', 'en_curso')
+        ORDER BY fecha_asignacion DESC NULLS LAST, id DESC LIMIT 1
+    """, (col["id"],)).fetchone()
+    if not v:
+        return False, "sin_viaje"
+    if v["estado"] != "aceptada":
+        return False, "no_cancelable"
+    motivo = (motivo or "").strip()
+    if motivo not in MOTIVOS_CANCELACION:
+        return False, "motivo_invalido"
+    if motivo == "Otro...":
+        detalle = (detalle or "").strip()
+        if not detalle:
+            return False, "detalle_requerido"
+        motivo = "OTRO: " + detalle
+    conn.execute("UPDATE solicitudes_transporte SET estado = 'cancelada_conductor', "
+                 "motivo_cancelacion = %s, fecha_actualizacion = CURRENT_TIMESTAMP "
+                 "WHERE id = %s", (motivo, v["id"]))
+    conn.commit()
+    return True, "cancelado"

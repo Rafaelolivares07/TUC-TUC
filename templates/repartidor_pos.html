@@ -47,6 +47,7 @@
                     Desconectarme
                 </button>
             </div>
+            <p id="aviso-viaje" class="text-xs text-amber-600 mt-2 hidden">Termina tu entrega para desconectarte.</p>
         </div>
         <div id="panel-oferta" class="bg-white rounded-xl shadow p-5 mb-4 hidden">
             <div class="flex items-center justify-between mb-2">
@@ -85,7 +86,7 @@
             <button onclick="enviarPosicion()" class="w-full bg-blue-600 text-white rounded-xl py-3 font-bold hover:bg-blue-700 active:scale-95 transition mb-3">
                 Enviar mi posición ahora
             </button>
-            <label class="flex items-center gap-2 text-sm text-gray-700">
+            <label id="auto-pos-fila" class="flex items-center gap-2 text-sm text-gray-700">
                 <input type="checkbox" id="auto-pos" onchange="cambiarAuto()" class="w-5 h-5">
                 Enviar sola cada 2 minutos
             </label>
@@ -96,6 +97,7 @@
 
 <script>
 let autoTimer = null;
+let conectadoActual = false;
 
 async function postJson(url, body) {
     const res = await fetch(url, {
@@ -143,7 +145,6 @@ async function init() {
     pintarConexion(yo);
     mostrar('panel-conexion');
     cargarViaje();
-    restaurarAuto();
 }
 
 function pintarConexion(yo) {
@@ -160,10 +161,15 @@ function pintarConexion(yo) {
     document.getElementById('conexion-detalle').textContent =
         'Última actividad: ' + (yo.ultima_actividad || '--') +
         (yo.lat != null ? ' · pos: ' + yo.lat + ', ' + yo.lon : '');
-    document.getElementById('btn-conectar').disabled = !!yo.sesion_abierta;
-    document.getElementById('btn-conectar').classList.toggle('opacity-40', !!yo.sesion_abierta);
-    document.getElementById('btn-desconectar').disabled = !yo.sesion_abierta;
-    document.getElementById('btn-desconectar').classList.toggle('opacity-40', !yo.sesion_abierta);
+    conectadoActual = !!yo.sesion_abierta;
+    const enViaje = conectadoActual && !yo.libre;
+    document.getElementById('btn-conectar').disabled = conectadoActual;
+    document.getElementById('btn-conectar').classList.toggle('opacity-40', conectadoActual);
+    const noSale = !conectadoActual || enViaje;
+    document.getElementById('btn-desconectar').disabled = noSale;
+    document.getElementById('btn-desconectar').classList.toggle('opacity-40', noSale);
+    document.getElementById('aviso-viaje').classList.toggle('hidden', !enViaje);
+    aplicarAuto();
 }
 
 async function refrescar() {
@@ -318,10 +324,21 @@ function cambiarAuto() {
     }
 }
 
-function restaurarAuto() {
+function aplicarAuto() {
+    const fila = document.getElementById('auto-pos-fila');
+    const cb = document.getElementById('auto-pos');
+    if (conectadoActual) {
+        fila.classList.add('hidden');
+        if (!autoTimer) {
+            enviarPosicion();
+            autoTimer = setInterval(enviarPosicion, 120000);
+        }
+        return;
+    }
+    fila.classList.remove('hidden');
     let on = false;
     try { on = localStorage.getItem('tuctuc_auto_pos') === '1'; } catch (e) {}
-    document.getElementById('auto-pos').checked = on;
+    cb.checked = on;
     if (on && !autoTimer) {
         enviarPosicion();
         autoTimer = setInterval(enviarPosicion, 120000);

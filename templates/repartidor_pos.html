@@ -3,14 +3,28 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
-<title>Soy colaborador - TucTuc</title>
+<title>tuc-tuc Colaborador</title>
 <script src="/static/js/tailwind.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+.rp-logo-mark{display:grid;flex:none;width:34px;height:34px;place-items:center;background:#16372c;border-radius:10px;color:#d6f45f}
+.rp-logo-mark svg{display:block;width:74%;height:auto}
+.rp-brand{font:800 14px/1.1 Inter,Arial,sans-serif;letter-spacing:-.07em;color:#16372c;white-space:nowrap}
+.rp-brand em{color:#4c7329;font-style:normal}
+</style>
 </head>
 <body class="bg-gray-100 min-h-screen">
 <div class="max-w-md mx-auto p-4">
-    <div class="bg-white rounded-xl shadow p-5 mb-4">
-        <h1 class="text-xl font-bold text-gray-800">Soy colaborador TucTuc</h1>
-        <p id="estado-linea" class="text-sm text-gray-500 mt-1">Conectando...</p>
+    <div class="bg-white rounded-xl shadow p-4 mb-4">
+        <div class="flex items-center gap-3">
+            <span class="rp-logo-mark" aria-hidden="true"><svg viewBox="0 0 88 69" focusable="false" fill="currentColor"><path d="M19 0H35.5Q38.5 0 37.5 3L33.7 15.5H39.5Q42.3 15.5 42.3 18.3V25.5Q42.3 28.3 39.5 28.3H30.2L25.6 44.2 C23.5 51.5 26 54.1 34.5 54.1C40.4 54.1 42.8 51.7 44.5 46.4L49.5 28.3H47.4Q44.5 28.3 44.8 25.5L45.5 18.5Q45.8 15.5 49 15.5H51.3 L55.3 3.3Q56.5 0 60 0H73.9Q77 0 75.8 3.3L72 15.5H84.4Q88 15.5 87.4 19L85.5 25.2Q84.6 28.3 81.6 28.3H69.6 L62.2 55.8C59.6 65.2 52.7 69 43 69H24.7C11.1 69 3.8 62.3 3.8 52.1C3.8 48.3 4.7 45 5.8 41.4L9.2 28.3H3.2Q0 28.3 .6 25L2.9 18.2Q3.7 15.5 6.8 15.5H12.7L16.1 3.2Q17.1 0 19 0Z"/></svg></span>
+            <div class="min-w-0 flex-1">
+                <div class="rp-brand"><strong>tuc-tuc</strong> <em>Colaborador</em></div>
+                <p id="estado-linea" class="text-sm text-gray-500 truncate">Conectando...</p>
+            </div>
+            <span id="conexion-badge" class="hidden text-xs px-2 py-1 rounded whitespace-nowrap"></span>
+        </div>
+        <p id="conexion-detalle" class="text-xs text-gray-400 mt-1 hidden"></p>
     </div>
 
     <div id="panel-login" class="bg-white rounded-xl shadow p-5 mb-4 hidden">
@@ -34,12 +48,7 @@
 
     <div id="panel-conexion" class="hidden">
         <div class="bg-white rounded-xl shadow p-5 mb-4">
-            <div class="flex items-center justify-between mb-2">
-                <h2 id="conexion-nombre" class="font-semibold text-gray-800"></h2>
-                <span id="conexion-badge" class="text-xs px-2 py-1 rounded"></span>
-            </div>
-            <p id="conexion-detalle" class="text-sm text-gray-500"></p>
-            <div class="grid grid-cols-2 gap-3 mt-4">
+            <div class="grid grid-cols-2 gap-3">
                 <button id="btn-conectar" onclick="conectar()" class="bg-green-600 text-white rounded-xl py-3 font-bold hover:bg-green-700 active:scale-95 transition">
                     Conectarme
                 </button>
@@ -128,17 +137,17 @@ function mostrar(id) {
 async function init() {
     const yo = await cargarYo();
     if (yo.red === false) {
-        document.getElementById('estado-linea').textContent = 'Sin conexión. Revisa tus datos.';
+        cabeceraBase('Sin conexión. Revisa tus datos.');
         return;
     }
     if (!yo.sesion) {
-        document.getElementById('estado-linea').textContent = 'Entra con tu celular y PIN.';
+        cabeceraBase('Entra con tu celular y PIN.');
         mostrar('panel-login');
         return;
     }
     if (!yo.es_colaborador) {
         document.getElementById('nocolab-nombre').textContent = yo.nombre || '';
-        document.getElementById('estado-linea').textContent = 'Cuenta reconocida.';
+        cabeceraBase('Hola ' + (yo.nombre || 'colaborador') + '.');
         mostrar('panel-no-colab');
         return;
     }
@@ -147,10 +156,20 @@ async function init() {
     cargarViaje();
 }
 
+function cabeceraBase(texto) {
+    const linea = document.getElementById('estado-linea');
+    linea.textContent = texto;
+    linea.className = 'text-sm text-gray-500 truncate';
+    document.getElementById('conexion-badge').classList.add('hidden');
+    document.getElementById('conexion-detalle').classList.add('hidden');
+}
+
 function pintarConexion(yo) {
-    document.getElementById('estado-linea').textContent = 'Sesión activa.';
-    document.getElementById('conexion-nombre').textContent = yo.nombre || 'Colaborador';
+    const linea = document.getElementById('estado-linea');
+    linea.textContent = yo.nombre || 'Colaborador';
+    linea.className = 'text-sm font-semibold text-gray-800 truncate';
     const badge = document.getElementById('conexion-badge');
+    badge.classList.remove('hidden');
     if (yo.sesion_abierta) {
         badge.textContent = yo.libre ? 'Conectado · Libre' : 'Conectado · En viaje';
         badge.className = 'text-xs px-2 py-1 rounded ' + (yo.libre ? 'bg-green-100 text-green-700' : 'bg-orange-100 text-orange-700');
@@ -158,9 +177,14 @@ function pintarConexion(yo) {
         badge.textContent = 'Desconectado';
         badge.className = 'text-xs px-2 py-1 rounded bg-gray-100 text-gray-600';
     }
-    document.getElementById('conexion-detalle').textContent =
-        'Última actividad: ' + (yo.ultima_actividad || '--') +
-        (yo.lat != null ? ' · pos: ' + yo.lat + ', ' + yo.lon : '');
+    const det = document.getElementById('conexion-detalle');
+    if (yo.sesion_abierta) {
+        det.textContent = 'act: ' + (yo.ultima_actividad || '--') +
+            (yo.lat != null ? ' · ' + yo.lat + ', ' + yo.lon : '');
+        det.classList.remove('hidden');
+    } else {
+        det.classList.add('hidden');
+    }
     conectadoActual = !!yo.sesion_abierta;
     const enViaje = conectadoActual && !yo.libre;
     document.getElementById('btn-conectar').disabled = conectadoActual;

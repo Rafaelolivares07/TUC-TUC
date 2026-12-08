@@ -444,7 +444,8 @@ def col_mi_viaje():
         if not tid:
             return jsonify(ok=False, error="No hay sesión activa"), 401
         viaje = vial_mod.mi_viaje_activo(conn, tid)
-    return jsonify(ok=True, viaje=viaje)
+        oferta = vial_mod.mi_oferta(conn, tid)
+    return jsonify(ok=True, viaje=viaje, oferta=oferta)
 
 
 @bp.post("/api/colaboradores/mi-viaje/avanzar")
@@ -459,6 +460,21 @@ def col_mi_viaje_avanzar():
     if not ok:
         return jsonify(ok=False, error="Sin viaje activo"), 404
     return jsonify(ok=True, nuevo=res)
+
+
+@bp.post("/api/colaboradores/mi-viaje/responder")
+def col_mi_viaje_responder():
+    """Acepta o rechaza la oferta abierta propia."""
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        tid = _tercero_sesion(conn)
+        if not tid:
+            return jsonify(ok=False, error="No hay sesión activa"), 401
+        data = request.get_json(silent=True) or {}
+        ok, res = vial_mod.responder_oferta(conn, tid, bool(data.get("acepta")))
+    if not ok:
+        return jsonify(ok=False, error="Sin oferta abierta"), 404
+    return jsonify(ok=True, resultado=res)
 
 
 @bp.get("/api/colaboradores/activos")

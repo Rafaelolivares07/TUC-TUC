@@ -48,6 +48,23 @@
                 </button>
             </div>
         </div>
+        <div id="panel-oferta" class="bg-white rounded-xl shadow p-5 mb-4 hidden">
+            <div class="flex items-center justify-between mb-2">
+                <h2 class="font-semibold text-gray-800">Nueva oferta</h2>
+                <span class="text-xs px-2 py-1 rounded bg-amber-100 text-amber-700">Oferta</span>
+            </div>
+            <p id="oferta-dir" class="text-gray-800 font-medium"></p>
+            <p id="oferta-cliente" class="text-sm text-gray-500 mt-1"></p>
+            <p id="oferta-dato" class="text-sm text-gray-500 mt-1"></p>
+            <div class="grid grid-cols-2 gap-3 mt-3">
+                <button onclick="responderOferta(true)" class="bg-green-600 text-white rounded-xl py-3 font-bold hover:bg-green-700 active:scale-95 transition">
+                    Aceptar
+                </button>
+                <button onclick="responderOferta(false)" class="bg-gray-500 text-white rounded-xl py-3 font-bold hover:bg-gray-600 active:scale-95 transition">
+                    Rechazar
+                </button>
+            </div>
+        </div>
         <div id="panel-destino" class="bg-white rounded-xl shadow p-5 mb-4 hidden">
             <div class="flex items-center justify-between mb-2">
                 <h2 class="font-semibold text-gray-800">Mi destino</h2>
@@ -163,6 +180,7 @@ async function cargarViaje() {
         if (res.status === 401) return;
         const data = await res.json();
         pintarDestino(data.ok ? data.viaje : null);
+        pintarOferta(data.ok ? data.oferta : null);
     } catch (e) {
         pintarDestino(null);
     }
@@ -193,6 +211,26 @@ function pintarDestino(v) {
     if (v.notas) partes.push(v.notas);
     document.getElementById('destino-dato').textContent = partes.join(' · ');
     document.getElementById('btn-avanzar').textContent = DESTINO_BOTON[v.estado] || 'Avanzar';
+}
+
+function pintarOferta(v) {
+    const panel = document.getElementById('panel-oferta');
+    if (!v) { panel.classList.add('hidden'); return; }
+    panel.classList.remove('hidden');
+    document.getElementById('oferta-dir').textContent = v.destino_texto || 'Sin dirección';
+    document.getElementById('oferta-cliente').textContent =
+        (v.cliente || '') + (v.cliente_tel ? ' · ' + v.cliente_tel : '');
+    const partes = [];
+    if (v.distancia_km != null) partes.push(v.distancia_km + ' km');
+    if (v.precio != null) partes.push('$' + v.precio);
+    if (v.notas) partes.push(v.notas);
+    document.getElementById('oferta-dato').textContent = partes.join(' · ');
+}
+
+async function responderOferta(acepta) {
+    const data = await postJson('/api/colaboradores/mi-viaje/responder', { acepta: acepta });
+    if (!data.ok) alert(data.error || 'No se pudo responder.');
+    refrescar();
 }
 
 function comoLlegar() {

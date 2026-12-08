@@ -1299,3 +1299,56 @@ def avanzar_mi_viaje(conn, tercero_id):
                  + extra + " WHERE id = %s", (nuevo, v["id"]))
     conn.commit()
     return True, nuevo
+
+
+def mi_oferta(conn, tercero_id):
+    """Oferta abierta para el colaborador (pendiente asignada), o None."""
+    col = conn.execute("SELECT id FROM colaboradores_entrega WHERE tercero_id = %s",
+                       (tercero_id,)).fetchone()
+    if not col:
+        return None
+    v = conn.execute("""
+        SELECT v.id, v.estado, v.origen_texto, v.destino_texto,
+               v.origen_lat, v.origen_lon, v.destino_lat, v.destino_lon,
+               v.distancia_km, v.precio, v.notas,
+               t.nombre AS cliente, t.telefono AS cliente_tel
+        FROM solicitudes_transporte v
+        INNER JOIN terceros t ON t.id = v.tercero_id
+        WHERE v.conductor_id = %s AND v.estado = 'pendiente'
+        ORDER BY v.id DESC LIMIT 1
+    """, (col["id"],)).fetchone()
+    if not v:
+        return None
+
+    def _f(x):
+        return float(x) if x is not None else None
+
+    return {"id": v["id"], "estado": v["estado"], "origen_texto": v["origen_texto"],
+            "destino_texto": v["destino_texto"], "origen_lat": _f(v["origen_lat"]),
+            "origen_lon": _f(v["origen_lon"]), "destino_lat": _f(v["destino_lat"]),
+            "destino_lon": _f(v["destino_lon"]), "distancia_km": _f(v["distancia_km"]),
+            "precio": _f(v["precio"]), "notas": v["notas"],
+            "cliente": v["cliente"], "cliente_tel": v["cliente_tel"]}
+
+
+def responder_oferta(conn, tercero_id, acepta):
+    """Acepta (aceptada) o rechaza (vuelve a la bolsa) la oferta abierta."""
+    col = conn.execute("SELECT id FROM colaboradores_entrega WHERE tercero_id = %s",
+                       (tercero_id,)).fetchone()
+    if not col:
+        return False, "sin_oferta"
+    v = conn.execute("""
+        SELECT id FROM solicitudes_transporte WHERE conductor_id = %s AND estado = 'pendiente'
+        ORDER BY id DESC LIMIT 1
+    """, (col["id"],)).fetchone()
+    if not v:
+        return False, "sin_oferta"
+    if acepta:
+        conn.execute("UPDATE solicitudes_transporte SET estado = 'aceptada', "
+                     "fecha_asignacion = CURRENT_TIMESTAMP, fecha_actualizacion = CURRENT_TIMESTAMP "
+                     "WHERE id = %s", (v["id"],))
+    else:
+        conn.execute("UPDATE solicitudes_transporte SET conductor_id = NULL, "
+                     "fecha_actualizacion = CURRENT_TIMESTAMP WHERE id = %s", (v["id"],))
+    conn.commit()
+    return True, ("aceptada" if acepta else "rechazada")

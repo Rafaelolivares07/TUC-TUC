@@ -1243,3 +1243,59 @@ def datos_sesion_colaborador(conn, tercero_id):
     datos["libre"] = viaje is None
     datos["solicitud_id"] = viaje["id"] if viaje else None
     return datos
+
+
+def mi_viaje_activo(conn, tercero_id):
+    """Viaje activo del colaborador para /r/pos (destino), o None."""
+    col = conn.execute("SELECT id FROM colaboradores_entrega WHERE tercero_id = %s",
+                       (tercero_id,)).fetchone()
+    if not col:
+        return None
+    v = conn.execute("""
+        SELECT v.id, v.estado, v.origen_texto, v.destino_texto,
+               v.origen_lat, v.origen_lon, v.destino_lat, v.destino_lon,
+               v.distancia_km, v.precio, v.notas,
+               t.nombre AS cliente, t.telefono AS cliente_tel
+        FROM solicitudes_transporte v
+        INNER JOIN terceros t ON t.id = v.tercero_id
+        WHERE v.conductor_id = %s AND v.estado IN ('aceptada', 'recogiendo', 'en_curso')
+        ORDER BY v.fecha_asignacion DESC NULLS LAST, v.id DESC LIMIT 1
+    """, (col["id"],)).fetchone()
+    if not v:
+        return None
+
+    def _f(x):
+        return float(x) if x is not None else None
+
+    return {"id": v["id"], "estado": v["estado"], "origen_texto": v["origen_texto"],
+            "destino_texto": v["destino_texto"], "origen_lat": _f(v["origen_lat"]),
+            "origen_lon": _f(v["origen_lon"]), "destino_lat": _f(v["destino_lat"]),
+            "destino_lon": _f(v["destino_lon"]), "distancia_km": _f(v["distancia_km"]),
+            "precio": _f(v["precio"]), "notas": v["notas"],
+            "cliente": v["cliente"], "cliente_tel": v["cliente_tel"]}
+
+
+_AVANCE_VIAJE = {"aceptada": "recogiendo", "recogiendo": "en_curso", "en_curso": "completada"}
+
+
+def avanzar_mi_viaje(conn, tercero_id):
+    """Sube un paso el viaje activo. (True, nuevo) o (False, 'sin_viaje')."""
+    col = conn.execute("SELECT id FROM colaboradores_entrega WHERE tercero_id = %s",
+                       (tercero_id,)).fetchone()
+    if not col:
+        return False, "sin_viaje"
+    v = conn.execute("""
+        SELECT id, estado FROM solicitudes_transporte WHERE conductor_id = %s
+          AND estado IN ('aceptada', 'recogiendo', 'en_curso')
+        ORDER BY fecha_asignacion DESC NULLS LAST, id DESC LIMIT 1
+    """, (col["id"],)).fetchone()
+    if not v:
+        return False, "sin_viaje"
+    nuevo = _AVANCE_VIAJE.get(v["estado"])
+    if not nuevo:
+        return False, "sin_viaje"
+    extra = ", fecha_completado = CURRENT_TIMESTAMP" if nuevo == "completada" else ""
+    conn.execute("UPDATE solicitudes_transporte SET estado = %s, fecha_actualizacion = CURRENT_TIMESTAMP"
+                 + extra + " WHERE id = %s", (nuevo, v["id"]))
+    conn.commit()
+    return True, nuevo

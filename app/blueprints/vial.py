@@ -435,6 +435,32 @@ def col_yo():
     return jsonify(ok=True, **datos)
 
 
+@bp.get("/api/colaboradores/mi-viaje")
+def col_mi_viaje():
+    """Viaje activo propio (destino) para /r/pos."""
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        tid = _tercero_sesion(conn)
+        if not tid:
+            return jsonify(ok=False, error="No hay sesión activa"), 401
+        viaje = vial_mod.mi_viaje_activo(conn, tid)
+    return jsonify(ok=True, viaje=viaje)
+
+
+@bp.post("/api/colaboradores/mi-viaje/avanzar")
+def col_mi_viaje_avanzar():
+    """Avanza un paso el viaje activo propio."""
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        tid = _tercero_sesion(conn)
+        if not tid:
+            return jsonify(ok=False, error="No hay sesión activa"), 401
+        ok, res = vial_mod.avanzar_mi_viaje(conn, tid)
+    if not ok:
+        return jsonify(ok=False, error="Sin viaje activo"), 404
+    return jsonify(ok=True, nuevo=res)
+
+
 @bp.get("/api/colaboradores/activos")
 def col_activos():
     vial_mod.asegurar_transporte()

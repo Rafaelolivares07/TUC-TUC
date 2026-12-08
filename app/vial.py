@@ -796,8 +796,33 @@ def _crear_tablas_transporte():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_estado ON solicitudes_transporte(estado)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_fecha ON solicitudes_transporte(fecha_solicitud DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_conductor ON solicitudes_transporte(conductor_id)")
+        _migrar_estados_solicitud(conn)
         _asegurar_secuencias_transporte(conn)
         conn.commit()
+
+
+def _migrar_estados_solicitud(conn):
+    """Amplia el CHECK de estado (prod-legacy solo trae 5: sin recogiendo ni
+    cancelada_conductor). Idempotente; no toca nada si hay filas fuera del set."""
+    conn.execute("""
+        DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'solicitudes_transporte'::regclass AND conname = 'solicitudes_transporte_estado_check') THEN
+                ALTER TABLE solicitudes_transporte DROP CONSTRAINT solicitudes_transporte_estado_check;
+            END IF;
+            IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'solicitudes_transporte'::regclass AND conname = 'ck_solicitudes_estado'
+                       AND pg_get_constraintdef(oid) NOT LIKE '%%cancelada_conductor%%') THEN
+                ALTER TABLE solicitudes_transporte DROP CONSTRAINT ck_solicitudes_estado;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'solicitudes_transporte'::regclass AND conname = 'ck_solicitudes_estado')
+               AND NOT EXISTS (SELECT 1 FROM solicitudes_transporte WHERE estado NOT IN
+                   ('pendiente', 'aceptada', 'recogiendo', 'en_curso',
+                    'completada', 'cancelada', 'cancelada_conductor')) THEN
+                ALTER TABLE solicitudes_transporte ADD CONSTRAINT ck_solicitudes_estado CHECK (estado IN
+                    ('pendiente', 'aceptada', 'recogiendo', 'en_curso',
+                     'completada', 'cancelada', 'cancelada_conductor'));
+            END IF;
+        END $$
+    """)
 
 
 def _asegurar_secuencias_transporte(conn):

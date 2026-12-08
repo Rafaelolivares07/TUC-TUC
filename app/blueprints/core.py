@@ -603,9 +603,17 @@ def api_parametro(nombre):
                 """, (nombre,)).fetchone()
                 if not row:
                     return jsonify(ok=False, error="Parametro no encontrado.", valor=None), 404
-                valor = (row["valor_numerico"] if row["tipo"] == "numerico"
-                         else row["valor_texto"] if row["tipo"] == "texto"
-                         else row["valor_booleano"] if row["tipo"] == "booleano" else None)
+                # Deriva PG: valor_numerico es TEXT y valor_texto INTEGER; los textos viven en valor_numerico
+                if row["tipo"] == "numerico":
+                    valor = row["valor_numerico"]
+                elif row["tipo"] == "texto":
+                    valor = row["valor_numerico"]
+                    if valor is None and row["valor_texto"] is not None:
+                        valor = str(row["valor_texto"])  # legado: entero en valor_texto
+                elif row["tipo"] == "booleano":
+                    valor = row["valor_booleano"]
+                else:
+                    valor = None
                 return jsonify(ok=True, valor=valor, tipo=row["tipo"])
             data = request.get_json(silent=True) or {}
             valor = data.get("valor")
@@ -617,13 +625,13 @@ def api_parametro(nombre):
                 if isinstance(valor, bool) or str(valor).lower() in ("true", "false"):
                     tipo, col, val = "booleano", "valor_booleano", str(valor).lower() == "true"
                 elif ":" in str(valor):
-                    tipo, col, val = "texto", "valor_texto", str(valor)
+                    tipo, col, val = "texto", "valor_numerico", str(valor)
                 else:
                     try:
-                        val = float(valor)
+                        val = float(str(valor).replace(",", "."))
                         tipo, col = "numerico", "valor_numerico"
                     except (ValueError, TypeError):
-                        tipo, col, val = "texto", "valor_texto", str(valor)
+                        tipo, col, val = "texto", "valor_numerico", str(valor)
                 conn.execute(f"INSERT INTO parametros_sistema (nombre, tipo, {col}) VALUES (%s, %s, %s)",
                              (nombre, tipo, val))
                 conn.commit()
@@ -634,10 +642,14 @@ def api_parametro(nombre):
                 conn.execute("UPDATE parametros_sistema SET tipo = 'booleano', valor_booleano = %s"
                              " WHERE nombre = %s", (val, nombre))
             elif tipo == "numerico":
+                try:
+                    num = float(str(valor).replace(",", "."))
+                except (ValueError, TypeError):
+                    return jsonify(ok=False, error="Valor numérico inválido.", valor=None), 400
                 conn.execute("UPDATE parametros_sistema SET valor_numerico = %s WHERE nombre = %s",
-                             (float(valor), nombre))
+                             (num, nombre))
             elif tipo == "texto":
-                conn.execute("UPDATE parametros_sistema SET valor_texto = %s WHERE nombre = %s",
+                conn.execute("UPDATE parametros_sistema SET valor_numerico = %s WHERE nombre = %s",
                              (str(valor), nombre))
             else:
                 val = valor if isinstance(valor, bool) else str(valor).lower() == "true"

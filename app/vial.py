@@ -355,7 +355,11 @@ def parametro_transporte(conn, nombre, defecto):
         """, (nombre,)).fetchone()
         if row:
             if row.get("tipo") == "texto":
-                return row["valor_texto"] if row["valor_texto"] is not None else defecto
+                if row["valor_numerico"] is not None:
+                    return row["valor_numerico"]
+                if row["valor_texto"] is not None:
+                    return str(row["valor_texto"])  # legado
+                return defecto
             if row["valor_numerico"] is not None:
                 return float(row["valor_numerico"])
         return defecto

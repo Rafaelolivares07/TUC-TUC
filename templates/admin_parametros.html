@@ -522,12 +522,12 @@
                 </div>
             </div>
 
-            <!-- Sección 4: Repartidores -->
+            <!-- Sección 4: Colaboradores -->
             <div class="accordion-section">
                 <div class="accordion-header" onclick="toggleAccordion(this)">
                     <div>
-                        <h3 class="text-lg font-semibold text-gray-800">🚴 Repartidores</h3>
-                        <p class="text-sm text-gray-500 mt-1">Gestiona repartidores y generación de rutas</p>
+                        <h3 class="text-lg font-semibold text-gray-800">🚴 Colaboradores</h3>
+                        <p class="text-sm text-gray-500 mt-1">Gestiona colaboradores y generación de rutas</p>
                     </div>
                     <svg class="accordion-icon" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <polyline points="9 18 15 12 9 6"></polyline>
@@ -536,9 +536,9 @@
                 <div class="accordion-content">
                     <div class="p-6 bg-white">
 
-                        <!-- Agregar Repartidor -->
+                        <!-- Agregar Colaborador -->
                         <div class="mb-6 p-4 bg-gray-50 rounded-lg">
-                            <h4 class="font-semibold text-gray-800 mb-3">Agregar Nuevo Repartidor</h4>
+                            <h4 class="font-semibold text-gray-800 mb-3">Agregar Nuevo Colaborador</h4>
 
                             <!-- Buscar tercero existente -->
                             <div class="mb-4">
@@ -558,7 +558,7 @@
 
                             <!-- O crear nuevo tercero -->
                             <div class="border-t pt-4 mt-4">
-                                <p class="text-sm text-gray-600 mb-3">O crear nuevo repartidor:</p>
+                                <p class="text-sm text-gray-600 mb-3">O crear nuevo colaborador:</p>
                                 <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                                     <input type="text" id="nuevo-nombre" placeholder="Nombre completo" class="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
                                     <input type="tel" id="nuevo-telefono" placeholder="Teléfono" class="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
@@ -569,9 +569,9 @@
                             </div>
                         </div>
 
-                        <!-- Lista de Repartidores -->
+                        <!-- Lista de Colaboradores -->
                         <div>
-                            <h4 class="font-semibold text-gray-800 mb-3">Repartidores registrados</h4>
+                            <h4 class="font-semibold text-gray-800 mb-3">Colaboradores registrados</h4>
                             <div id="lista-colaboradores" class="space-y-2">
                                 <!-- Se llenará dinámicamente -->
                             </div>
@@ -580,7 +580,7 @@
                         <!-- Info de rutas -->
                         <div class="mt-6 p-4 bg-blue-50 rounded-lg border border-blue-100">
                             <p class="text-sm text-gray-700">
-                                <strong>Generación de rutas:</strong> El sistema optimiza rutas según pedidos disponibles y repartidores activos (logeados).
+                                <strong>Generación de rutas:</strong> El sistema optimiza rutas según pedidos disponibles y colaboradores activos (logeados).
                                 El número de rutas depende del cálculo logístico que cumple con los estándares de tiempo.
                                 Cada ruta incluye paradas de compra en proveedores seguidas de entregas a clientes.
                             </p>
@@ -595,7 +595,7 @@
                                 </button>
                             </div>
                             <div id="lista-activos-detalle" class="space-y-2 mb-4">
-                                <p class="text-sm text-gray-500">Pulsa Actualizar para ver repartidores conectados.</p>
+                                <p class="text-sm text-gray-500">Pulsa Actualizar para ver colaboradores conectados.</p>
                             </div>
                             <div id="mapa-operativo" class="w-full rounded-lg border border-amber-200 mb-4" style="height: 320px;"></div>
                             <div class="border-t border-amber-200 pt-4">
@@ -2026,7 +2026,7 @@
             const container = document.getElementById('lista-colaboradores');
 
             if (colaboradores.length === 0) {
-                container.innerHTML = '<p class="text-center text-gray-500 py-8">No hay repartidores registrados</p>';
+                container.innerHTML = '<p class="text-center text-gray-500 py-8">No hay colaboradores registrados</p>';
                 return;
             }
 
@@ -2128,7 +2128,7 @@
         async function agregarColaborador(terceroId, tieneTel) {
             let telefono = null;
             if (!tieneTel) {
-                telefono = prompt('Este contacto no tiene celular (obligatorio para repartidor). Escríbelo:');
+                telefono = prompt('Este contacto no tiene celular (obligatorio para colaborador). Escríbelo:');
                 if (telefono === null) return;
                 telefono = telefono.trim();
                 if (!telefono) { alert('Sin celular no se puede agregar.'); return; }
@@ -2178,13 +2178,13 @@
                     document.getElementById('nuevo-nombre').value = '';
                     document.getElementById('nuevo-telefono').value = '';
                     cargarColaboradores();
-                    alert('Repartidor creado y agregado correctamente');
+                    alert('Colaborador creado y agregado correctamente');
                 } else {
                     alert('Error: ' + data.error);
                 }
             } catch (error) {
-                console.error('Error creando repartidor:', error);
-                alert('Error al crear repartidor');
+                console.error('Error creando colaborador:', error);
+                alert('Error al crear colaborador');
             }
         }
 
@@ -2242,13 +2242,13 @@
                 }
                 initMapaOperativo();
                 if (!data.activos.length) {
-                    box.innerHTML = '<p class="text-sm text-gray-500">Ningún repartidor conectado en este momento.</p>';
+                    box.innerHTML = '<p class="text-sm text-gray-500">Ningún colaborador conectado en este momento.</p>';
                     pintarMapaOperativo([]);
                     return;
                 }
                 const n = data.activos.length;
                 box.innerHTML = '<p class="text-sm font-semibold text-gray-700 mb-2">' +
-                    (n === 1 ? '1 repartidor conectado' : n + ' repartidores conectados') + '</p>' +
+                    (n === 1 ? '1 colaborador conectado' : n + ' colaboradores conectados') + '</p>' +
                     data.activos.map(a => `
                     <div class="p-2 bg-white border border-gray-200 rounded">
                         <div>

@@ -683,7 +683,7 @@ def eliminar_peaje(conn, pid):
 
 
 # ---------------------------------------------------------------------------
-# Repartidores y solicitudes de transporte (port V1 admin_parametros 2026-12-07).
+# Colaboradores y solicitudes de transporte (port V1 admin_parametros 2026-12-07).
 # V1 JAMAS se toca: solo lectura como contrato (monolito + crear_tablas_*).
 # Deriva prod (sonda 07-dic, tablas existen VACIAS): activo y ultima_actividad
 # son TEXT en real, no boolean/timestamp: se lee/escribe texto.
@@ -847,7 +847,7 @@ def listar_colaboradores(conn):
 
 def agregar_colaborador(conn, tercero_id, telefono=None):
     """Agrega colaborador; si el tercero no tiene celular es obligatorio darlo
-    (doctrina Rafa: repartidor sin celular no existe). No duplica telefonos."""
+    (doctrina Rafa: colaborador sin celular no existe). No duplica telefonos."""
     if not tercero_id:
         raise ValueError("tercero_id requerido")
     t = conn.execute("SELECT id, telefono FROM terceros WHERE id = %s", (tercero_id,)).fetchone()
@@ -1163,8 +1163,8 @@ def _telefono_wa_e164(telefono):
     return None
 
 
-def mensaje_link_repartidor(nombre, link):
-    return ("Hola %s, este es tu acceso de repartidor TucTuc:\n%s\n\n"
+def mensaje_link_colaborador(nombre, link):
+    return ("Hola %s, este es tu acceso de colaborador TucTuc:\n%s\n\n"
             "Ábrelo en tu celular, conéctate y envía tu posición." % (nombre, link))
 
 
@@ -1173,7 +1173,7 @@ def url_whatsapp_link(nombre, telefono, link):
     e164 = _telefono_wa_e164(telefono)
     if not e164:
         return None
-    return "https://wa.me/%s?text=%s" % (e164, urllib.parse.quote(mensaje_link_repartidor(nombre, link)))
+    return "https://wa.me/%s?text=%s" % (e164, urllib.parse.quote(mensaje_link_colaborador(nombre, link)))
 
 
 def enviar_link_telegram(conn, tercero_id, nombre, link):
@@ -1186,7 +1186,7 @@ def enviar_link_telegram(conn, tercero_id, nombre, link):
             return None
         r = requests.post("https://api.telegram.org/bot%s/sendMessage" % cfg["telegram_token"],
                           json={"chat_id": str(terc["telegram_chat_id"]),
-                                "text": mensaje_link_repartidor(nombre, link)},
+                                "text": mensaje_link_colaborador(nombre, link)},
                           timeout=20)
         return r.status_code == 200
     except Exception as e:

@@ -3,13 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
-<title>Soy repartidor - TucTuc</title>
+<title>Soy colaborador - TucTuc</title>
 <script src="/static/js/tailwind.js"></script>
 </head>
 <body class="bg-gray-100 min-h-screen">
 <div class="max-w-md mx-auto p-4">
     <div class="bg-white rounded-xl shadow p-5 mb-4">
-        <h1 class="text-xl font-bold text-gray-800">Soy repartidor TucTuc</h1>
+        <h1 class="text-xl font-bold text-gray-800">Soy colaborador TucTuc</h1>
         <p id="estado-linea" class="text-sm text-gray-500 mt-1">Conectando...</p>
     </div>
 
@@ -29,7 +29,7 @@
     </div>
 
     <div id="panel-no-colab" class="bg-white rounded-xl shadow p-5 mb-4 hidden">
-        <p class="text-gray-700">Hola <span id="nocolab-nombre" class="font-semibold"></span>. Tu cuenta existe pero no estás registrado como repartidor. Habla con el administrador.</p>
+        <p class="text-gray-700">Hola <span id="nocolab-nombre" class="font-semibold"></span>. Tu cuenta existe pero no estás registrado como colaborador. Habla con el administrador.</p>
     </div>
 
     <div id="panel-conexion" class="hidden">
@@ -125,11 +125,13 @@ async function init() {
     }
     pintarConexion(yo);
     mostrar('panel-conexion');
+    cargarViaje();
+    restaurarAuto();
 }
 
 function pintarConexion(yo) {
     document.getElementById('estado-linea').textContent = 'Sesión activa.';
-    document.getElementById('conexion-nombre').textContent = yo.nombre || 'Repartidor';
+    document.getElementById('conexion-nombre').textContent = yo.nombre || 'Colaborador';
     const badge = document.getElementById('conexion-badge');
     if (yo.sesion_abierta) {
         badge.textContent = yo.libre ? 'Conectado · Libre' : 'Conectado · En viaje';
@@ -195,10 +197,11 @@ function pintarDestino(v) {
 
 function comoLlegar() {
     if (!viajeActual) return;
-    const q = (viajeActual.destino_lat != null && viajeActual.destino_lon != null)
-        ? viajeActual.destino_lat + ',' + viajeActual.destino_lon
-        : encodeURIComponent(viajeActual.destino_texto || '');
-    window.open('https://www.google.com/maps/dir/?api=1&destination=' + q, '_blank');
+    if (viajeActual.destino_lat != null && viajeActual.destino_lon != null) {
+        window.open('https://waze.com/ul?ll=' + viajeActual.destino_lat + ',' + viajeActual.destino_lon + '&navigate=yes', '_blank');
+    } else {
+        window.open('https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(viajeActual.destino_texto || ''), '_blank');
+    }
 }
 
 async function avanzarViaje() {
@@ -231,6 +234,7 @@ async function conectar() {
 
 async function desconectar() {
     if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('auto-pos').checked = false; }
+    try { localStorage.setItem('tuctuc_auto_pos', '0'); } catch (e) {}
     await postJson('/api/colaboradores/cerrar-sesion', {});
     refrescar();
 }
@@ -264,12 +268,25 @@ async function enviarPosicion() {
 }
 
 function cambiarAuto() {
-    if (document.getElementById('auto-pos').checked) {
+    const on = document.getElementById('auto-pos').checked;
+    try { localStorage.setItem('tuctuc_auto_pos', on ? '1' : '0'); } catch (e) {}
+    if (on) {
         enviarPosicion();
+        if (autoTimer) clearInterval(autoTimer);
         autoTimer = setInterval(enviarPosicion, 120000);
     } else if (autoTimer) {
         clearInterval(autoTimer);
         autoTimer = null;
+    }
+}
+
+function restaurarAuto() {
+    let on = false;
+    try { on = localStorage.getItem('tuctuc_auto_pos') === '1'; } catch (e) {}
+    document.getElementById('auto-pos').checked = on;
+    if (on && !autoTimer) {
+        enviarPosicion();
+        autoTimer = setInterval(enviarPosicion, 120000);
     }
 }
 

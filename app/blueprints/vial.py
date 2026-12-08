@@ -174,7 +174,7 @@ def vial_geocode():
 
 
 # ---------------------------------------------------------------------------
-# Repartidores y solicitudes (port V1 acordeon admin_parametros 2026-12-07).
+# Colaboradores y solicitudes (port V1 acordeon admin_parametros 2026-12-07).
 # ---------------------------------------------------------------------------
 
 def _tercero_sesion(conn):
@@ -230,9 +230,9 @@ def rep_crear_agregar():
             return jsonify(ok=False, error="Ese celular ya es colaborador"), 409
         return jsonify(ok=False, error=str(e)), 400
     if reconocido:
-        return jsonify(ok=True, message="Celular reconocido y agregado como repartidor",
+        return jsonify(ok=True, message="Celular reconocido y agregado como colaborador",
                        tercero_id=tid, reconocido=True)
-    return jsonify(ok=True, message="Repartidor creado y agregado correctamente",
+    return jsonify(ok=True, message="Colaborador creado y agregado correctamente",
                    tercero_id=tid, reconocido=False)
 
 
@@ -354,15 +354,15 @@ def rep_simular_sesion(cid):
 
 
 @bp.get("/r/pos")
-def repartidor_pos():
-    """Pagina movil del repartidor: PIN o link, conexión y posición."""
+def colaborador_pos():
+    """Pagina movil del colaborador: PIN o link, conexión y posición."""
     resp = make_response(render_template("repartidor_pos.html"))
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
 @bp.get("/r/repartidor/<token>")
-def repartidor_acceso_token(token):
+def colaborador_acceso_token(token):
     """Link personal: reconoce al colaborador y abre /r/pos con sesion."""
     vial_mod.asegurar_transporte()
     with get_db_connection() as conn:

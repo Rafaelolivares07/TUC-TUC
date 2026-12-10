@@ -2234,8 +2234,13 @@
         async function cargarActivosDetalle() {
             const box = document.getElementById('lista-activos-detalle');
             try {
-                const res = await fetch('/api/colaboradores/activos?detalle=1');
+                const [res, resSol] = await Promise.all([
+                    fetch('/api/colaboradores/activos?detalle=1'),
+                    fetch('/api/admin/solicitudes/mapa')
+                ]);
                 const data = await res.json();
+                const dataSol = await resSol.json().catch(() => ({ ok: false }));
+                const solicitudes = (dataSol.ok && dataSol.solicitudes) || [];
                 if (!data.ok) {
                     box.innerHTML = '<p class="text-sm text-red-600">Error: ' + data.error + '</p>';
                     return;
@@ -2243,7 +2248,7 @@
                 initMapaOperativo();
                 if (!data.activos.length) {
                     box.innerHTML = '<p class="text-sm text-gray-500">Ningún colaborador conectado en este momento.</p>';
-                    pintarMapaOperativo([]);
+                    pintarMapaOperativo([], solicitudes);
                     return;
                 }
                 const n = data.activos.length;
@@ -2259,7 +2264,7 @@
                         <div class="text-xs text-gray-500 mt-1">pos: ${a.lat ?? '--'}, ${a.lon ?? '--'} · act: ${a.ultima_actividad}</div>
                     </div>
                 `).join('');
-                pintarMapaOperativo(data.activos);
+                pintarMapaOperativo(data.activos, solicitudes);
             } catch (error) {
                 console.error('Error cargando activos:', error);
                 box.innerHTML = '<p class="text-sm text-red-600">Error cargando activos.</p>';
@@ -2269,6 +2274,8 @@
         let mapaOperativo = null;
         let capaOperativo = null;
         let marcadorSedeOperativo = null;
+        let sedePunto = null;
+        let puntosMapa = [];
 
         function iconoOperativo(color) {
             return L.icon({
@@ -2306,12 +2313,14 @@
                 if (isNaN(lat) || isNaN(lon)) return;
                 marcadorSedeOperativo = L.marker([lat, lon], { icon: iconoOperativo('red') });
                 marcadorSedeOperativo.addTo(capaOperativo).bindPopup('<strong>🏠 Sede Tuc-Tuc</strong>');
+                sedePunto = [lat, lon];
+                encuadrarMapa();
             } catch (error) {
                 console.error('Error pintando sede:', error);
             }
         }
 
-        function pintarMapaOperativo(activos) {
+        function pintarMapaOperativo(activos, solicitudes) {
             if (!mapaOperativo || !capaOperativo) return;
             capaOperativo.clearLayers();
             if (marcadorSedeOperativo) marcadorSedeOperativo.addTo(capaOperativo);
@@ -2326,7 +2335,40 @@
                     '<br><span style="color:#6b7280">act: ' + a.ultima_actividad + '</span>');
                 puntos.push([lat, lon]);
             });
-            if (puntos.length) mapaOperativo.fitBounds(puntos, { padding: [40, 40] });
+            (solicitudes || []).forEach(s => {
+                const oLat = parseFloat(s.origen_lat);
+                const oLon = parseFloat(s.origen_lon);
+                const dLat = parseFloat(s.destino_lat);
+                const dLon = parseFloat(s.destino_lon);
+                const titulo = '<strong>#' + s.id + ' ' + (s.estado || '') + '</strong><br>' +
+                    (s.origen || '') + ' → ' + (s.destino || '') + '<br>' +
+                    '<span style="color:#6b7280">' + (s.cliente || '') +
+                    (s.conductor ? ' · lleva: ' + s.conductor : ' · sin asignar') + '</span>';
+                if (!isNaN(oLat) && !isNaN(oLon)) {
+                    L.marker([oLat, oLon], { icon: iconoOperativo('violet') }).addTo(capaOperativo)
+                        .bindPopup('🟣 Recoger<br>' + titulo);
+                    puntos.push([oLat, oLon]);
+                }
+                if (!isNaN(dLat) && !isNaN(dLon)) {
+                    L.marker([dLat, dLon], { icon: iconoOperativo('blue') }).addTo(capaOperativo)
+                        .bindPopup('🔵 Entregar<br>' + titulo);
+                    puntos.push([dLat, dLon]);
+                }
+            });
+            puntosMapa = puntos;
+            encuadrarMapa();
+        }
+
+        function encuadrarMapa() {
+            if (!mapaOperativo) return;
+            const pts = puntosMapa.slice();
+            if (sedePunto) pts.push(sedePunto);
+            if (!pts.length) return;
+            if (pts.length === 1) {
+                mapaOperativo.setView(pts[0], 15);
+            } else {
+                mapaOperativo.fitBounds(pts, { padding: [40, 40] });
+            }
         }
 
         function simColaboradorId() {

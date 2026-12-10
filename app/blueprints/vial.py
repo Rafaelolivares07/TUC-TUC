@@ -511,6 +511,15 @@ def col_activos():
     return jsonify(ok=True, colaboradores_activos=n)
 
 
+@bp.get("/api/admin/solicitudes/mapa")
+@admin_required
+def admin_solicitudes_mapa():
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        sols = vial_mod.listar_solicitudes_mapa(conn)
+    return jsonify(ok=True, solicitudes=sols)
+
+
 @bp.post("/api/solicitar-servicio")
 def solicitar_servicio():
     data = request.get_json(silent=True) or {}

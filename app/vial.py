@@ -1058,6 +1058,31 @@ def listar_activos_detalle(conn):
              "solicitud_id": r["viaje_id"]} for r in filas]
 
 
+ESTADOS_SOLICITUD_MAPA = ('pendiente', 'aceptada', 'recogiendo', 'en_curso')
+
+
+def listar_solicitudes_mapa(conn):
+    """Solicitudes no finales con coordenadas para el mapa operativo."""
+    filas = conn.execute("""
+        SELECT s.id, s.estado, s.origen_texto, s.destino_texto,
+               s.origen_lat, s.origen_lon, s.destino_lat, s.destino_lon,
+               tc.nombre AS cliente, td.nombre AS conductor
+        FROM solicitudes_transporte s
+        LEFT JOIN terceros tc ON tc.id = s.tercero_id
+        LEFT JOIN colaboradores_entrega ce ON ce.id = s.conductor_id
+        LEFT JOIN terceros td ON td.id = ce.tercero_id
+        WHERE s.estado = ANY(%s)
+          AND s.origen_lat IS NOT NULL AND s.origen_lon IS NOT NULL
+          AND s.destino_lat IS NOT NULL AND s.destino_lon IS NOT NULL
+        ORDER BY s.id
+    """, (list(ESTADOS_SOLICITUD_MAPA),)).fetchall()
+    return [{"id": r["id"], "estado": r["estado"],
+             "origen": r["origen_texto"], "destino": r["destino_texto"],
+             "origen_lat": float(r["origen_lat"]), "origen_lon": float(r["origen_lon"]),
+             "destino_lat": float(r["destino_lat"]), "destino_lon": float(r["destino_lon"]),
+             "cliente": r["cliente"], "conductor": r["conductor"]} for r in filas]
+
+
 def validar_solapamiento_pasajero(conn, tercero_id, fecha_programada_str, tiempo_estimado_minutos):
     """Port V1 verbatim: inmediato exige cero viajes activos; programado exige
     cero solapes (margen 5 min). Retorna (puede, mensaje_error|None)."""

@@ -48,7 +48,7 @@
 
     <div id="panel-conexion" class="hidden">
         <div id="panel-gps-error" class="bg-white rounded-xl shadow p-5 mb-4 hidden">
-            <p class="text-sm text-gray-800 font-semibold mb-1">No estoy enviando tu posición</p>
+            <p id="gps-error-titulo" class="text-sm text-gray-800 font-semibold mb-1">No estoy enviando tu posición</p>
             <p id="gps-error-detalle" class="text-sm text-gray-500"></p>
             <button onclick="enviarPosicion()" class="w-full bg-amber-500 text-white rounded-xl py-3 font-bold hover:bg-amber-600 active:scale-95 transition mt-3">
                 Reintentar
@@ -338,6 +338,7 @@ async function conectar() {
 
 async function desconectar() {
     if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+    soltarVigilia();
     await postJson('/api/colaboradores/cerrar-sesion', {});
     refrescar();
 }
@@ -360,7 +361,8 @@ const GPS_AYUDA = {
     3: 'El GPS tardó mucho. Muévete al aire libre y reintenta.'
 };
 
-function mostrarGpsError(detalle) {
+function mostrarGpsError(detalle, titulo) {
+    document.getElementById('gps-error-titulo').textContent = titulo || 'No estoy enviando tu posición';
     document.getElementById('gps-error-detalle').textContent = detalle;
     document.getElementById('panel-gps-error').classList.remove('hidden');
 }
@@ -390,10 +392,42 @@ async function enviarPosicion() {
 
 function aplicarAuto() {
     if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
-    if (!conectadoActual) return;
+    if (!conectadoActual) { soltarVigilia(); return; }
     enviarPosicion();
     autoTimer = setInterval(enviarPosicion, 30000);
+    pedirVigilia();
 }
+
+let ocultoDesde = null;
+let vigilia = null;
+
+async function pedirVigilia() {
+    try {
+        if ('wakeLock' in navigator && conectadoActual && !document.hidden) {
+            if (vigilia) { try { await vigilia.release(); } catch (e) {} }
+            vigilia = await navigator.wakeLock.request('screen');
+        }
+    } catch (e) { vigilia = null; }
+}
+
+async function soltarVigilia() {
+    if (vigilia) { try { await vigilia.release(); } catch (e) {} vigilia = null; }
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+        ocultoDesde = Date.now();
+        return;
+    }
+    if (!conectadoActual) { ocultoDesde = null; return; }
+    pedirVigilia();
+    enviarPosicion();
+    if (ocultoDesde && (Date.now() - ocultoDesde) >= 60000) {
+        const mins = Math.round((Date.now() - ocultoDesde) / 60000);
+        mostrarGpsError('Estuviste fuera ' + mins + ' min y en ese rato no envié tu posición. Ya estoy enviando de nuevo.', 'Volviste a la puerta');
+    }
+    ocultoDesde = null;
+});
 
 init();
 </script>

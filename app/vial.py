@@ -1024,8 +1024,11 @@ def cerrar_sesion_colaborador(conn, tercero_id):
     return True
 
 
+VENTANA_ACTIVOS_MIN = 15
+
+
 def contar_colaboradores_activos(conn):
-    corte = (datetime.now(BOGOTA) - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+    corte = (datetime.now(BOGOTA) - timedelta(minutes=VENTANA_ACTIVOS_MIN)).strftime("%Y-%m-%d %H:%M:%S")
     row = conn.execute("SELECT COUNT(*) AS total FROM sesiones_colaboradores WHERE estado = 'activo' AND logout_timestamp IS NULL AND ultima_actividad > %s",
                        (corte,)).fetchone()
     return int(row["total"])
@@ -1034,7 +1037,7 @@ def contar_colaboradores_activos(conn):
 def listar_activos_detalle(conn):
     """Activos con posicion y disposicion para el motor de oferta: libre =
     sin viaje en curso asignado (conductor_id + estado activo de viaje)."""
-    corte = (datetime.now(BOGOTA) - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+    corte = (datetime.now(BOGOTA) - timedelta(minutes=VENTANA_ACTIVOS_MIN)).strftime("%Y-%m-%d %H:%M:%S")
     filas = conn.execute("""
         SELECT s.colaborador_id, c.tercero_id, t.nombre, t.telefono,
                s.ultima_actividad, s.ultima_lat, s.ultima_lon,

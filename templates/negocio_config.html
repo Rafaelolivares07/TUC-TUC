@@ -116,6 +116,14 @@
     <label class="text-xs font-bold text-gray-500 uppercase">Tarifa fija de domicilio</label>
     <input id="domicilio-tarifa" type="number" min="0" step="100" placeholder="Ej: 5000"
            class="w-full border border-gray-200 rounded-xl p-3 text-sm mb-3 focus:outline-none focus:border-indigo-400">
+    <label class="flex items-center gap-3 p-3 rounded-xl border border-gray-100 hover:border-indigo-200 hover:bg-indigo-50 cursor-pointer transition mt-1 mb-3">
+      <input type="checkbox" id="domicilio-propio"
+             class="w-5 h-5 accent-indigo-600 rounded">
+      <div>
+        <div class="font-semibold text-gray-800 text-sm">Mis domicilios los hago yo</div>
+        <div class="text-xs text-gray-400">Apagado: Tuc-Tuc puede cubrirlos con sus repartidores.</div>
+      </div>
+    </label>
     <label class="text-xs font-bold text-gray-500 uppercase">Si esta fuera o sin ubicacion</label>
     <select id="domicilio-modo-fuera"
             class="w-full border border-gray-200 rounded-xl p-3 text-sm focus:outline-none focus:border-indigo-400">
@@ -376,6 +384,8 @@ async function cargar() {
 
     const domModoInp = document.getElementById('domicilio-modo-fuera');
     if (domModoInp) domModoInp.value = d.config.domicilio_modo_fuera || 'por_confirmar';
+    const domPropioInp = document.getElementById('domicilio-propio');
+    if (domPropioInp) domPropioInp.checked = d.config.domicilio_propio === true;
 
     const cambioModoInp = document.getElementById('cambio-efectivo-modo');
     if (cambioModoInp) cambioModoInp.value = d.config.cambio_efectivo_modo || 'N';
@@ -691,6 +701,7 @@ async function toggleMetodo(codigo, nuevoEstado) {
         domicilio_tarifa: Number(document.getElementById('domicilio-tarifa')?.value || 0),
         domicilio_modo_fuera: document.getElementById('domicilio-modo-fuera')?.value || 'por_confirmar',
         domicilio_zona: domicilioZonaActual,
+        domicilio_propio: document.getElementById('domicilio-propio')?.checked ?? false,
         cambio_efectivo_modo: document.getElementById('cambio-efectivo-modo')?.value || 'N',
         mensaje_sin_pedidos: document.getElementById('mensaje-sin-pedidos')?.value ?? '',
         facturacion_copias: Number(document.getElementById('facturacion-copias')?.value || 1),
@@ -782,6 +793,7 @@ async function guardar(silencioso = false) {
       domicilio_tarifa: Number(document.getElementById('domicilio-tarifa')?.value || 0),
       domicilio_modo_fuera: document.getElementById('domicilio-modo-fuera')?.value || 'por_confirmar',
       domicilio_zona: domicilioZonaActual,
+      domicilio_propio: document.getElementById('domicilio-propio')?.checked ?? false,
       cambio_efectivo_modo: document.getElementById('cambio-efectivo-modo')?.value || 'N',
       mensaje_sin_pedidos: document.getElementById('mensaje-sin-pedidos')?.value ?? '',
       facturacion_copias: Number(document.getElementById('facturacion-copias')?.value || 1),

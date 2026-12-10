@@ -1612,6 +1612,37 @@
                 </div>
             </div>
 
+            <!-- Sección 14: Negocios -->
+            <div class="accordion-section">
+                <div class="accordion-header" onclick="toggleAccordion(this)">
+                    <div>
+                        <h3 class="text-lg font-semibold text-gray-800">🏬 Negocios</h3>
+                        <p class="text-sm text-gray-500 mt-1">Interruptor maestro: solo esto muestra u oculta sus ofertas</p>
+                    </div>
+                    <svg class="accordion-icon" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="9 18 15 12 9 6"></polyline>
+                    </svg>
+                </div>
+                <div class="accordion-content">
+                    <div class="p-6 bg-white">
+                        <div class="flex items-center justify-between mb-3">
+                            <h4 class="font-semibold text-gray-800">Negocios registrados</h4>
+                            <button onclick="cargarNegocios()" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition font-medium">
+                                Actualizar
+                            </button>
+                        </div>
+                        <div id="lista-negocios" class="space-y-2">
+                            <p class="text-sm text-gray-500">Pulsa Actualizar para ver los negocios.</p>
+                        </div>
+                        <div class="mt-6 p-4 bg-blue-50 rounded-lg border border-blue-100">
+                            <p class="text-sm text-gray-700">
+                                <strong>Doctrina:</strong> solo el interruptor maestro muestra u oculta las ofertas.
+                                Recoger, domicilio y domicilio propio solo se ven aquí; se cambian en la Config de cada negocio.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -2574,6 +2605,7 @@
             cargarParametrosPrecios();
             cargarParametrosRevisionCotizaciones();
             cargarColaboradores();
+            cargarNegocios();
             cargarAdminsChat();
             cargarParametrosTransporte();
             inicializarEventosTransporte();
@@ -2586,6 +2618,78 @@
             document.getElementById('frecuencia_alerta_cotizaciones').addEventListener('change', toggleDiasPeriodico);
         });
 
+        // ==================== NEGOCIOS (sección 14) ====================
+        function escNegocio(s) {
+            return String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+        }
+
+        async function cargarNegocios() {
+            try {
+                const res = await fetch('/api/admin/negocios');
+                const data = await res.json();
+                if (data.ok && data.negocios) {
+                    renderizarNegocios(data.negocios);
+                } else {
+                    alert('Error: ' + (data.error || 'no se pudo cargar'));
+                }
+            } catch (error) {
+                console.error('Error cargando negocios:', error);
+            }
+        }
+
+        function badgeNegocio(on, txtOn, txtOff) {
+            return on
+                ? `<span class="ml-2 text-xs bg-green-100 text-green-700 px-2 py-1 rounded">${txtOn}</span>`
+                : `<span class="ml-2 text-xs bg-gray-100 text-gray-500 px-2 py-1 rounded">${txtOff}</span>`;
+        }
+
+        function renderizarNegocios(negocios) {
+            const container = document.getElementById('lista-negocios');
+            if (!negocios.length) {
+                container.innerHTML = '<p class="text-center text-gray-500 py-8">No hay negocios registrados</p>';
+                return;
+            }
+            container.innerHTML = negocios.map(n => {
+                const propio = n.domicilio_propio
+                    ? '<span class="ml-2 text-xs bg-amber-100 text-amber-700 px-2 py-1 rounded">Domicilio propio</span>'
+                    : '<span class="ml-2 text-xs bg-gray-100 text-gray-500 px-2 py-1 rounded">Domicilio Tuc-Tuc</span>';
+                return `
+                <div class="festivo-item">
+                    <div>
+                        <span class="font-semibold text-gray-800">${escNegocio(n.nombre)}</span>
+                        <span class="text-gray-600 ml-3">- ${escNegocio(n.tipo)} · ${escNegocio(n.estado || '')}</span>
+                        ${badgeNegocio(n.activo, 'Habilitado', 'Deshabilitado')}
+                        ${badgeNegocio(n.recoger, 'Recoger', 'Recoger off')}
+                        ${badgeNegocio(n.domicilio, 'Domicilio', 'Domicilio off')}
+                        ${propio}
+                    </div>
+                    <div class="flex gap-2">
+                        <button onclick="toggleNegocio(${n.tercero_id}, ${n.activo})" class="text-blue-600 hover:text-blue-800 hover:bg-blue-50 px-3 py-1 rounded transition font-medium">
+                            ${n.activo ? 'Deshabilitar' : 'Habilitar'}
+                        </button>
+                        <a href="/admin/negocio/${n.tercero_id}/config" target="_blank" class="text-purple-600 hover:text-purple-800 hover:bg-purple-50 px-3 py-1 rounded transition font-medium">
+                            Config
+                        </a>
+                    </div>
+                </div>
+            `;}).join('');
+        }
+
+        async function toggleNegocio(terceroId, activoActual) {
+            try {
+                const res = await fetch(`/api/admin/negocios/${terceroId}/toggle`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ activo: !activoActual })
+                });
+                const data = await res.json();
+                if (!data.ok) { alert('Error: ' + data.error); return; }
+                cargarNegocios();
+            } catch (error) {
+                console.error('Error cambiando estado:', error);
+                alert('Error cambiando estado');
+            }
+        }
         // ==================== SERVICIOS DE TRANSPORTE ====================
 
         const parametrosTransporteIds = [

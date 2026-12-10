@@ -365,6 +365,10 @@ def init_config_negocio(conn):
     conn.execute("ALTER TABLE config_negocio ADD COLUMN IF NOT EXISTS permitir_inventario_negativo BOOLEAN DEFAULT TRUE")
     conn.execute("ALTER TABLE config_negocio ADD COLUMN IF NOT EXISTS textos_entrega JSONB DEFAULT '{}'")
     conn.execute("ALTER TABLE config_negocio ADD COLUMN IF NOT EXISTS costo_hora_mod NUMERIC(12,2) DEFAULT 0")
+    conn.execute("ALTER TABLE config_negocio ADD COLUMN IF NOT EXISTS domicilio_propio BOOLEAN")
+    # Backfill una sola via: tarifa>0 era domicilio de ellos; resto queda a cargo nuestro. Solo toca NULL.
+    conn.execute("UPDATE config_negocio SET domicilio_propio=TRUE WHERE domicilio_propio IS NULL AND COALESCE(domicilio_tarifa,0) > 0")
+    conn.execute("UPDATE config_negocio SET domicilio_propio=FALSE WHERE domicilio_propio IS NULL")
     conn.execute("ALTER TABLE centros_utilidad ADD COLUMN IF NOT EXISTS imprimir_tipo_entrega BOOLEAN DEFAULT TRUE")
 
     # Garantizar que el catálogo de métodos de pago esté completo en prod
@@ -427,7 +431,8 @@ def _get_config(conn, tercero_id):
                   COALESCE(facturacion_copias, 1) AS facturacion_copias,
                   COALESCE(mostrar_productos_precio_cero, TRUE) AS mostrar_productos_precio_cero,
                   COALESCE(permitir_inventario_negativo, TRUE) AS permitir_inventario_negativo,
-                  COALESCE(textos_entrega, '{}'::jsonb) AS textos_entrega
+                  COALESCE(textos_entrega, '{}'::jsonb) AS textos_entrega,
+                  COALESCE(domicilio_propio, FALSE) AS domicilio_propio
            FROM config_negocio WHERE tercero_id=%s""",
         (tercero_id,)
     ).fetchone()
@@ -476,6 +481,7 @@ def _get_config(conn, tercero_id):
             'permitir_inventario_negativo': bool(row['permitir_inventario_negativo'] if row['permitir_inventario_negativo'] is not None else True),
             'textos_entrega': raw_textos,
             'centros_utilidad': centros_list,
+            'domicilio_propio': bool(row['domicilio_propio']),
         }
     # Migrar datos existentes de metodos_pago_tienda si los hay
     try:
@@ -497,6 +503,7 @@ def _get_config(conn, tercero_id):
                 'mapa_region': None,
                 'cambio_efectivo_modo': 'N',
                 'mensaje_sin_pedidos': 'Aún no has pedido nada',
+                'domicilio_propio': False,
             }
     except Exception:
         pass
@@ -505,7 +512,8 @@ def _get_config(conn, tercero_id):
         'aviso_pedido': None, 'metodos_info': {}, 'domicilio_tarifa': 0,
         'domicilio_modo_fuera': 'por_confirmar', 'domicilio_zona': [],
         'mapa_region': None, 'cambio_efectivo_modo': 'N',
-        'mensaje_sin_pedidos': 'Aún no has pedido nada'
+        'mensaje_sin_pedidos': 'Aún no has pedido nada',
+        'domicilio_propio': False
     }
 
 
@@ -787,6 +795,7 @@ def api_config_save(tercero_id):
     metodos_pago = data.get('metodos_pago', ['efectivo'])
     aviso_pedido = (data.get('aviso_pedido') or '').strip() or None
     domicilio_tarifa = float(data.get('domicilio_tarifa') or 0)
+    domicilio_propio = bool(data.get('domicilio_propio', False))
     domicilio_modo_fuera = (data.get('domicilio_modo_fuera') or 'por_confirmar').strip()
     if domicilio_modo_fuera not in ('por_confirmar', 'rechazar'):
         domicilio_modo_fuera = 'por_confirmar'
@@ -810,17 +819,18 @@ def api_config_save(tercero_id):
         conn.execute("""
             INSERT INTO config_negocio (
                 tercero_id, modalidades, metodos_pago, aviso_pedido,
-                domicilio_tarifa, domicilio_modo_fuera, domicilio_zona,
+                domicilio_tarifa, domicilio_propio, domicilio_modo_fuera, domicilio_zona,
                 cambio_efectivo_modo, mensaje_sin_pedidos,
                 facturacion_copias, mostrar_productos_precio_cero,
                 permitir_inventario_negativo, updated_at
             )
-            VALUES (%s, %s::jsonb, %s::jsonb, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, NOW())
+            VALUES (%s, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, NOW())
             ON CONFLICT (tercero_id) DO UPDATE SET
                 modalidades  = EXCLUDED.modalidades,
                 metodos_pago = EXCLUDED.metodos_pago,
                 aviso_pedido = EXCLUDED.aviso_pedido,
                 domicilio_tarifa = EXCLUDED.domicilio_tarifa,
+                domicilio_propio = EXCLUDED.domicilio_propio,
                 domicilio_modo_fuera = EXCLUDED.domicilio_modo_fuera,
                 domicilio_zona = EXCLUDED.domicilio_zona,
                 cambio_efectivo_modo = EXCLUDED.cambio_efectivo_modo,
@@ -831,7 +841,7 @@ def api_config_save(tercero_id):
                 updated_at   = NOW()
         """, (
             tercero_id, json.dumps(modalidades), json.dumps(metodos_pago), aviso_pedido,
-            domicilio_tarifa, domicilio_modo_fuera, json.dumps(domicilio_zona),
+            domicilio_tarifa, domicilio_propio, domicilio_modo_fuera, json.dumps(domicilio_zona),
             cambio_efectivo_modo, mensaje_sin_pedidos,
             facturacion_copias, mostrar_productos_precio_cero,
             permitir_inventario_negativo

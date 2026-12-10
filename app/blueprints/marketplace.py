@@ -52,12 +52,17 @@ _PRODUCTOS_PUBLICOS = """
        AND p.disponible IS TRUE AND p.precio > 0 AND COALESCE(p.es_adicion, FALSE) = FALSE
        AND NOT EXISTS (SELECT 1 FROM negocios n WHERE n.tercero_id = p.negocio_id AND n.activo IS FALSE)
 """
-_RESTAURANTES_PUBLICOS = f"""
+_TIENDAS_PUBLICAS = """
+      FROM tiendas t
+     WHERE t.activo IS TRUE AND (t.fecha_vence IS NULL OR t.fecha_vence >= CURRENT_DATE)
+       AND NOT EXISTS (SELECT 1 FROM negocios n WHERE n.tercero_id = t.tercero_id AND n.activo IS FALSE)
+"""
+# Doctrina Rafa 2026-12-10: lo unico que muestra u oculta ofertas es el
+# master del negocio (negocios.activo). Tarifa/logistica NO apagan display.
+_RESTAURANTES_PUBLICOS = """
       FROM restaurantes r
      WHERE r.activo IS TRUE AND COALESCE(r.es_ejemplo, FALSE) = FALSE
        AND NOT EXISTS (SELECT 1 FROM negocios n WHERE n.tercero_id = r.tercero_id AND n.activo IS FALSE)
-       AND ((SELECT valor_booleano FROM parametros_sistema WHERE nombre='{comercial.PARAM_LOGISTICA}') IS NOT DISTINCT FROM 'true'
-            OR EXISTS (SELECT 1 FROM config_negocio cn WHERE cn.tercero_id = r.tercero_id AND COALESCE(cn.domicilio_tarifa, 0) > 0))
 """
 _FOTO_PRODUCTO = """
     COALESCE(NULLIF(btrim(p.imagen), ''), (
@@ -86,7 +91,7 @@ _AMBITO_PRODUCTO = f"CASE WHEN p.medicamento_id IS NOT NULL THEN 'medicamentos' 
 _AMBITO_CARTA = f"CASE WHEN {TIPO_OFERTA_SQL} = 'servicio' THEN 'servicios' ELSE 'restaurantes' END"
 
 
-_PLATOS_PUBLICOS = f"""
+_PLATOS_PUBLICOS = """
       FROM productos p
       JOIN restaurantes r ON r.tercero_id = p.negocio_id
      WHERE r.activo IS TRUE AND COALESCE(r.es_ejemplo, FALSE) = FALSE
@@ -95,8 +100,6 @@ _PLATOS_PUBLICOS = f"""
        AND (r.tipo_restaurante = 'carta' OR lower(btrim(COALESCE(p.categoria, '')))
             NOT IN ('sopa', 'proteina', 'proteína', 'principio'))
        AND NOT EXISTS (SELECT 1 FROM negocios n WHERE n.tercero_id = p.negocio_id AND n.activo IS FALSE)
-       AND ((SELECT valor_booleano FROM parametros_sistema WHERE nombre='{comercial.PARAM_LOGISTICA}') IS NOT DISTINCT FROM 'true'
-            OR EXISTS (SELECT 1 FROM config_negocio cn WHERE cn.tercero_id = r.tercero_id AND COALESCE(cn.domicilio_tarifa, 0) > 0))
 """
 _FICHA_CAMPANA = f"""
     SELECT 'productos' AS tipo, p.id, p.negocio_id, p.nombre, p.categoria, t.nombre AS negocio, t.slug,
@@ -324,8 +327,7 @@ WITH clin AS (
      GROUP BY tuctuc_canon(tuctuc_sing(categoria))
     UNION ALL
     SELECT 'tiendas', t.id, t.nombre, 'Tienda', t.nombre, t.slug, NULL, 'productos', 2, NULL AS descripcion, NULL AS clinico
-      FROM tiendas t
-     WHERE t.activo IS TRUE AND (t.fecha_vence IS NULL OR t.fecha_vence >= CURRENT_DATE)
+      {_TIENDAS_PUBLICAS}
     UNION ALL
     SELECT 'restaurantes', r.id, r.nombre, 'Restaurante', r.nombre, r.slug, NULL, 'restaurantes', 2, NULL AS descripcion, NULL AS clinico
       {_RESTAURANTES_PUBLICOS}
@@ -2004,6 +2006,59 @@ def _ganas_promotor(precio, comision_pct, parte_pct):
         return ""
     return _precio_visible(ganas)
 
+
+@bp.get("/api/admin/negocios")
+def api_negocios_list():
+    if _moderador_marketplace() is None:
+        return jsonify(ok=False, error="sin_permiso"), 403
+    from .negocios import init_config_negocio
+    with get_db_connection() as conn:
+        init_config_negocio(conn)
+        filas = conn.execute("""
+            SELECT n.tercero_id, n.tipo, n.nombre, n.activo, n.estado,
+                   cn.modalidades, cn.domicilio_tarifa,
+                   COALESCE(cn.domicilio_propio, FALSE) AS domicilio_propio
+              FROM negocios n
+              LEFT JOIN config_negocio cn ON cn.tercero_id = n.tercero_id
+             ORDER BY n.nombre, n.tercero_id
+        """).fetchall()
+    out = []
+    for f in filas:
+        mods = f["modalidades"]
+        if isinstance(mods, str):
+            try:
+                mods = json.loads(mods)
+            except ValueError:
+                mods = []
+        mods = mods or ["domicilio", "recoger"]
+        out.append({
+            "tercero_id": f["tercero_id"], "tipo": f["tipo"],
+            "nombre": f["nombre"], "activo": bool(f["activo"]),
+            "estado": f["estado"],
+            "recoger": "recoger" in mods,
+            "domicilio": "domicilio" in mods,
+            "domicilio_propio": bool(f["domicilio_propio"]),
+            "tarifa": float(f["domicilio_tarifa"] or 0),
+        })
+    return jsonify(ok=True, negocios=out)
+
+
+@bp.post("/api/admin/negocios/<int:tercero_id>/toggle")
+def api_negocios_toggle(tercero_id):
+    if _moderador_marketplace() is None:
+        return jsonify(ok=False, error="sin_permiso"), 403
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("activo"), bool):
+        return jsonify(ok=False, error="activo_invalido"), 400
+    with get_db_connection() as conn:
+        cur = conn.execute(
+            "UPDATE negocios SET activo=%s WHERE tercero_id=%s",
+            (data["activo"], tercero_id))
+        if cur.rowcount == 0:
+            conn.rollback()
+            return jsonify(ok=False, error="negocio_no_encontrado"), 404
+        conn.commit()
+    return jsonify(ok=True, activo=data["activo"])
 
 @bp.post("/api/catalogo/promotor")
 def registrar_promotor():

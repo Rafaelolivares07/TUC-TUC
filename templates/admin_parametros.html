@@ -544,16 +544,19 @@
                             <div class="mb-4">
                                 <label class="block text-sm font-medium text-gray-700 mb-2">Buscar tercero existente</label>
                                 <div class="flex gap-2">
-                                    <input
-                                        type="text"
-                                        id="buscar-tercero"
-                                        placeholder="Nombre o teléfono..."
-                                        class="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                                    <div class="relative flex-1">
+                                        <input
+                                            type="text"
+                                            id="buscar-tercero"
+                                            placeholder="Nombre o teléfono..."
+                                            autocomplete="off"
+                                            class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                                        <div id="resultados-busqueda" class="absolute z-30 left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-64 overflow-auto hidden"></div>
+                                    </div>
                                     <button onclick="buscarTercero()" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition font-medium">
                                         Buscar
                                     </button>
                                 </div>
-                                <div id="resultados-busqueda" class="mt-2"></div>
                             </div>
 
                             <!-- O crear nuevo tercero -->
@@ -2095,35 +2098,89 @@
             }
         }
 
+        let buscarTerceroTimer = null;
+        let buscarTerceroItems = [];
+        let buscarTerceroSel = -1;
+
+        function escTercero(s) {
+            return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function cerrarDropdownTercero() {
+            document.getElementById('resultados-busqueda').classList.add('hidden');
+            buscarTerceroSel = -1;
+        }
+
+        function pintarDropdownTercero() {
+            const box = document.getElementById('resultados-busqueda');
+            if (!buscarTerceroItems.length) {
+                box.innerHTML = '<p class="text-sm text-gray-500 px-3 py-2">Sin coincidencias</p>';
+            } else {
+                box.innerHTML = buscarTerceroItems.map((t, i) => `
+                    <div data-i="${i}" class="px-3 py-2 flex justify-between items-center cursor-pointer hover:bg-blue-50 ${i === buscarTerceroSel ? 'bg-blue-50' : ''}">
+                        <span class="text-sm">${escTercero(t.nombre)} - ${escTercero(t.telefono || 'Sin teléfono')}</span>
+                        <button data-add="${i}" class="text-xs bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700">
+                            Agregar
+                        </button>
+                    </div>
+                `).join('');
+            }
+            box.classList.remove('hidden');
+        }
+
         async function buscarTercero() {
             const query = document.getElementById('buscar-tercero').value.trim();
-            if (!query) {
-                alert('Ingresa un nombre o teléfono para buscar');
-                return;
-            }
-
+            if (query.length < 2) { cerrarDropdownTercero(); return; }
             try {
                 const res = await fetch(`/api/terceros/buscar?q=${encodeURIComponent(query)}`);
                 const data = await res.json();
-
-                const container = document.getElementById('resultados-busqueda');
-                if (data.ok && data.terceros.length > 0) {
-                    container.innerHTML = data.terceros.map(t => `
-                        <div class="p-2 bg-white border border-gray-200 rounded mt-1 flex justify-between items-center">
-                            <span class="text-sm">${t.nombre} - ${t.telefono || 'Sin teléfono'}</span>
-                            <button onclick="agregarColaborador(${t.id}, ${t.telefono ? 'true' : 'false'})" class="text-xs bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700">
-                                Agregar
-                            </button>
-                        </div>
-                    `).join('');
-                } else {
-                    container.innerHTML = '<p class="text-sm text-gray-500 mt-1">No se encontraron resultados</p>';
-                }
+                if (document.getElementById('buscar-tercero').value.trim() !== query) return;
+                buscarTerceroItems = (data.ok && data.terceros) ? data.terceros.slice(0, 8) : [];
+                buscarTerceroSel = -1;
+                pintarDropdownTercero();
             } catch (error) {
                 console.error('Error buscando tercero:', error);
-                alert('Error al buscar tercero');
             }
         }
+
+        document.getElementById('buscar-tercero').addEventListener('input', () => {
+            if (buscarTerceroTimer) clearTimeout(buscarTerceroTimer);
+            buscarTerceroTimer = setTimeout(() => buscarTercero(), 280);
+        });
+
+        document.getElementById('buscar-tercero').addEventListener('keydown', (e) => {
+            const box = document.getElementById('resultados-busqueda');
+            if (box.classList.contains('hidden')) return;
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const n = buscarTerceroItems.length;
+                if (!n) return;
+                buscarTerceroSel = e.key === 'ArrowDown'
+                    ? (buscarTerceroSel + 1) % n
+                    : (buscarTerceroSel - 1 + n) % n;
+                pintarDropdownTercero();
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                const t = buscarTerceroItems[buscarTerceroSel];
+                if (t) agregarColaborador(t.id, !!t.telefono);
+            } else if (e.key === 'Escape') {
+                cerrarDropdownTercero();
+            }
+        });
+
+        document.getElementById('resultados-busqueda').addEventListener('mousedown', (e) => {
+            const btn = e.target.closest('[data-add]');
+            const fila = e.target.closest('[data-i]');
+            if (btn || fila) {
+                e.preventDefault();
+                const t = buscarTerceroItems[+(btn ? btn.dataset.add : fila.dataset.i)];
+                if (t) agregarColaborador(t.id, !!t.telefono);
+            }
+        });
+
+        document.getElementById('buscar-tercero').addEventListener('blur', () => {
+            setTimeout(cerrarDropdownTercero, 150);
+        });
 
         async function agregarColaborador(terceroId, tieneTel) {
             let telefono = null;
@@ -2144,6 +2201,7 @@
 
                 if (data.ok) {
                     document.getElementById('buscar-tercero').value = '';
+                    cerrarDropdownTercero();
                     document.getElementById('resultados-busqueda').innerHTML = '';
                     cargarColaboradores();
                     alert('Colaborador agregado correctamente');

@@ -112,10 +112,7 @@
             <button onclick="enviarPosicion()" class="w-full bg-blue-600 text-white rounded-xl py-3 font-bold hover:bg-blue-700 active:scale-95 transition mb-3">
                 Enviar mi posición ahora
             </button>
-            <label id="auto-pos-fila" class="flex items-center gap-2 text-sm text-gray-700">
-                <input type="checkbox" id="auto-pos" onchange="cambiarAuto()" class="w-5 h-5">
-                Enviar sola cada 2 minutos
-            </label>
+            <p class="text-sm text-gray-500">Envío automático cada 30 segundos.</p>
             <p id="pos-estado" class="text-sm text-gray-500 mt-3"></p>
         </div>
     </div>
@@ -211,7 +208,7 @@ function pintarConexion(yo) {
     document.getElementById('btn-desconectar').classList.toggle('opacity-40', noSale);
     document.getElementById('aviso-viaje').classList.toggle('hidden', !enViaje);
     document.getElementById('panel-conexion-btns').classList.toggle('hidden', enViaje);
-    document.getElementById('panel-posicion').classList.toggle('hidden', conectadoActual);
+    document.getElementById('panel-posicion').classList.toggle('hidden', !conectadoActual);
     aplicarAuto();
 }
 
@@ -342,8 +339,7 @@ async function conectar() {
 }
 
 async function desconectar() {
-    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('auto-pos').checked = false; }
-    try { localStorage.setItem('tuctuc_auto_pos', '0'); } catch (e) {}
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
     await postJson('/api/colaboradores/cerrar-sesion', {});
     refrescar();
 }
@@ -376,38 +372,11 @@ async function enviarPosicion() {
     }
 }
 
-function cambiarAuto() {
-    const on = document.getElementById('auto-pos').checked;
-    try { localStorage.setItem('tuctuc_auto_pos', on ? '1' : '0'); } catch (e) {}
-    if (on) {
-        enviarPosicion();
-        if (autoTimer) clearInterval(autoTimer);
-        autoTimer = setInterval(enviarPosicion, 120000);
-    } else if (autoTimer) {
-        clearInterval(autoTimer);
-        autoTimer = null;
-    }
-}
-
 function aplicarAuto() {
-    const fila = document.getElementById('auto-pos-fila');
-    const cb = document.getElementById('auto-pos');
-    if (conectadoActual) {
-        fila.classList.add('hidden');
-        if (!autoTimer) {
-            enviarPosicion();
-            autoTimer = setInterval(enviarPosicion, 120000);
-        }
-        return;
-    }
-    fila.classList.remove('hidden');
-    let on = false;
-    try { on = localStorage.getItem('tuctuc_auto_pos') === '1'; } catch (e) {}
-    cb.checked = on;
-    if (on && !autoTimer) {
-        enviarPosicion();
-        autoTimer = setInterval(enviarPosicion, 120000);
-    }
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+    if (!conectadoActual) return;
+    enviarPosicion();
+    autoTimer = setInterval(enviarPosicion, 30000);
 }
 
 init();

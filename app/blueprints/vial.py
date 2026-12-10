@@ -286,6 +286,8 @@ def col_heartbeat():
             vivo = vial_mod.heartbeat_colaborador(conn, tid, data.get("lat"), data.get("lon"))
         except ValueError as e:
             return jsonify(ok=False, error=str(e)), 400
+        if vivo == "desconectado":
+            return jsonify(ok=False, error="Desconectado: pulsa Conectarme"), 409
         if not vivo:
             return jsonify(ok=False, error="Usuario no es colaborador activo"), 403
     return jsonify(ok=True, message="Heartbeat registrado")
@@ -328,6 +330,8 @@ def rep_simular_heartbeat(cid):
             vivo = vial_mod.heartbeat_colaborador(conn, col["tercero_id"], data.get("lat"), data.get("lon"))
         except ValueError as e:
             return jsonify(ok=False, error=str(e)), 400
+        if vivo == "desconectado":
+            return jsonify(ok=False, error="Desconectado: simula la conexión primero"), 409
         if not vivo:
             return jsonify(ok=False, error="Colaborador inactivo"), 403
     return jsonify(ok=True, message="Heartbeat simulado")

@@ -996,11 +996,9 @@ def heartbeat_colaborador(conn, tercero_id, lat=None, lon=None):
         cur = conn.execute("UPDATE sesiones_colaboradores SET ultima_actividad = %s, ultima_lat = %s, ultima_lon = %s WHERE colaborador_id = %s AND estado = 'activo' AND logout_timestamp IS NULL",
                            (sello, lat, lon, col["id"]))
     if cur.rowcount == 0:
-        # Sin sesión abierta: la posicion ES presencia -> se abre sola (mejora V2).
-        conn.execute("UPDATE sesiones_colaboradores SET logout_timestamp = NOW(), estado = 'inactivo' WHERE colaborador_id = %s AND logout_timestamp IS NULL",
-                     (col["id"],))
-        conn.execute("INSERT INTO sesiones_colaboradores (colaborador_id, ultima_actividad, ultima_lat, ultima_lon, estado) VALUES (%s, %s, %s, %s, 'activo')",
-                     (col["id"], sello, lat, lon))
+        # Doctrina 10-12 (orden Rafa): sin conexion abierta no se registra;
+        # posicion no conecta, solo Conectarme abre sesion.
+        return "desconectado"
     conn.commit()
     return True
 

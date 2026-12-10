@@ -392,7 +392,7 @@ def rep_link(cid):
         token = vial_mod.asegurar_token_colaborador(conn, cid)
     if not token:
         return jsonify(ok=False, error="Colaborador no encontrado"), 404
-    return jsonify(ok=True, link="%sr/repartidor/%s" % (request.host_url, token))
+    return jsonify(ok=True, link=vial_mod.link_acceso_colaborador(token))
 
 
 @bp.post("/api/admin/colaboradores/<int:cid>/enviar-link")
@@ -412,7 +412,7 @@ def rep_enviar_link(cid):
         if not col:
             return jsonify(ok=False, error="Colaborador no encontrado"), 404
         token = vial_mod.asegurar_token_colaborador(conn, cid)
-        link = "%sr/repartidor/%s" % (request.host_url, token)
+        link = vial_mod.link_acceso_colaborador(token)
         if canal == "whatsapp":
             url = vial_mod.url_whatsapp_link(col["nombre"], col["telefono"], link)
             if not url:

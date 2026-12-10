@@ -1212,9 +1212,16 @@ def _telefono_wa_e164(telefono):
     return None
 
 
+URL_EQUIPO = "https://equipo.tuc-tuc.co/"
+
+
+def link_acceso_colaborador(token):
+    return "%sr/repartidor/%s" % (URL_EQUIPO, token)
+
+
 def mensaje_link_colaborador(nombre, link):
     return ("Hola %s, este es tu acceso de colaborador TucTuc:\n%s\n\n"
-            "Ábrelo en tu celular, conéctate y envía tu posición." % (nombre, link))
+            "Ábrelo en tu celular, conéctate y bienvenido al equipo!" % (nombre, link))
 
 
 def url_whatsapp_link(nombre, telefono, link):

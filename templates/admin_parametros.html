@@ -655,55 +655,46 @@
                         <div class="mb-6 p-4 bg-blue-50 rounded-lg border border-blue-100">
                             <h4 class="font-semibold text-gray-800 mb-3">TARIFAS TRANSPORTE</h4>
 
+                            <div class="grid grid-cols-4 gap-2 mb-1 text-sm font-semibold text-gray-600">
+                                <div></div>
+                                <div class="text-right">Transporte</div>
+                                <div class="text-right">Express</div>
+                                <div class="text-right">Reparto</div>
+                            </div>
                             <div class="space-y-2 mb-3">
-                                <div class="flex items-center justify-between">
-                                    <label class="text-sm font-medium text-gray-700">Tarifa base</label>
-                                    <div class="flex items-center gap-1">
-                                        <span class="text-gray-600 text-sm">$</span>
-                                        <input type="number" id="transporte_tarifa_base" class="px-3 py-1.5 border border-gray-300 rounded-lg w-28 text-right text-sm" value="5000">
-                                    </div>
+                                <div class="grid grid-cols-4 gap-2 items-center">
+                                    <label class="text-sm font-medium text-gray-700">Base $</label>
+                                    <input type="number" id="transporte_tarifa_base" class="px-2 py-1.5 border border-gray-300 rounded-lg w-full text-right text-sm" value="5000">
+                                    <input type="number" id="mercancia_base_express" class="px-2 py-1.5 border border-amber-300 rounded-lg w-full text-right text-sm" value="3500">
+                                    <input type="number" id="mercancia_base_reparto" class="px-2 py-1.5 border border-amber-300 rounded-lg w-full text-right text-sm" value="2000">
                                 </div>
-                                <div class="flex items-center justify-between">
-                                    <label class="text-sm font-medium text-gray-700">Tiempo espera/recogida</label>
-                                    <div class="flex items-center gap-1">
-                                        <input type="number" id="transporte_tiempo_espera_recogida" class="px-3 py-1.5 border border-gray-300 rounded-lg w-20 text-right text-sm" value="8">
-                                        <span class="text-gray-600 text-sm">min</span>
-                                    </div>
+                                <div class="grid grid-cols-4 gap-2 items-center">
+                                    <label class="text-sm font-medium text-gray-700">Espera/cargue min</label>
+                                    <input type="number" id="transporte_tiempo_espera_recogida" class="px-2 py-1.5 border border-gray-300 rounded-lg w-full text-right text-sm" value="8">
+                                    <div class="col-span-2"><input type="number" id="mercancia_tiempo_cargue" class="px-2 py-1.5 border border-amber-300 rounded-lg w-full text-right text-sm" value="10"></div>
                                 </div>
-                                <div class="flex items-center justify-between">
-                                    <label class="text-sm font-medium text-gray-700">Distancia promedio por viaje</label>
-                                    <div class="flex items-center gap-1">
-                                        <input type="number" id="transporte_km_promedio_viaje" class="px-3 py-1.5 border border-gray-300 rounded-lg w-20 text-right text-sm" value="10" step="0.1">
-                                        <span class="text-gray-600 text-sm">km</span>
-                                    </div>
+                                <div class="grid grid-cols-4 gap-2 items-center">
+                                    <label class="text-sm font-medium text-gray-700">Km promedio</label>
+                                    <input type="number" id="transporte_km_promedio_viaje" class="px-2 py-1.5 border border-gray-300 rounded-lg w-full text-right text-sm" value="10" step="0.1">
+                                    <div class="col-span-2"><input type="number" id="mercancia_km_promedio" class="px-2 py-1.5 border border-amber-300 rounded-lg w-full text-right text-sm" value="8" step="0.1"></div>
                                 </div>
-                                <div class="flex items-center justify-between">
-                                    <label class="text-sm font-medium text-gray-700">Redondeo tarifa</label>
-                                    <div class="flex items-center gap-1">
-                                        <span class="text-gray-600 text-sm">$</span>
-                                        <input type="number" id="transporte_redondeo_tarifa" class="px-3 py-1.5 border border-gray-300 rounded-lg w-24 text-right text-sm" value="500">
-                                    </div>
+                                <div class="grid grid-cols-4 gap-2 items-center">
+                                    <label class="text-sm font-medium text-gray-700">Redondeo $</label>
+                                    <div class="col-span-3"><input type="number" id="transporte_redondeo_tarifa" class="px-2 py-1.5 border border-gray-300 rounded-lg w-full text-right text-sm" value="500"></div>
                                 </div>
-                                <div class="flex items-center justify-between">
-                                    <label class="text-sm font-medium text-blue-800">💰 Comisión TUC TUC</label>
-                                    <div class="flex items-center gap-1">
-                                        <input type="number" id="transporte_comision_plataforma" class="px-3 py-1.5 border border-blue-300 rounded-lg w-20 text-right text-sm" value="5" min="0" max="100" step="0.5">
-                                        <span class="text-blue-600 text-sm">%</span>
-                                    </div>
+                                <div class="grid grid-cols-4 gap-2 items-center">
+                                    <label class="text-sm font-medium text-blue-800">💰 Comisión %</label>
+                                    <input type="number" id="transporte_comision_plataforma" class="px-2 py-1.5 border border-blue-300 rounded-lg w-full text-right text-sm" value="5" min="0" max="100" step="0.5">
+                                    <div class="col-span-2"><input type="number" id="mercancia_comision" class="px-2 py-1.5 border border-amber-300 rounded-lg w-full text-right text-sm" value="10" min="0" max="100" step="0.5"></div>
                                 </div>
-                                <div class="flex items-center justify-between">
-                                    <label class="text-sm font-medium text-gray-700">Distancia de prueba</label>
-                                    <div class="flex items-center gap-1">
-                                        <input type="number" id="simulador_distancia" class="px-3 py-1.5 border border-gray-300 rounded-lg w-20 text-right text-sm" value="5" step="0.1">
-                                        <span class="text-gray-600 text-sm">km</span>
-                                    </div>
+                                <div class="grid grid-cols-4 gap-2 items-center">
+                                    <label class="text-sm font-medium text-gray-700">Dist. prueba km</label>
+                                    <div class="col-span-3"><input type="number" id="simulador_distancia" class="px-2 py-1.5 border border-gray-300 rounded-lg w-full text-right text-sm" value="5" step="0.1"></div>
                                 </div>
-                                <div class="flex items-center justify-between">
-                                    <label class="text-sm font-medium text-gray-700">Ingreso objetivo por hora</label>
-                                    <div class="flex items-center gap-1">
-                                        <span class="text-gray-600 text-sm">$</span>
-                                        <input type="number" id="transporte_ingreso_hora_objetivo" class="px-3 py-1.5 border border-gray-300 rounded-lg w-28 text-right text-sm" value="30000">
-                                    </div>
+                                <div class="grid grid-cols-4 gap-2 items-center">
+                                    <label class="text-sm font-medium text-gray-700">Ingreso/hora $</label>
+                                    <input type="number" id="transporte_ingreso_hora_objetivo" class="px-2 py-1.5 border border-gray-300 rounded-lg w-full text-right text-sm" value="30000">
+                                    <div class="col-span-2"><input type="number" id="mercancia_ingreso_hora" class="px-2 py-1.5 border border-amber-300 rounded-lg w-full text-right text-sm" value="25000"></div>
                                 </div>
                             </div>
 
@@ -722,6 +713,12 @@
                                         <span class="text-gray-600 text-sm">km/h</span>
                                     </div>
                                 </div>
+                            </div>
+
+                            <div class="flex gap-2 mb-3" id="tabs-modalidad">
+                                <button data-mod="transporte" class="px-3 py-1.5 rounded-lg text-sm font-medium bg-blue-600 text-white">Transporte</button>
+                                <button data-mod="express" class="px-3 py-1.5 rounded-lg text-sm font-medium bg-gray-200 text-gray-700">Express</button>
+                                <button data-mod="reparto" class="px-3 py-1.5 rounded-lg text-sm font-medium bg-gray-200 text-gray-700">Reparto</button>
                             </div>
 
                             <!-- CÁLCULOS POR HORA (derivados) -->
@@ -772,7 +769,7 @@
                                             <td id="calc_comision_hora_valle" class="text-right font-medium text-blue-600">-$ 1,725</td>
                                         </tr>
                                         <tr class="border-t">
-                                            <td class="py-0.5 font-semibold text-gray-800">Neto conductor/hora</td>
+                                            <td class="py-0.5 font-semibold text-gray-800"><span id="calc_neto_quien">Neto conductor</span>/hora</td>
                                             <td id="calc_neto_hora_pico" class="text-right font-bold text-red-700">$ 29,450</td>
                                             <td id="calc_neto_hora_valle" class="text-right font-bold text-green-700">$ 32,775</td>
                                         </tr>
@@ -816,7 +813,7 @@
                                             <span id="sim_pico_comision" class="font-medium text-blue-600">-$ 1,000</span>
                                         </div>
                                         <div class="flex justify-between text-sm">
-                                            <span class="font-semibold">Neto conductor:</span>
+                                            <span class="font-semibold" id="sim_pico_neto_quien">Neto conductor:</span>
                                             <span id="sim_pico_neto" class="font-bold text-red-700">$ 19,000</span>
                                         </div>
                                         <hr class="my-1 border-red-200">
@@ -863,7 +860,7 @@
                                             <span id="sim_valle_comision" class="font-medium text-blue-600">-$ 700</span>
                                         </div>
                                         <div class="flex justify-between text-sm">
-                                            <span class="font-semibold">Neto conductor:</span>
+                                            <span class="font-semibold" id="sim_valle_neto_quien">Neto conductor:</span>
                                             <span id="sim_valle_neto" class="font-bold text-green-700">$ 13,300</span>
                                         </div>
                                         <hr class="my-1 border-green-200">
@@ -2600,6 +2597,12 @@
             'transporte_km_promedio_viaje',
             'transporte_redondeo_tarifa',
             'transporte_comision_plataforma',
+            'mercancia_base_express',
+            'mercancia_base_reparto',
+            'mercancia_tiempo_cargue',
+            'mercancia_km_promedio',
+            'mercancia_comision',
+            'mercancia_ingreso_hora',
             'transporte_pico_lv_am_inicio',
             'transporte_pico_lv_am_fin',
             'transporte_pico_lv_pm_inicio',
@@ -2671,12 +2674,26 @@
             }
         }
 
+        let modalidadTarifa = 'transporte';
+
+        function valsTarifa() {
+            const mod = modalidadTarifa;
+            const fb = (t, m) => mod === 'transporte' ? t : m;
+            const val = (id, f) => parseFloat(document.getElementById(id).value) || f;
+            const baseId = mod === 'express' ? 'mercancia_base_express'
+                : mod === 'reparto' ? 'mercancia_base_reparto' : 'transporte_tarifa_base';
+            return {
+                B: val(baseId, mod === 'transporte' ? 5000 : mod === 'express' ? 3500 : 2000),
+                D: val(fb('transporte_km_promedio_viaje', 'mercancia_km_promedio'), fb(10, 8)),
+                E: val(fb('transporte_tiempo_espera_recogida', 'mercancia_tiempo_cargue'), fb(8, 10)),
+                C: val(fb('transporte_comision_plataforma', 'mercancia_comision'), fb(5, 10)),
+                I: val(fb('transporte_ingreso_hora_objetivo', 'mercancia_ingreso_hora'), fb(30000, 25000)),
+                quien: mod === 'transporte' ? 'conductor' : 'colaborador'
+            };
+        }
+
         function calcularTarifasTransporte() {
-            const B = parseFloat(document.getElementById('transporte_tarifa_base').value) || 5000;
-            const D = parseFloat(document.getElementById('transporte_km_promedio_viaje').value) || 10;
-            const E = parseFloat(document.getElementById('transporte_tiempo_espera_recogida').value) || 8;
-            const C = parseFloat(document.getElementById('transporte_comision_plataforma').value) || 5;
-            const I = parseFloat(document.getElementById('transporte_ingreso_hora_objetivo').value) || 30000;
+            const { B, D, E, C, I, quien } = valsTarifa();
             const Vp = parseFloat(document.getElementById('transporte_velocidad_pico').value) || 10;
             const Vv = parseFloat(document.getElementById('transporte_velocidad_valle').value) || 17;
 
@@ -2731,17 +2748,15 @@
 
             document.getElementById('calc_neto_hora_pico').textContent = fmt(netoHoraPico);
             document.getElementById('calc_neto_hora_valle').textContent = fmt(netoHoraValle);
+            document.getElementById('calc_neto_quien').textContent = 'Neto ' + quien;
         }
 
         function actualizarSimulador() {
             const km = parseFloat(document.getElementById('simulador_distancia').value) || 5;
-            const B = parseFloat(document.getElementById('transporte_tarifa_base').value) || 5000;
-            const I = parseFloat(document.getElementById('transporte_ingreso_hora_objetivo').value) || 30000;
+            const { B, E, C, I, quien } = valsTarifa();
             const Vp = parseFloat(document.getElementById('transporte_velocidad_pico').value) || 10;
             const Vv = parseFloat(document.getElementById('transporte_velocidad_valle').value) || 17;
-            const E = parseFloat(document.getElementById('transporte_tiempo_espera_recogida').value) || 8;
             const redondeo = parseFloat(document.getElementById('transporte_redondeo_tarifa').value) || 500;
-            const C = parseFloat(document.getElementById('transporte_comision_plataforma').value) || 5;
 
             // Tarifas por km (del modelo)
             const tarifaKmPico = I / Vp;
@@ -2783,6 +2798,8 @@
             document.getElementById('sim_pico_comision_label').textContent = 'Comisión ' + C + '%:';
             document.getElementById('sim_pico_comision').textContent = '-' + fmt(comisionPico);
             document.getElementById('sim_pico_neto').textContent = fmt(netoPico);
+            document.getElementById('sim_pico_neto_quien').textContent = 'Neto ' + quien + ':';
+            document.getElementById('sim_valle_neto_quien').textContent = 'Neto ' + quien + ':';
 
             const iconoPico = ingresoPorHoraPico >= I ? '✅' : '❌';
             const colorPico = ingresoPorHoraPico >= I ? 'text-green-600' : 'text-red-600';
@@ -2807,6 +2824,18 @@
             document.getElementById('sim_valle_ingreso_hora').className = 'font-bold ' + colorValle;
             document.getElementById('sim_valle_vs_objetivo').textContent = '(vs ' + fmt(I) + ' obj)';
         }
+
+        document.querySelectorAll('#tabs-modalidad button').forEach(btn => {
+            btn.addEventListener('click', () => {
+                modalidadTarifa = btn.dataset.mod;
+                document.querySelectorAll('#tabs-modalidad button').forEach(b => {
+                    b.className = 'px-3 py-1.5 rounded-lg text-sm font-medium ' +
+                        (b === btn ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-700');
+                });
+                calcularTarifasTransporte();
+                actualizarSimulador();
+            });
+        });
 
         // ==================== PICO Y PLACA ====================
 

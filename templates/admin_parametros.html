@@ -2312,16 +2312,22 @@
                 const n = data.activos.length;
                 box.innerHTML = '<p class="text-sm font-semibold text-gray-700 mb-2">' +
                     (n === 1 ? '1 colaborador conectado' : n + ' colaboradores conectados') + '</p>' +
-                    data.activos.map(a => `
+                    data.activos.map(a => {
+                        const dig = String(a.telefono || '').replace(/\D/g, '');
+                        const wa = dig.length === 10 ? '57' + dig : (dig.length === 12 && dig.startsWith('57') ? dig : '');
+                        const tel = wa ? `<a class="text-blue-600 underline" target="_blank" href="https://wa.me/${wa}">${a.telefono}</a>` : (a.telefono || '');
+                        const badge = a.libre ? '<span class="ml-2 text-xs bg-green-100 text-green-700 px-2 py-1 rounded">Libre</span>' : '<span class="ml-2 text-xs bg-orange-100 text-orange-700 px-2 py-1 rounded">En viaje #' + a.solicitud_id + '</span>';
+                        const gps = (a.lat == null || a.lon == null) ? '<span class="ml-2 text-xs bg-red-100 text-red-700 px-2 py-1 rounded">sin GPS</span>' : '';
+                        return `
                     <div class="p-2 bg-white border border-gray-200 rounded">
                         <div>
                             <span class="font-semibold text-gray-800">#${a.colaborador_id} ${a.nombre}</span>
-                            <span class="text-gray-600 ml-2 text-sm">${a.telefono || ''}</span>
-                            ${a.libre ? '<span class="ml-2 text-xs bg-green-100 text-green-700 px-2 py-1 rounded">Libre</span>' : '<span class="ml-2 text-xs bg-orange-100 text-orange-700 px-2 py-1 rounded">En viaje #' + a.solicitud_id + '</span>'}
+                            <span class="text-gray-600 ml-2 text-sm">${tel}</span>
+                            ${badge}${gps}
                         </div>
                         <div class="text-xs text-gray-500 mt-1">pos: ${a.lat ?? '--'}, ${a.lon ?? '--'} · act: ${a.ultima_actividad}</div>
-                    </div>
-                `).join('');
+                    </div>`;
+                    }).join('');
                 pintarMapaOperativo(data.activos, solicitudes);
             } catch (error) {
                 console.error('Error cargando activos:', error);

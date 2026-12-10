@@ -273,6 +273,12 @@ def create_app():
                 return resp
             return
 
+        if host_limpio == 'equipo.tuc-tuc.co':
+            from flask import redirect
+            if request.path == '/':
+                return redirect('/r/pos')
+            return
+
         from .dominios_negocio import resolver_negocio_por_host
 
         negocio_host = resolver_negocio_por_host(request.host)

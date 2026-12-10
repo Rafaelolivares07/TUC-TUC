@@ -47,6 +47,13 @@
     </div>
 
     <div id="panel-conexion" class="hidden">
+        <div id="panel-gps-error" class="bg-white rounded-xl shadow p-5 mb-4 hidden">
+            <p class="text-sm text-gray-800 font-semibold mb-1">No estoy enviando tu posición</p>
+            <p id="gps-error-detalle" class="text-sm text-gray-500"></p>
+            <button onclick="enviarPosicion()" class="w-full bg-amber-500 text-white rounded-xl py-3 font-bold hover:bg-amber-600 active:scale-95 transition mt-3">
+                Reintentar
+            </button>
+        </div>
         <div id="panel-conexion-btns" class="bg-white rounded-xl shadow p-5 mb-4">
             <div class="grid grid-cols-2 gap-3">
                 <button id="btn-conectar" onclick="conectar()" class="bg-green-600 text-white rounded-xl py-3 font-bold hover:bg-green-700 active:scale-95 transition">
@@ -106,14 +113,6 @@
                     </button>
                 </div>
             </div>
-        </div>
-        <div id="panel-posicion" class="bg-white rounded-xl shadow p-5 mb-4">
-            <h2 class="font-semibold text-gray-800 mb-3">Mi posición</h2>
-            <button onclick="enviarPosicion()" class="w-full bg-blue-600 text-white rounded-xl py-3 font-bold hover:bg-blue-700 active:scale-95 transition mb-3">
-                Enviar mi posición ahora
-            </button>
-            <p class="text-sm text-gray-500">Envío automático cada 30 segundos.</p>
-            <p id="pos-estado" class="text-sm text-gray-500 mt-3"></p>
         </div>
     </div>
 </div>
@@ -208,7 +207,6 @@ function pintarConexion(yo) {
     document.getElementById('btn-desconectar').classList.toggle('opacity-40', noSale);
     document.getElementById('aviso-viaje').classList.toggle('hidden', !enViaje);
     document.getElementById('panel-conexion-btns').classList.toggle('hidden', enViaje);
-    document.getElementById('panel-posicion').classList.toggle('hidden', !conectadoActual);
     aplicarAuto();
 }
 
@@ -346,29 +344,47 @@ async function desconectar() {
 
 function leerGps() {
     return new Promise((resolve, reject) => {
-        if (!navigator.geolocation) { reject(new Error('Sin GPS')); return; }
+        if (!navigator.geolocation) { reject({ codigo: 'sin-gps' }); return; }
         navigator.geolocation.getCurrentPosition(
             p => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
-            () => reject(new Error('Permiso de ubicación negado')),
+            e => reject({ codigo: e && e.code }),
             { enableHighAccuracy: true, timeout: 15000 }
         );
     });
 }
 
+const GPS_AYUDA = {
+    'sin-gps': 'Tu celular no tiene GPS. Entra desde un celular con ubicación.',
+    1: 'Dale permiso de ubicación al navegador y reintenta.',
+    2: 'No logro leerte el GPS. Activa la ubicación y sal al aire libre.',
+    3: 'El GPS tardó mucho. Muévete al aire libre y reintenta.'
+};
+
+function mostrarGpsError(detalle) {
+    document.getElementById('gps-error-detalle').textContent = detalle;
+    document.getElementById('panel-gps-error').classList.remove('hidden');
+}
+
+function ocultarGpsError() {
+    document.getElementById('panel-gps-error').classList.add('hidden');
+}
+
 async function enviarPosicion() {
-    const est = document.getElementById('pos-estado');
-    est.textContent = 'Leyendo GPS...';
     try {
         const pos = await leerGps();
         const data = await postJson('/api/colaboradores/heartbeat', pos);
         if (data.ok) {
-            est.textContent = 'Enviada ' + new Date().toLocaleTimeString() + ' (' + pos.lat.toFixed(5) + ', ' + pos.lon.toFixed(5) + ')';
+            ocultarGpsError();
             refrescar();
         } else {
-            est.textContent = 'Error: ' + (data.error || 'no se pudo');
+            mostrarGpsError(data.error || 'No se pudo enviar.');
         }
     } catch (e) {
-        est.textContent = 'Error: ' + e.message + '. Activa el GPS y dale permiso al navegador.';
+        if (e && e.codigo !== undefined) {
+            mostrarGpsError(GPS_AYUDA[e.codigo] || GPS_AYUDA[2]);
+        } else {
+            mostrarGpsError('Sin conexión. Revisa tus datos y reintenta.');
+        }
     }
 }
 

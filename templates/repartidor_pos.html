@@ -509,9 +509,21 @@ async function activarAvisos() {
             if (vieja) { try { await vieja.unsubscribe(); } catch (e0) {} }
         } catch (e0) {}
         let sub = null;
-        try {
-            sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKey });
-        } catch (e) {
+        let e = null;
+        for (let intento = 0; intento < 3 && !sub; intento++) {
+            try {
+                let usar = reg;
+                try {
+                    const fresca = await navigator.serviceWorker.getRegistration('/sw.js');
+                    if (fresca && fresca.active && fresca.pushManager) usar = fresca;
+                } catch (e0) {}
+                sub = await usar.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKey });
+            } catch (err) {
+                e = err;
+                if (intento < 2) await new Promise(res => setTimeout(res, 800));
+            }
+        }
+        if (!sub) {
             const esIPhone = /iPhone|iPad|iPod/.test(navigator.userAgent || '');
             const crudo = (e && (e.message || e.name)) ? ' (' + (e.message || e.name) + ')' : '';
             const sinServicio = /push service error/i.test(e && (e.message || '') ? e.message : '');

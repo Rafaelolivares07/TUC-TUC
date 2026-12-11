@@ -851,8 +851,22 @@ def _crear_tablas_transporte():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_fecha ON solicitudes_transporte(fecha_solicitud DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitudes_conductor ON solicitudes_transporte(conductor_id)")
         _migrar_estados_solicitud(conn)
+        _migrar_tipo_solicitud(conn)
         _asegurar_secuencias_transporte(conn)
         conn.commit()
+
+
+def _migrar_tipo_solicitud(conn):
+    """Suelta el CHECK legacy de tipo (prod viejo: solo transporte|acompanamiento).
+    Idempotente."""
+    conn.execute("""
+        DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'solicitudes_transporte'::regclass AND conname = 'solicitudes_transporte_tipo_servicio_check'
+                       AND pg_get_constraintdef(oid) NOT LIKE '%%mercancia%%') THEN
+                ALTER TABLE solicitudes_transporte DROP CONSTRAINT solicitudes_transporte_tipo_servicio_check;
+            END IF;
+        END $$;
+    """)
 
 
 def _migrar_estados_solicitud(conn):

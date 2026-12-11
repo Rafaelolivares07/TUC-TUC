@@ -1413,6 +1413,52 @@ def responder_oferta(conn, tercero_id, acepta):
     return True, ("aceptada" if acepta else "rechazada")
 
 
+def ofertar_solicitud(conn, sid, cid):
+    """Oferta la solicitud de la bolsa a un colaborador. Idempotente.
+    (True, detalle) o (False, codigo). Codigos: sin_solicitud, no_ofertable,
+    sin_colaborador, colaborador_inactivo, con_oferta_abierta."""
+    v = conn.execute("""
+        SELECT v.id, v.estado, v.conductor_id, v.tipo_servicio,
+               v.origen_texto, v.destino_texto, v.precio, v.horas_acompanamiento,
+               t.nombre AS cliente
+        FROM solicitudes_transporte v
+        INNER JOIN terceros t ON t.id = v.tercero_id
+        WHERE v.id = %s
+    """, (sid,)).fetchone()
+    if not v:
+        return False, "sin_solicitud"
+    if v["estado"] != "pendiente":
+        return False, "no_ofertable"
+    col = conn.execute("SELECT id, tercero_id, activo FROM colaboradores_entrega WHERE id = %s",
+                       (cid,)).fetchone()
+    if not col:
+        return False, "sin_colaborador"
+    if (col["activo"] or "") != "true":
+        return False, "colaborador_inactivo"
+    if v["conductor_id"] == cid:
+        return True, _detalle_oferta(v, col["tercero_id"], ya_ofertada=True)
+    abierta = conn.execute("SELECT id FROM solicitudes_transporte WHERE conductor_id = %s "
+                           "AND estado = 'pendiente' AND id <> %s",
+                           (cid, sid)).fetchone()
+    if abierta:
+        return False, "con_oferta_abierta"
+    reasignada = v["conductor_id"] is not None
+    conn.execute("UPDATE solicitudes_transporte SET conductor_id = %s, "
+                 "fecha_actualizacion = CURRENT_TIMESTAMP WHERE id = %s", (cid, sid))
+    conn.commit()
+    return True, _detalle_oferta(v, col["tercero_id"], reasignada=reasignada)
+
+
+def _detalle_oferta(v, tercero_conductor, ya_ofertada=False, reasignada=False):
+    def _f(x):
+        return float(x) if x is not None else None
+    return {"solicitud_id": v["id"], "tercero_id": tercero_conductor,
+            "tipo_servicio": v["tipo_servicio"], "origen_texto": v["origen_texto"],
+            "destino_texto": v["destino_texto"], "precio": _f(v["precio"]),
+            "horas_acompanamiento": _f(v["horas_acompanamiento"]),
+            "cliente": v["cliente"], "ya_ofertada": ya_ofertada, "reasignada": reasignada}
+
+
 MOTIVOS_CANCELACION = ("No puedo hacerlo", "Problema con el vehículo",
                        "No aparece el cliente", "Otro...")
 

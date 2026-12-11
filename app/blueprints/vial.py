@@ -716,6 +716,71 @@ def col_mi_viaje_cancelar():
     return jsonify(ok=True, resultado=res)
 
 
+def _texto_push_oferta(det):
+    if (det.get("tipo_servicio") or "") == "acompanamiento":
+        base = "Acompañamiento %s h" % (det.get("horas_acompanamiento") or "?")
+    else:
+        base = "Recoger en %s" % (det.get("origen_texto") or "origen")
+        if det.get("destino_texto"):
+            base += " -> %s" % det["destino_texto"]
+    if det.get("precio") is not None:
+        base += " ($%s)" % format(det["precio"], ",.0f")
+    return base
+
+
+@bp.post("/api/admin/solicitudes/<int:sid>/ofertar")
+@admin_required
+def admin_ofertar_solicitud(sid):
+    """Oferta la solicitud de la bolsa a un colaborador + push. Idempotente."""
+    data = request.get_json(silent=True) or {}
+    try:
+        cid = int(data.get("colaborador_id"))
+    except (TypeError, ValueError):
+        return jsonify(ok=False, error="colaborador_id inválido"), 400
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        ok, res = vial_mod.ofertar_solicitud(conn, sid, cid)
+    if not ok:
+        errores = {"sin_solicitud": ("Solicitud no encontrada", 404),
+                   "no_ofertable": ("Solo se puede ofertar una solicitud pendiente", 400),
+                   "sin_colaborador": ("Colaborador no encontrado", 404),
+                   "colaborador_inactivo": ("Colaborador inactivo", 400),
+                   "con_oferta_abierta": ("Ese colaborador ya tiene una oferta abierta", 409)}
+        msg, code = errores.get(res, ("No se pudo ofertar", 400))
+        return jsonify(ok=False, error=msg), code
+    push = False
+    if not res.get("ya_ofertada"):
+        from .crm import _despachar_push_asincrono
+        _despachar_push_asincrono(res["tercero_id"], "Nueva oferta",
+                                  _texto_push_oferta(res), url="/r/pos",
+                                  icono="/static/equipo-icon-192.png")
+        push = True
+    return jsonify(ok=True, solicitud_id=sid, colaborador_id=cid,
+                   ya_ofertada=bool(res.get("ya_ofertada")),
+                   reasignada=bool(res.get("reasignada")), push=push)
+
+
+@bp.post("/api/colaboradores/push/suscribir")
+def col_push_suscribir():
+    """Guarda suscripcion push del colaborador (reusa tabla chat)."""
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        if not _tercero_sesion(conn):
+            return jsonify(ok=False, error="No hay sesión activa"), 401
+    from .crm import api_chat_push_suscribir
+    return api_chat_push_suscribir()
+
+
+@bp.post("/api/colaboradores/push/desuscribir")
+def col_push_desuscribir():
+    vial_mod.asegurar_transporte()
+    with get_db_connection() as conn:
+        if not _tercero_sesion(conn):
+            return jsonify(ok=False, error="No hay sesión activa"), 401
+    from .crm import api_chat_push_desuscribir
+    return api_chat_push_desuscribir()
+
+
 @bp.get("/api/colaboradores/activos")
 def col_activos():
     vial_mod.asegurar_transporte()

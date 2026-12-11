@@ -79,6 +79,12 @@ if ('serviceWorker' in navigator && /(^|\.)equipo\.tuc-tuc\.co$/.test(location.h
             </div>
             <p id="aviso-viaje" class="text-xs text-amber-600 mt-2 hidden">Termina tu entrega para desconectarte.</p>
         </div>
+        <div id="panel-avisos" class="bg-white rounded-xl shadow p-5 mb-4">
+            <button id="btn-avisos" onclick="activarAvisos()" class="w-full bg-indigo-600 text-white rounded-xl py-3 font-bold hover:bg-indigo-700 active:scale-95 transition">
+                Activar avisos
+            </button>
+            <p id="avisos-detalle" class="text-xs text-gray-400 mt-2 hidden"></p>
+        </div>
         <div id="panel-oferta" class="bg-white rounded-xl shadow p-5 mb-4 hidden">
             <div class="flex items-center justify-between mb-2">
                 <h2 class="font-semibold text-gray-800">Nueva oferta</h2>
@@ -181,6 +187,7 @@ async function init() {
     pintarConexion(yo);
     mostrar('panel-conexion');
     cargarViaje();
+    revisarAvisos();
 }
 
 function cabeceraBase(texto) {
@@ -442,6 +449,88 @@ document.addEventListener('visibilitychange', () => {
     }
     ocultoDesde = null;
 });
+
+async function swPushReg() {
+    if (!('serviceWorker' in navigator)) return null;
+    let r = null;
+    try { r = await navigator.serviceWorker.getRegistration('/sw.js'); } catch (e) {}
+    if (!r) { try { r = await navigator.serviceWorker.getRegistration(); } catch (e2) {} }
+    if (!r) { try { r = await navigator.serviceWorker.register('/sw.js', { scope: '/' }); } catch (e3) { return null; } }
+    return r;
+}
+
+function pintarAvisos(texto, detalle, ok) {
+    const btn = document.getElementById('btn-avisos');
+    btn.textContent = texto;
+    btn.disabled = !!ok;
+    btn.classList.toggle('opacity-40', !!ok);
+    const det = document.getElementById('avisos-detalle');
+    if (detalle) { det.textContent = detalle; det.classList.remove('hidden'); }
+    else { det.classList.add('hidden'); }
+}
+
+async function activarAvisos() {
+    pintarAvisos('Activando...', '');
+    try {
+        if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+            pintarAvisos('Activar avisos', 'Tu navegador no soporta avisos.');
+            return;
+        }
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') {
+            pintarAvisos('Activar avisos', 'Dale permiso de notificaciones al navegador y reintenta.');
+            return;
+        }
+        const reg = await swPushReg();
+        if (!reg || !reg.pushManager) {
+            pintarAvisos('Activar avisos', 'No se pudo preparar el servicio de avisos.');
+            return;
+        }
+        const rKey = await fetch('/api/chat/vapid-public-key');
+        const dKey = await rKey.json();
+        if (!dKey.ok || !dKey.public_key) {
+            pintarAvisos('Activar avisos', 'Avisos no configurados en el servidor.');
+            return;
+        }
+        const padding = '='.repeat((4 - dKey.public_key.length % 4) % 4);
+        const base64 = (dKey.public_key + padding).replace(/-/g, '+').replace(/_/g, '/');
+        const raw = window.atob(base64);
+        const vapidKey = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; ++i) vapidKey[i] = raw.charCodeAt(i);
+        let sub = null;
+        try {
+            sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKey });
+        } catch (e) {
+            const esIPhone = /iPhone|iPad|iPod/.test(navigator.userAgent || '');
+            pintarAvisos('Activar avisos', esIPhone
+                ? 'En iPhone: instala Equipo al inicio y abre desde el icono.'
+                : 'El navegador bloqueó los avisos. Revisa el permiso y reintenta.');
+            return;
+        }
+        const data = await postJson('/api/colaboradores/push/suscribir', { subscription: sub.toJSON() });
+        if (!data.ok) {
+            pintarAvisos('Activar avisos', data.error || 'No se pudo guardar.');
+            return;
+        }
+        try { await postJson('/api/chat/push/test', {}); } catch (e2) {}
+        pintarAvisos('Avisos activados ✓', 'Te avisaremos aquí aunque tengas otra app abierta.', true);
+    } catch (e) {
+        pintarAvisos('Activar avisos', 'No se pudo: revisa tu conexión y reintenta.');
+    }
+}
+
+async function revisarAvisos() {
+    try {
+        if (!('serviceWorker' in navigator) || !('Notification' in window)) return;
+        if (Notification.permission !== 'granted') return;
+        const reg = await swPushReg();
+        if (!reg || !reg.pushManager) return;
+        const sub = await reg.pushManager.getSubscription();
+        if (!sub) return;
+        await postJson('/api/colaboradores/push/suscribir', { subscription: sub.toJSON() });
+        pintarAvisos('Avisos activados ✓', '', true);
+    } catch (e) {}
+}
 
 init();
 </script>

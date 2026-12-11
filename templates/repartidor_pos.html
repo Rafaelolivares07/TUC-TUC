@@ -456,6 +456,13 @@ async function swPushReg() {
     try { r = await navigator.serviceWorker.getRegistration('/sw.js'); } catch (e) {}
     if (!r) { try { r = await navigator.serviceWorker.getRegistration(); } catch (e2) {} }
     if (!r) { try { r = await navigator.serviceWorker.register('/sw.js', { scope: '/' }); } catch (e3) { return null; } }
+    if (r.active && r.pushManager) return r;
+    try {
+        r = await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise(res => setTimeout(() => res(null), 5000))
+        ]);
+    } catch (e4) { return null; }
     return r;
 }
 
@@ -506,9 +513,10 @@ async function activarAvisos() {
             sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKey });
         } catch (e) {
             const esIPhone = /iPhone|iPad|iPod/.test(navigator.userAgent || '');
-            pintarAvisos('Activar avisos', esIPhone
+            const crudo = (e && (e.message || e.name)) ? ' (' + (e.message || e.name) + ')' : '';
+            pintarAvisos('Activar avisos', (esIPhone
                 ? 'En iPhone: instala Equipo al inicio y abre desde el icono.'
-                : 'El navegador bloqueó los avisos. Revisa el permiso y reintenta.');
+                : 'El navegador bloqueó los avisos. Revisa el permiso y reintenta.') + crudo);
             return;
         }
         const data = await postJson('/api/colaboradores/push/suscribir', { subscription: sub.toJSON() });

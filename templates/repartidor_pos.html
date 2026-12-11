@@ -497,6 +497,10 @@ async function activarAvisos() {
         const raw = window.atob(base64);
         const vapidKey = new Uint8Array(raw.length);
         for (let i = 0; i < raw.length; ++i) vapidKey[i] = raw.charCodeAt(i);
+        try {
+            const vieja = await reg.pushManager.getSubscription();
+            if (vieja) { try { await vieja.unsubscribe(); } catch (e0) {} }
+        } catch (e0) {}
         let sub = null;
         try {
             sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKey });

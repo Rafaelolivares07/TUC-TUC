@@ -2,6 +2,7 @@
 from flask import Blueprint, jsonify, make_response, redirect, render_template, request, session
 from flask import Response
 import json
+import threading
 
 from .. import vial as vial_mod
 from ..db import get_db_connection
@@ -696,7 +697,17 @@ def col_mi_viaje_responder():
         ok, res = vial_mod.responder_oferta(conn, tid, bool(data.get("acepta")))
     if not ok:
         return jsonify(ok=False, error="Sin oferta abierta"), 404
-    return jsonify(ok=True, resultado=res)
+    if res.get("resultado") == "rechazada":
+        try:
+            vial_mod.asegurar_transporte()
+            with get_db_connection() as conn:
+                ok2, det2 = vial_mod.continuar_cascada_tras_rechazo(conn, res["solicitud_id"])
+            if ok2:
+                _push_oferta(det2)
+                _armar_timer_cascada(res["solicitud_id"], det2["colaborador_id"])
+        except Exception as e:
+            print("[cascada] tras-rechazo: %s" % e)
+    return jsonify(ok=True, resultado=res["resultado"], solicitud_id=res["solicitud_id"])
 
 
 @bp.post("/api/colaboradores/mi-viaje/cancelar")
@@ -720,15 +731,61 @@ def col_mi_viaje_cancelar():
 
 
 def _texto_push_oferta(det):
-    if (det.get("tipo_servicio") or "") == "acompanamiento":
-        base = "Acompañamiento %s h" % (det.get("horas_acompanamiento") or "?")
-    else:
-        base = "Recoger en %s" % (det.get("origen_texto") or "origen")
-        if det.get("destino_texto"):
-            base += " -> %s" % det["destino_texto"]
-    if det.get("precio") is not None:
-        base += " ($%s)" % format(det["precio"], ",.0f")
-    return base
+    return vial_mod.texto_push_oferta(det)
+
+
+def _push_oferta(det):
+    from .crm import _despachar_push_asincrono
+    _despachar_push_asincrono(det["tercero_id"], "Nueva oferta",
+                              vial_mod.texto_push_oferta(det), url="/r/pos",
+                              icono="/static/equipo-icon-192.png")
+
+
+def _armar_timer_cascada(sid, cid):
+    t = threading.Timer(vial_mod.CASCADA_TIMEOUT_SEG, _timer_cascada, args=(sid, cid))
+    t.daemon = True
+    t.start()
+
+
+def _timer_cascada(sid, cid_esperado):
+    try:
+        vial_mod.asegurar_transporte()
+        with get_db_connection() as conn:
+            ok, res = vial_mod.avanzar_cascada(conn, sid, cid_esperado)
+            if not ok:
+                if res == "sin_candidatos":
+                    try:
+                        vial_mod.avisar_bolsa_telegram(conn, sid)
+                    except Exception:
+                        pass
+                return
+            det = res
+        _push_oferta(det)
+        _armar_timer_cascada(sid, det["colaborador_id"])
+    except Exception as e:
+        print("[cascada] timer: %s" % e)
+
+
+def lanzar_logistica_pedido(pedido_id):
+    """Best-effort: solicitud + oferta #1 + push + timer. Nunca levanta."""
+    try:
+        vial_mod.asegurar_transporte()
+        with get_db_connection() as conn:
+            ok_sol, sid = vial_mod.crear_solicitud_pedido(conn, pedido_id)
+            if not ok_sol:
+                return
+            ok_of, det = vial_mod.disparar_cascada(conn, sid)
+            if not ok_of:
+                if det == "sin_candidatos":
+                    try:
+                        vial_mod.avisar_bolsa_telegram(conn, sid)
+                    except Exception:
+                        pass
+                return
+        _push_oferta(det)
+        _armar_timer_cascada(sid, det["colaborador_id"])
+    except Exception as e:
+        print("[cascada] lanzar: %s" % e)
 
 
 @bp.post("/api/admin/solicitudes/<int:sid>/ofertar")

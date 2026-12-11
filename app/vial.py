@@ -739,7 +739,7 @@ def eliminar_peaje(conn, pid):
 CLAVE_TRANSPORTE = "vial.transporte"
 
 ESTADOS_ACTIVOS_VIAJE = ("pendiente", "aceptada", "recogiendo", "en_curso")
-TIPOS_SERVICIO = ("transporte", "acompanamiento")
+TIPOS_SERVICIO = ("transporte", "acompanamiento", "mercancia")
 
 _COLS_EXTRA_SESIONES = (
     ("ultima_lat", "numeric"), ("ultima_lon", "numeric"),
@@ -766,6 +766,10 @@ _COLS_EXTRA_SOLICITUD = (
     ("conductor_marca", "text"), ("conductor_modelo", "text"),
     ("conductor_lat", "numeric"), ("conductor_lon", "numeric"),
     ("motivo_cancelacion", "text"),
+)
+
+_COLS_EXTRA_CASCADA = (
+    ("pedido_id", "integer"), ("cascada_excluidos", "text"),
 )
 
 
@@ -823,12 +827,16 @@ def _crear_tablas_transporte():
                 fecha_completado timestamp,
                 fecha_creacion timestamp DEFAULT CURRENT_TIMESTAMP,
                 fecha_actualizacion timestamp DEFAULT CURRENT_TIMESTAMP,
+                pedido_id integer,
+                cascada_excluidos text DEFAULT '',
                 CONSTRAINT ck_solicitudes_estado CHECK (estado IN
                     ('pendiente', 'aceptada', 'recogiendo', 'en_curso',
                      'completada', 'cancelada', 'cancelada_conductor'))
             )
         """)
         for col, tipo in _COLS_EXTRA_SOLICITUD:
+            conn.execute("ALTER TABLE solicitudes_transporte ADD COLUMN IF NOT EXISTS %s %s" % (col, tipo))
+        for col, tipo in _COLS_EXTRA_CASCADA:
             conn.execute("ALTER TABLE solicitudes_transporte ADD COLUMN IF NOT EXISTS %s %s" % (col, tipo))
         for col, tipo in _COLS_EXTRA_SESIONES:
             conn.execute("ALTER TABLE sesiones_colaboradores ADD COLUMN IF NOT EXISTS %s %s" % (col, tipo))
@@ -1174,7 +1182,7 @@ def validar_solapamiento_pasajero(conn, tercero_id, fecha_programada_str, tiempo
 def crear_solicitud_servicio(conn, tercero_id, data):
     tipo = (data.get("tipo_servicio") or "").strip()
     if tipo not in TIPOS_SERVICIO:
-        raise ValueError("tipo_servicio inválido (transporte|acompanamiento)")
+        raise ValueError("tipo_servicio inválido (transporte|acompanamiento|mercancia)")
     puede, msg = validar_solapamiento_pasajero(conn, tercero_id, data.get("fecha_programada"),
                                                data.get("tiempo_estimado_minutos"))
     if not puede:
@@ -1456,7 +1464,7 @@ def responder_oferta(conn, tercero_id, acepta):
         conn.execute("UPDATE solicitudes_transporte SET conductor_id = NULL, "
                      "fecha_actualizacion = CURRENT_TIMESTAMP WHERE id = %s", (v["id"],))
     conn.commit()
-    return True, ("aceptada" if acepta else "rechazada")
+    return True, {"resultado": ("aceptada" if acepta else "rechazada"), "solicitud_id": v["id"]}
 
 
 def ofertar_solicitud(conn, sid, cid):
@@ -1482,7 +1490,7 @@ def ofertar_solicitud(conn, sid, cid):
     if (col["activo"] or "") != "true":
         return False, "colaborador_inactivo"
     if v["conductor_id"] == cid:
-        return True, _detalle_oferta(v, col["tercero_id"], ya_ofertada=True)
+        return True, _detalle_oferta(v, cid, col["tercero_id"], ya_ofertada=True)
     abierta = conn.execute("SELECT id FROM solicitudes_transporte WHERE conductor_id = %s "
                            "AND estado = 'pendiente' AND id <> %s",
                            (cid, sid)).fetchone()
@@ -1492,17 +1500,238 @@ def ofertar_solicitud(conn, sid, cid):
     conn.execute("UPDATE solicitudes_transporte SET conductor_id = %s, "
                  "fecha_actualizacion = CURRENT_TIMESTAMP WHERE id = %s", (cid, sid))
     conn.commit()
-    return True, _detalle_oferta(v, col["tercero_id"], reasignada=reasignada)
+    return True, _detalle_oferta(v, cid, col["tercero_id"], reasignada=reasignada)
 
 
-def _detalle_oferta(v, tercero_conductor, ya_ofertada=False, reasignada=False):
+def _detalle_oferta(v, cid, tercero_conductor, ya_ofertada=False, reasignada=False):
     def _f(x):
         return float(x) if x is not None else None
-    return {"solicitud_id": v["id"], "tercero_id": tercero_conductor,
+    return {"solicitud_id": v["id"], "colaborador_id": cid, "tercero_id": tercero_conductor,
             "tipo_servicio": v["tipo_servicio"], "origen_texto": v["origen_texto"],
             "destino_texto": v["destino_texto"], "precio": _f(v["precio"]),
             "horas_acompanamiento": _f(v["horas_acompanamiento"]),
             "cliente": v["cliente"], "ya_ofertada": ya_ofertada, "reasignada": reasignada}
+
+
+CASCADA_TIMEOUT_SEG = 15
+
+
+def texto_push_oferta(det):
+    if (det.get("tipo_servicio") or "") == "acompanamiento":
+        base = "Acompañamiento %s h" % (det.get("horas_acompanamiento") or "?")
+    else:
+        base = "Recoger en %s" % (det.get("origen_texto") or "origen")
+        if det.get("destino_texto"):
+            base += " -> %s" % det["destino_texto"]
+    if det.get("precio") is not None:
+        base += " ($%s)" % format(det["precio"], ",.0f")
+    return base
+
+
+def _coords_negocio(conn, tercero_id):
+    """Centroide zona domicilio; sede; (None, None)."""
+    try:
+        row = conn.execute("SELECT domicilio_zona FROM config_negocio WHERE tercero_id = %s",
+                           (tercero_id,)).fetchone()
+        zona = (row["domicilio_zona"] or []) if row else []
+        pts = []
+        for q in zona:
+            try:
+                pts.append((float(q["lat"]), float(q["lon"])))
+            except (TypeError, ValueError, KeyError):
+                pass
+        if pts:
+            return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+    try:
+        lat = parametro_transporte(conn, SEDE_LAT, None)
+        lon = parametro_transporte(conn, SEDE_LON, None)
+        if lat is not None and lon is not None:
+            return (float(lat), float(lon))
+    except Exception:
+        pass
+    return (None, None)
+
+
+def crear_solicitud_pedido(conn, pedido_id):
+    """Solicitud mercancia desde pedido domicilio. Idempotente por pedido.
+    (True, sid) / (False, codigo: sin_pedido, no_domicilio, ya_creada)."""
+    p = conn.execute("""
+        SELECT p.id, p.cliente_id, p.tipo_entrega, p.domicilio_modo, p.direccion_cliente,
+               p.cliente_lat, p.cliente_lon, p.negocio_id,
+               t.nombre AS tienda_nombre, r.nombre AS rest_nombre
+        FROM pedidos p
+        LEFT JOIN tiendas t ON t.id = p.tienda_id
+        LEFT JOIN restaurantes r ON r.id = p.restaurante_id
+        WHERE p.id = %s
+    """, (pedido_id,)).fetchone()
+    if not p:
+        return False, "sin_pedido"
+    if (p["tipo_entrega"] or "") != "domicilio":
+        return False, "no_domicilio"
+    ya = conn.execute("SELECT id FROM solicitudes_transporte WHERE pedido_id = %s",
+                      (pedido_id,)).fetchone()
+    if ya:
+        return False, "ya_creada"
+    negocio = p["tienda_nombre"] or p["rest_nombre"] or "Negocio"
+    o_lat, o_lon = _coords_negocio(conn, p["negocio_id"])
+    try:
+        d_lat = float(p["cliente_lat"]) if p["cliente_lat"] is not None else None
+        d_lon = float(p["cliente_lon"]) if p["cliente_lon"] is not None else None
+    except (TypeError, ValueError):
+        d_lat, d_lon = None, None
+    km = None
+    if o_lat is not None and o_lon is not None and d_lat is not None and d_lon is not None:
+        try:
+            ruta = ruta_con_fallback(conn, o_lat, o_lon, d_lat, d_lon)
+        except Exception:
+            ruta = None
+        if ruta:
+            km = ruta["distancia_metros"] / 1000
+    modo = p["domicilio_modo"] or "express"
+    if modo not in ("express", "reparto"):
+        modo = "express"
+    calc = calcular_tarifa(conn, "mercancia", distancia_km=km, modo=modo)
+    ins = conn.execute("""
+        INSERT INTO solicitudes_transporte
+            (tercero_id, tipo_servicio, origen_texto, destino_texto, origen_lat, origen_lon,
+             destino_lat, destino_lon, distancia_km, precio, estado, pedido_id, notas)
+        VALUES (%s, 'mercancia', %s, %s, %s, %s, %s, %s, %s, %s, 'pendiente', %s, %s)
+        RETURNING id
+    """, (p["cliente_id"], "Recoger: " + negocio, p["direccion_cliente"] or "Domicilio",
+          o_lat, o_lon, d_lat, d_lon, calc["desglose"]["distancia_km"], calc["tarifa"],
+          pedido_id, "Pedido #%s (%s)" % (pedido_id, modo))).fetchone()
+    conn.commit()
+    return True, ins["id"]
+
+
+def _km_colaborador(conn, col, o_lat, o_lon):
+    try:
+        if col["lat"] is None or col["lon"] is None or o_lat is None or o_lon is None:
+            return None
+        ruta = ruta_con_fallback(conn, col["lat"], col["lon"], float(o_lat), float(o_lon))
+        if ruta:
+            return ruta["distancia_metros"] / 1000
+        return haversine_metros(col["lat"], col["lon"], float(o_lat), float(o_lon)) / 1000 * 1.3
+    except Exception:
+        return None
+
+
+def orden_cascada(conn, sid):
+    """Libres por km ruta al pickup, sin los ya intentados."""
+    v = conn.execute("SELECT origen_lat, origen_lon, cascada_excluidos "
+                     "FROM solicitudes_transporte WHERE id = %s", (sid,)).fetchone()
+    if not v:
+        return []
+    excl = set(x for x in (v["cascada_excluidos"] or "").split(",") if x)
+    cands = [c for c in listar_activos_detalle(conn)
+             if c["libre"] and str(c["colaborador_id"]) not in excl]
+    for c in cands:
+        c["km"] = _km_colaborador(conn, c, v["origen_lat"], v["origen_lon"])
+    cands.sort(key=lambda c: (c["km"] is None, c["km"] or 0))
+    return cands
+
+
+def _marcar_intentado(conn, sid, cid):
+    row = conn.execute("SELECT cascada_excluidos FROM solicitudes_transporte WHERE id = %s",
+                       (sid,)).fetchone()
+    actual = (row["cascada_excluidos"] or "") if row else ""
+    ids = [x for x in actual.split(",") if x]
+    if str(cid) not in ids:
+        ids.append(str(cid))
+    conn.execute("UPDATE solicitudes_transporte SET cascada_excluidos = %s WHERE id = %s",
+                 (",".join(ids), sid))
+    conn.commit()
+
+
+def ofertar_siguiente_cascada(conn, sid):
+    """Oferta al siguiente libre no intentado. (True, det)/(False, codigo)."""
+    v = conn.execute("SELECT estado FROM solicitudes_transporte WHERE id = %s", (sid,)).fetchone()
+    if not v:
+        return False, "sin_solicitud"
+    if v["estado"] != "pendiente":
+        return False, "no_pendiente"
+    cands = orden_cascada(conn, sid)
+    if not cands:
+        return False, "sin_candidatos"
+    ok, det = ofertar_solicitud(conn, sid, cands[0]["colaborador_id"])
+    if ok:
+        _marcar_intentado(conn, sid, cands[0]["colaborador_id"])
+    return ok, det
+
+
+def disparar_cascada(conn, sid):
+    """Primer paso: exige bolsa (conductor NULL)."""
+    v = conn.execute("SELECT estado, conductor_id FROM solicitudes_transporte WHERE id = %s",
+                     (sid,)).fetchone()
+    if not v:
+        return False, "sin_solicitud"
+    if v["estado"] != "pendiente" or v["conductor_id"] is not None:
+        return False, "no_bolsa"
+    return ofertar_siguiente_cascada(conn, sid)
+
+
+def avanzar_cascada(conn, sid, conductor_esperado):
+    """Paso del timer: si sigue abierta para el esperado, pasa al siguiente."""
+    v = conn.execute("SELECT estado, conductor_id FROM solicitudes_transporte WHERE id = %s",
+                     (sid,)).fetchone()
+    if not v:
+        return False, "sin_solicitud"
+    if v["estado"] != "pendiente" or v["conductor_id"] != conductor_esperado:
+        return False, "tomada"
+    return ofertar_siguiente_cascada(conn, sid)
+
+
+def continuar_cascada_tras_rechazo(conn, sid):
+    """Tras rechazo: solo cascada mercancia sigue al siguiente."""
+    v = conn.execute("SELECT tipo_servicio, estado, conductor_id FROM solicitudes_transporte "
+                     "WHERE id = %s", (sid,)).fetchone()
+    if not v or v["tipo_servicio"] != "mercancia":
+        return False, "no_cascada"
+    if v["estado"] != "pendiente" or v["conductor_id"] is not None:
+        return False, "tomada"
+    return ofertar_siguiente_cascada(conn, sid)
+
+
+def avisar_bolsa_telegram(conn, sid):
+    """Aviso admin: bolsa sin tomar. Best-effort, nunca levanta."""
+    try:
+        v = conn.execute("""
+            SELECT v.id, v.precio, v.origen_texto, v.destino_texto, v.pedido_id,
+                   t.nombre AS cliente
+            FROM solicitudes_transporte v
+            INNER JOIN terceros t ON t.id = v.tercero_id
+            WHERE v.id = %s
+        """, (sid,)).fetchone()
+        if not v:
+            return False
+        cfg = conn.execute('SELECT telegram_token, telegram_chat_id, notificaciones_activas FROM "CONFIGURACION_SISTEMA" WHERE id = 1').fetchone()
+        if not cfg or not cfg["telegram_token"] or not cfg["telegram_chat_id"]:
+            return False
+        if "notificaciones_activas" in cfg and not cfg["notificaciones_activas"]:
+            return False
+        precio = ("$%s" % format(float(v["precio"]), ",.0f")) if v["precio"] is not None else "por confirmar"
+        texto = "\n".join([
+            "BOLSA SIN TOMAR #%s (pedido #%s)" % (v["id"], v["pedido_id"] or "?"),
+            "Cliente: %s" % v["cliente"],
+            "%s -> %s" % (v["origen_texto"], v["destino_texto"]),
+            "Tarifa: %s" % precio,
+            "Asignar manual en Operativo."])
+        r = requests.post("https://api.telegram.org/bot%s/sendMessage" % cfg["telegram_token"],
+                          json={"chat_id": str(cfg["telegram_chat_id"]), "text": texto},
+                          timeout=20)
+        return r.status_code == 200
+    except Exception as e:
+        print("[vial] telegram bolsa: %s" % e)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False
 
 
 MOTIVOS_CANCELACION = ("No puedo hacerlo", "Problema con el vehículo",

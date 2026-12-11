@@ -2999,6 +2999,14 @@ def api_tienda_pedido_crear(slug):
         if marketplace_compra:
             registrar_comisiones(conn, pedido_id, origenes_campana())
         conn.commit()
+        # Cascada logística (best-effort, hilo aparte)
+        try:
+            if tipo_entrega == "domicilio":
+                import threading as _th_casc
+                from .vial import lanzar_logistica_pedido as _lanzar_casc
+                _th_casc.Thread(target=_lanzar_casc, args=(pedido_id,), daemon=True).start()
+        except Exception as _e_casc:
+            print("[cascada] hook tienda: %s" % _e_casc)
         # Notificación Telegram
         chat_id = telegram_chat_id or (tienda.get('telegram_chat_id') if isinstance(tienda, dict) else (tienda['telegram_chat_id'] if tienda else None))
         if not chat_id and tienda and (tienda.get('admin_id') if isinstance(tienda, dict) else tienda['admin_id']):

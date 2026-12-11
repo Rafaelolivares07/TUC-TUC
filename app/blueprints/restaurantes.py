@@ -2642,6 +2642,15 @@ def api_pedido_crear(slug):
             for pedido_carta_id in pedidos_insertados:
                 registrar_comisiones(conn, pedido_carta_id, origenes)
         conn.commit()
+        # Cascada logística (best-effort, hilo aparte)
+        try:
+            if tipo_entrega == "domicilio":
+                import threading as _th_casc
+                from .vial import lanzar_logistica_pedido as _lanzar_casc
+                _pid_casc = (pedidos_insertados[0] if (es_carta and pedidos_insertados) else pedido_id)
+                _th_casc.Thread(target=_lanzar_casc, args=(_pid_casc,), daemon=True).start()
+        except Exception as _e_casc:
+            print("[cascada] hook rest: %s" % _e_casc)
         try:
             _notificar_pedido_restaurante(
                 conn, rest, pedido_id, nombre_cliente, telefono_cliente, tipo_entrega,

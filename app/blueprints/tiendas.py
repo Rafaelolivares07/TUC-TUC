@@ -99,6 +99,7 @@ def _crear_tablas_impl(conn):
             telefono_cliente VARCHAR(20),
             direccion_cliente TEXT,
             tipo_entrega VARCHAR(20) DEFAULT 'domicilio',
+            domicilio_modo VARCHAR(10),
             estado VARCHAR(20) DEFAULT 'nuevo',
             total DECIMAL(12,2) DEFAULT 0,
             subtotal_productos DECIMAL(12,2) DEFAULT 0,
@@ -359,6 +360,7 @@ def _crear_tablas_impl(conn):
         "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS subtotal_productos NUMERIC(12,2) DEFAULT 0",
         "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS valor_domicilio NUMERIC(12,2) DEFAULT 0",
         "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS domicilio_estado VARCHAR(30) DEFAULT 'no_aplica'",
+        "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS domicilio_modo VARCHAR(10)",
         "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS cliente_lat NUMERIC(10,7)",
         "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS cliente_lon NUMERIC(10,7)",
         "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS id_cajero VARCHAR(50)",
@@ -2513,6 +2515,11 @@ def api_tienda_pedido_crear(slug):
     telefono_cliente = data.get('telefono_cliente', '').strip()
     direccion_cliente = data.get('direccion_cliente', '').strip()
     tipo_entrega     = data.get('tipo_entrega', 'domicilio')
+    from .marketplace import validar_modo_domicilio as _validar_modo
+    try:
+        modo_domicilio = _validar_modo(data, tipo_entrega)
+    except ValueError as error:
+        return jsonify(ok=False, error=str(error)), 400
     notas            = data.get('notas', '').strip()
     cliente_id       = data.get('cliente_id')
     metodo_pago      = data.get('metodo_pago', 'efectivo')
@@ -2816,8 +2823,8 @@ def api_tienda_pedido_crear(slug):
                 (tienda_id, restaurante_id, negocio_id, cliente_id, nombre_cliente, telefono_cliente, direccion_cliente,
                  tipo_entrega, total, notas, metodo_pago, id_cajero, nombre_cajero, id_tercero_cajero,
                  subtotal_productos, valor_domicilio, domicilio_estado, cliente_lat, cliente_lon,
-                 tipo_documento_id, numero_documento, centro_utilidad_id)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                 tipo_documento_id, numero_documento, centro_utilidad_id, domicilio_modo)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
         """, (
             negocio['id'] if negocio['tipo_negocio'] == 'tienda' else None,
             negocio['id'] if negocio['tipo_negocio'] == 'restaurante' else None,
@@ -2825,7 +2832,7 @@ def api_tienda_pedido_crear(slug):
             direccion_cliente or None, tipo_entrega, total, notas or None, metodo_pago,
             id_cajero, nombre_cajero, id_tercero_cajero, subtotal_productos,
             float(valor_domicilio or 0), domicilio_estado, cliente_lat, cliente_lon,
-            tipo_doc_id, numero_documento, centro_utilidad_id
+            tipo_doc_id, numero_documento, centro_utilidad_id, modo_domicilio
         ))
         pedido_id = conn.execute(
             "SELECT currval(pg_get_serial_sequence('pedidos', 'id'))"

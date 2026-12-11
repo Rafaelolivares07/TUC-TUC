@@ -344,6 +344,7 @@ const STORAGE_KEY = `cliente_nombre_${SLUG}`;
 const CLIENTE_DATA = {{ cliente_data | tojson | safe if cliente_data else 'null' }};
 let clienteId = CLIENTE_DATA ? CLIENTE_DATA.cliente_id : null;
 let tipoEntrega = '';
+let modoDomicilio = 'express';
 let configNegocio = null;
 let metodoPago = null;
 let telefonoCliente = CLIENTE_DATA ? CLIENTE_DATA.telefono : '';
@@ -741,6 +742,7 @@ async function enviarPedido() {
                 notas: document.getElementById('cli-notas').value.trim(),
                 nombre_cliente: nombreCliente,
                 tipo_entrega: MESA === '' ? tipoEntrega : 'mesa',
+                modo_domicilio: (MESA === '' && tipoEntrega === 'domicilio') ? modoDomicilio : null,
                 telefono_cliente: telefonoCliente || null,
                 direccion_cliente: direccionCliente || null,
                 cliente_id: clienteId || null,
@@ -1089,6 +1091,7 @@ enviarPedido = async function() {
                     platos,
                     nombre_cliente: nombreCliente,
                     tipo_entrega: MESA === '' ? tipoEntrega : 'mesa',
+                    modo_domicilio: (MESA === '' && tipoEntrega === 'domicilio') ? modoDomicilio : null,
                     telefono_cliente: telefonoCliente || null,
                     direccion_cliente: direccionCliente || null,
                     cliente_id: clienteId || null,
@@ -1172,7 +1175,15 @@ function selTipoEntrega(tipo) {
     document.getElementById('btn-domicilio').className = `flex-1 border-2 rounded-xl py-3 font-bold text-center transition ${tipo === 'domicilio' ? clsOn : clsOff}`;
     document.getElementById('reg-direccion').classList.toggle('hidden', tipo !== 'domicilio');
     document.getElementById('reg-domicilio-info').classList.toggle('hidden', tipo !== 'domicilio');
+    document.getElementById('fila-modo-domicilio').classList.toggle('hidden', tipo !== 'domicilio');
+    document.getElementById('fila-modo-domicilio').classList.toggle('flex', tipo === 'domicilio');
     actualizarTextoDomicilio();
+}
+
+function selModoDomi(modo) {
+    modoDomicilio = modo;
+    document.getElementById('btn-modo-express').className = `btn-entrega flex-1 border-2 rounded-xl py-3 font-bold text-center transition ${modo === 'express' ? 'border-amber-500 bg-amber-50 text-amber-700' : 'border-gray-200 text-gray-600 hover:border-amber-400'}`;
+    document.getElementById('btn-modo-reparto').className = `btn-entrega flex-1 border-2 rounded-xl py-3 font-bold text-center transition ${modo === 'reparto' ? 'border-amber-500 bg-amber-50 text-amber-700' : 'border-gray-200 text-gray-600 hover:border-amber-400'}`;
 }
 
 async function confirmarRegistro() {
@@ -1318,6 +1329,16 @@ setInterval(cargarMisPedidos, 10000);
                 <button onclick="selTipoEntrega('domicilio')" id="btn-domicilio"
                     class="btn-entrega flex-1 border-2 border-gray-200 rounded-xl py-3 font-bold text-center transition hover:border-amber-400 text-gray-600">
                     Domicilio
+                </button>
+            </div>
+            <div id="fila-modo-domicilio" class="gap-3 hidden">
+                <button onclick="selModoDomi('express')" id="btn-modo-express"
+                    class="btn-entrega flex-1 border-2 rounded-xl py-3 font-bold text-center transition border-amber-500 bg-amber-50 text-amber-700">
+                    Express
+                </button>
+                <button onclick="selModoDomi('reparto')" id="btn-modo-reparto"
+                    class="btn-entrega flex-1 border-2 border-gray-200 rounded-xl py-3 font-bold text-center transition hover:border-amber-400 text-gray-600">
+                    Reparto
                 </button>
             </div>
             <input id="reg-direccion" type="text" placeholder="Tu direccion de entrega"

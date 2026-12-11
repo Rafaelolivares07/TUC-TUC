@@ -314,6 +314,16 @@
                 </button>
             </div>
 
+            <!-- Modo domicilio -->
+            <div id="fila-modo-domicilio" class="flex gap-3 mb-3">
+                <button onclick="selModoDomi('express')" id="btn-modo-express" class="flex-1 py-2 rounded-xl border-2 text-sm font-semibold btn-entrega transition border-accion bg-accion-suave txt-accion">
+                    Express
+                </button>
+                <button onclick="selModoDomi('reparto')" id="btn-modo-reparto" class="flex-1 py-2 rounded-xl border-2 text-sm font-semibold btn-entrega transition border-gray-200 text-gray-500">
+                    Reparto
+                </button>
+            </div>
+
             <div id="campo-direccion">
                 <input id="inp-direccion" type="text" placeholder="Direccion de entrega" class="w-full border rounded-lg px-3 py-2 text-sm mb-3">
                 <button type="button" onclick="capturarUbicacionCliente()" class="w-full border border-accion-suave txt-accion bg-accion-suave rounded-lg py-2 text-xs font-bold mb-2">
@@ -363,6 +373,7 @@ let categorias = [];
 let productoInicialEnfocado = false;
 let carrito = JSON.parse(localStorage.getItem('carrito_' + SLUG) || '{}');
 let tipoEntrega = 'domicilio';
+let modoDomicilio = 'express';
 let configNegocio = null;
 let metodoPago = null;
 let ultimoPedidoId = null;
@@ -637,7 +648,15 @@ function selEntrega(tipo) {
     document.getElementById('btn-domicilio').className = `flex-1 py-2 rounded-xl border-2 text-sm font-semibold btn-entrega transition ${tipo === 'domicilio' ? 'border-accion bg-accion-suave txt-accion' : 'border-gray-200 text-gray-500'}`;
     document.getElementById('btn-recoger').className = `flex-1 py-2 rounded-xl border-2 text-sm font-semibold btn-entrega transition ${tipo === 'recoger' ? 'border-accion bg-accion-suave txt-accion' : 'border-gray-200 text-gray-500'}`;
     document.getElementById('campo-direccion').classList.toggle('hidden', tipo === 'recoger');
+    document.getElementById('fila-modo-domicilio').classList.toggle('hidden', tipo !== 'domicilio');
+    document.getElementById('fila-modo-domicilio').classList.toggle('flex', tipo === 'domicilio');
     actualizarDomicilioPedido();
+}
+
+function selModoDomi(modo) {
+    modoDomicilio = modo;
+    document.getElementById('btn-modo-express').className = `flex-1 py-2 rounded-xl border-2 text-sm font-semibold btn-entrega transition ${modo === 'express' ? 'border-accion bg-accion-suave txt-accion' : 'border-gray-200 text-gray-500'}`;
+    document.getElementById('btn-modo-reparto').className = `flex-1 py-2 rounded-xl border-2 text-sm font-semibold btn-entrega transition ${modo === 'reparto' ? 'border-accion bg-accion-suave txt-accion' : 'border-gray-200 text-gray-500'}`;
 }
 
 function puntoEnPoligono(lat, lon, poligono) {
@@ -779,6 +798,7 @@ async function enviarPedido() {
                 telefono_cliente: telLimpio,
                 direccion_cliente: direccion,
                 tipo_entrega: tipoEntrega,
+                modo_domicilio: tipoEntrega === 'domicilio' ? modoDomicilio : null,
                 notas,
                 cliente_id: clienteId,
                 metodo_pago: metodoPago,

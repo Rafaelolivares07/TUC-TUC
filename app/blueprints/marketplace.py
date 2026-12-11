@@ -1001,6 +1001,16 @@ def _lineas_pedido(lineas, clave, *, restaurante=False):
     return resultado
 
 
+def validar_modo_domicilio(data, entrega):
+    """Modo express|reparto cuando es domicilio; None en otro caso."""
+    if entrega != "domicilio":
+        return None
+    modo = (data.get("modo_domicilio") or "express")
+    if modo not in ("express", "reparto"):
+        raise ValueError("Elige express o reparto.")
+    return modo
+
+
 def datos_pedido(data, *, restaurante=False):
     perfil = _perfil_comprador()
     if not perfil or not perfil.get("cliente_id"):
@@ -1018,6 +1028,7 @@ def datos_pedido(data, *, restaurante=False):
         metodo_pago=_texto(data.get("metodo_pago"), 50) or "efectivo",
         cliente_lat=_coordenada(data.get("cliente_lat"), 90),
         cliente_lon=_coordenada(data.get("cliente_lon"), 180),
+        modo_domicilio=validar_modo_domicilio(data, entrega),
     )
     if not restaurante:
         pedido["items"] = _lineas_pedido(data.get("items"), "producto_id")

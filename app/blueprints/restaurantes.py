@@ -95,6 +95,7 @@ def _crear_tablas_impl(conn):
             telefono_cliente VARCHAR(20),
             direccion_cliente TEXT,
             tipo_entrega VARCHAR(20) DEFAULT 'domicilio',
+            domicilio_modo VARCHAR(10),
             estado VARCHAR(20) DEFAULT 'nuevo',
             total DECIMAL(12,2) DEFAULT 0,
             subtotal_productos DECIMAL(12,2) DEFAULT 0,
@@ -217,6 +218,7 @@ def _asegurar_domicilio_restaurante_impl(conn):
         "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS subtotal_productos NUMERIC(12,2) DEFAULT 0",
         "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS valor_domicilio NUMERIC(12,2) DEFAULT 0",
         "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS domicilio_estado VARCHAR(30) DEFAULT 'no_aplica'",
+        "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS domicilio_modo VARCHAR(10)",
         "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS cliente_lat NUMERIC(10,7)",
         "ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS cliente_lon NUMERIC(10,7)",
     ]
@@ -2134,6 +2136,11 @@ def api_pedido_crear(slug):
         nombre_cliente = data.get('nombre_cliente', '').strip() or None
         notas = data.get('notas', '').strip()
         tipo_entrega = data.get('tipo_entrega', 'mesa')
+        from .marketplace import validar_modo_domicilio as _validar_modo
+        try:
+            modo_domicilio = _validar_modo(data, tipo_entrega)
+        except ValueError as error:
+            return jsonify(ok=False, error=str(error)), 400
         telefono_cliente = data.get('telefono_cliente') or None
         direccion_cliente = data.get('direccion_cliente') or None
         cliente_id = data.get('cliente_id')
@@ -2350,11 +2357,11 @@ def api_pedido_crear(slug):
                 nota_item = " | ".join([txt for txt in (nota_base, nota_adiciones) if txt]) or None
                 conn.execute("""
                     INSERT INTO pedidos
-                    (restaurante_id, negocio_id, mesa_num, mesa_nombre, tipo, plato_id, cantidad, precio, notas, nombre_cliente, tipo_entrega, telefono_cliente, direccion_cliente, cliente_id, metodo_pago, subtotal_productos, cliente_lat, cliente_lon)
-                    VALUES (%s, %s, 0, %s, 'carta', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    (restaurante_id, negocio_id, mesa_num, mesa_nombre, tipo, plato_id, cantidad, precio, notas, nombre_cliente, tipo_entrega, telefono_cliente, direccion_cliente, cliente_id, metodo_pago, subtotal_productos, cliente_lat, cliente_lon, domicilio_modo)
+                    VALUES (%s, %s, 0, %s, 'carta', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """, (rest['id'], rest['tercero_id'], mesa_nombre, opcion['id'], cant, precio_item, nota_item,
                       nombre_cliente, tipo_entrega, telefono_cliente, direccion_cliente, cliente_id, metodo_pago,
-                      precio_item, cliente_lat, cliente_lon))
+                      precio_item, cliente_lat, cliente_lon, modo_domicilio))
                 pedidos_insertados.append(conn.execute(
                     "SELECT currval(pg_get_serial_sequence('pedidos','id'))"
                 ).fetchone()[0])
@@ -2515,11 +2522,11 @@ def api_pedido_crear(slug):
                         items_notificacion.append(f"{etiqueta}: {prod['nombre']}")
             conn.execute("""
                 INSERT INTO pedidos
-                (restaurante_id, negocio_id, mesa_num, mesa_nombre, tipo, sopa_id, proteina_id, principio_id, precio, notas, nombre_cliente, tipo_entrega, telefono_cliente, direccion_cliente, cliente_id, metodo_pago, subtotal_productos, valor_domicilio, domicilio_estado, cliente_lat, cliente_lon)
-                VALUES (%s, %s, 0, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                (restaurante_id, negocio_id, mesa_num, mesa_nombre, tipo, sopa_id, proteina_id, principio_id, precio, notas, nombre_cliente, tipo_entrega, telefono_cliente, direccion_cliente, cliente_id, metodo_pago, subtotal_productos, valor_domicilio, domicilio_estado, cliente_lat, cliente_lon, domicilio_modo)
+                VALUES (%s, %s, 0, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """, (rest['id'], rest['tercero_id'], mesa_nombre, tipo, sopa_id, proteina_id, principio_id, precio_total,
                   notas or None, nombre_cliente, tipo_entrega, telefono_cliente, direccion_cliente, cliente_id, metodo_pago,
-                  precio_total, float(valor_domicilio or 0), domicilio_estado, cliente_lat, cliente_lon))
+                  precio_total, float(valor_domicilio or 0), domicilio_estado, cliente_lat, cliente_lon, modo_domicilio))
             pedido_id = conn.execute(
                 "SELECT currval(pg_get_serial_sequence('pedidos','id'))"
             ).fetchone()[0]

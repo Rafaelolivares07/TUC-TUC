@@ -1,5 +1,7 @@
 """API vial: estado del grafo, ruta y tarifa (trazos V1 TukTuk)."""
 from flask import Blueprint, jsonify, make_response, redirect, render_template, request, session
+from flask import Response
+import json
 
 from .. import vial as vial_mod
 from ..db import get_db_connection
@@ -381,6 +383,219 @@ def colaborador_acceso_token(token):
     session.pop("chat_tercero_id", None)
     session.permanent = True
     return redirect("/r/pos")
+
+
+# ── PWA Equipo Colaborador ───────────────────────────────────────────────
+# Patron: manifest + SW servidos por ruta (igual que rockola pwa_*).
+# Al subir version: bump EQUIPO_PWA_VERSION + '?v=' en CORE (van juntos).
+
+EQUIPO_PWA_VERSION = "equipo-pwa-v1"
+
+EQUIPO_SW_JS = """
+const CACHE = 'equipo-pwa-v1';
+const CORE = [
+  '/',
+  '/r/pos',
+  '/r/pwa/offline',
+  '/r/pwa/manifest.json?v=1',
+  '/static/equipo-icon-192.png',
+  '/static/equipo-icon-512.png',
+  '/static/equipo-icon-maskable-512.png'
+];
+
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open(CACHE).then(async cache => {
+      for (const url of CORE) {
+        try {
+          await cache.add(url);
+        } catch (e) {
+          console.warn('[SW] No se pudo precachear:', url, e);
+        }
+      }
+    }).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+
+  // Navegacion: red primero, cache despues, pagina offline al final
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then(res => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE).then(cache => cache.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(async () => {
+          const hit = await caches.match(req);
+          if (hit) return hit;
+          const offlinePage = await caches.match('/r/pwa/offline');
+          if (offlinePage) return offlinePage;
+          return caches.match('/r/pos');
+        })
+    );
+    return;
+  }
+
+  // Estaticos: cache primero
+  if (url.pathname.startsWith('/static/') || url.pathname.startsWith('/r/pwa/')) {
+    event.respondWith(
+      caches.match(req).then(hit => {
+        if (hit) return hit;
+        return fetch(req).then(res => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE).then(cache => cache.put(req, copy)).catch(() => {});
+          }
+          return res;
+        }).catch(() => null);
+      })
+    );
+  }
+});
+
+// Push de ofertas/novedades (llega con el navegador minimizado)
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch (e) {
+      payload = { title: 'Equipo Tuc-Tuc', body: event.data.text() };
+    }
+  }
+  const title = payload.title || 'Equipo Tuc-Tuc';
+  const body = payload.body || 'Tienes una novedad.';
+  const icon = payload.icon || '/static/equipo-icon-192.png';
+  const targetUrl = payload.url || '/r/pos';
+  const options = {
+    body: body,
+    icon: icon,
+    badge: '/static/equipo-icon-192.png',
+    tag: payload.tag || ('equipo-' + Date.now()),
+    renotify: true,
+    vibrate: [500, 150, 500, 150, 500],
+    requireInteraction: true,
+    data: { url: targetUrl, timestamp: Date.now() },
+    actions: [{ action: 'abrir', title: 'Abrir' }]
+  };
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, options),
+      clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+        for (const client of clientList) {
+          try {
+            client.postMessage({ type: 'equipo_push_recibido', title: title, body: body, url: targetUrl });
+          } catch (e) {}
+        }
+      })
+    ])
+  );
+});
+
+// Clic en la notificacion: enfoca o abre /r/pos
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const targetUrl = data.url || '/r/pos';
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if (client.url && client.url.includes(self.location.origin) && 'focus' in client) {
+          if ('navigate' in client && client.url.indexOf(targetUrl) === -1) {
+            client.navigate(targetUrl);
+          }
+          return client.focus();
+        }
+      }
+      if (clients.openWindow) {
+        return clients.openWindow(targetUrl);
+      }
+    })
+  );
+});
+"""
+
+EQUIPO_OFFLINE_HTML = """<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#16372c">
+<title>Equipo Tuc-Tuc - Sin conexi&oacute;n</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f3f4f6;font-family:Arial,sans-serif}
+.tarjeta{background:#fff;border-radius:14px;padding:28px 24px;max-width:320px;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.08)}
+.marca{display:inline-grid;place-items:center;width:52px;height:52px;border-radius:14px;background:#16372c;color:#d6f45f;font-weight:800;font-size:22px;margin-bottom:12px}
+h1{font-size:17px;color:#16372c;margin:0 0 8px}
+p{font-size:14px;color:#6b7280;margin:0 0 16px}
+button{background:#16a34a;color:#fff;border:0;border-radius:12px;padding:12px 0;width:100%;font-size:15px;font-weight:700}
+</style>
+</head>
+<body>
+<div class="tarjeta">
+<div class="marca">tt</div>
+<h1>Sin conexi&oacute;n</h1>
+<p>Revisa tu internet y reintenta. Tu posici&oacute;n se enviar&aacute; al volver la se&ntilde;al.</p>
+<button onclick="location.reload()">Reintentar</button>
+</div>
+</body>
+</html>"""
+
+
+@bp.get("/r/pwa/manifest.json")
+def equipo_pwa_manifest():
+    """Manifest PWA Equipo: instalable desde equipo.tuc-tuc.co (start '/')."""
+    host_limpio = (request.host or '').split(':')[0].strip().lower().rstrip('.')
+    es_equipo = (host_limpio == 'equipo.tuc-tuc.co')
+    manifest = {
+        "id": "/r/pos",
+        "name": "Equipo Tuc-Tuc Colaborador",
+        "short_name": "Equipo",
+        "description": "Posicion, ofertas y entregas del colaborador Tuc-Tuc",
+        "start_url": "/" if es_equipo else "/r/pos",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#f3f4f6",
+        "theme_color": "#16372c",
+        "icons": [
+            {"src": "/static/equipo-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": "/static/equipo-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            {"src": "/static/equipo-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+        ],
+    }
+    return Response(json.dumps(manifest, ensure_ascii=False), mimetype='application/manifest+json')
+
+
+@bp.get("/r/pwa/sw.js")
+def equipo_pwa_sw():
+    """Service Worker Equipo: offline + push (solo se registra en equipo host)."""
+    resp = Response(EQUIPO_SW_JS, mimetype='application/javascript')
+    resp.headers['Service-Worker-Allowed'] = '/'
+    resp.headers['Cache-Control'] = 'no-cache'
+    return resp
+
+
+@bp.get("/r/pwa/offline")
+def equipo_pwa_offline():
+    """Pagina offline autocontenida (cero dependencias externas)."""
+    resp = make_response(EQUIPO_OFFLINE_HTML)
+    resp.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    return resp
 
 
 @bp.post("/api/admin/colaboradores/<int:cid>/link")

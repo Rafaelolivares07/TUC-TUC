@@ -275,6 +275,12 @@ def create_app():
 
         if host_limpio == 'equipo.tuc-tuc.co':
             from flask import redirect
+            if request.path == '/manifest.json':
+                from .blueprints.vial import equipo_pwa_manifest
+                return equipo_pwa_manifest()
+            if request.path == '/sw.js':
+                from .blueprints.vial import equipo_pwa_sw
+                return equipo_pwa_sw()
             if request.path == '/':
                 return redirect('/r/pos')
             return

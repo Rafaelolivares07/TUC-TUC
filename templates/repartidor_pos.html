@@ -4,7 +4,21 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
 <title>tuc-tuc Colaborador</title>
+<link rel="manifest" href="/r/pwa/manifest.json">
+<meta name="theme-color" content="#16372c">
+<link rel="apple-touch-icon" href="/static/equipo-icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Equipo">
 <script src="/static/js/tailwind.js"></script>
+<script>
+if ('serviceWorker' in navigator && /(^|\.)equipo\.tuc-tuc\.co$/.test(location.hostname)) {
+  window.addEventListener('load', function() {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() {});
+  });
+}
+</script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
 .rp-logo-mark{display:grid;flex:none;width:34px;height:34px;place-items:center;background:#16372c;border-radius:10px;color:#d6f45f}

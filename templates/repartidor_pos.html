@@ -514,9 +514,12 @@ async function activarAvisos() {
         } catch (e) {
             const esIPhone = /iPhone|iPad|iPod/.test(navigator.userAgent || '');
             const crudo = (e && (e.message || e.name)) ? ' (' + (e.message || e.name) + ')' : '';
+            const sinServicio = /push service error/i.test(e && (e.message || '') ? e.message : '');
             pintarAvisos('Activar avisos', (esIPhone
                 ? 'En iPhone: instala Equipo al inicio y abre desde el icono.'
-                : 'El navegador bloqueó los avisos. Revisa el permiso y reintenta.') + crudo);
+                : (sinServicio
+                    ? 'Prende las notificaciones de Equipo en Ajustes del celular y reintenta.'
+                    : 'El navegador bloqueó los avisos. Revisa el permiso y reintenta.')) + crudo);
             return;
         }
         const data = await postJson('/api/colaboradores/push/suscribir', { subscription: sub.toJSON() });

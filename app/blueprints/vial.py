@@ -65,6 +65,7 @@ def tarifa():
                 d_lat=data.get("d_lat"),
                 d_lon=data.get("d_lon"),
                 fecha_programada=data.get("fecha_programada"),
+                modo=data.get("modo"),
             )
     except ValueError as e:
         return jsonify(ok=False, error=str(e)), 400

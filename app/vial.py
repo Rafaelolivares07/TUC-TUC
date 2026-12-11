@@ -439,8 +439,10 @@ def detectar_peajes(conn, geometria):
 
 
 def calcular_tarifa(conn, tipo_servicio, distancia_km=None, horas=None,
-                    o_lat=None, o_lon=None, d_lat=None, d_lon=None, fecha_programada=None):
-    """Tarifa modo carro. Con coordenadas calcula la ruta si falta distancia.
+                    o_lat=None, o_lon=None, d_lat=None, d_lon=None, fecha_programada=None,
+                    modo=None):
+    """Tarifa modo carro (transporte/acompanamiento) o mercancia (express/reparto).
+    Con coordenadas calcula la ruta si falta distancia.
 
     Retorna dict tarifa/desglose. ValueError si faltan datos o tipo invalido.
     """
@@ -506,6 +508,50 @@ def calcular_tarifa(conn, tipo_servicio, distancia_km=None, horas=None,
                 "horas": horas,
                 "tarifa_hora": int(tarifa_hora),
                 "horas_minimo": int(horas_minimo),
+                "total": int(total),
+            },
+        }
+    if tipo_servicio == "mercancia":
+        modo = (modo or "express").strip().lower()
+        if modo not in ("express", "reparto"):
+            raise ValueError("modo inválido (express|reparto)")
+        if distancia_km is None:
+            distancia_km = parametro_transporte(conn, "mercancia_km_promedio", 8)
+            fuente_distancia = "promedio"
+        base = parametro_transporte(conn, "mercancia_base_" + modo,
+                                    3500 if modo == "express" else 2000)
+        ingreso = parametro_transporte(conn, "mercancia_ingreso_hora", 20000)
+        v_pico = parametro_transporte(conn, "transporte_velocidad_pico", 10)
+        v_valle = parametro_transporte(conn, "transporte_velocidad_valle", 17)
+        cargue_min = parametro_transporte(conn, "mercancia_tiempo_cargue", 4)
+        redondeo = parametro_transporte(conn, "transporte_redondeo_tarifa", 500)
+        comision = parametro_transporte(conn, "transporte_comision_plataforma", 10)
+        fecha_eval = None
+        if fecha_programada:
+            try:
+                fecha_eval = datetime.fromisoformat(fecha_programada)
+            except ValueError:
+                fecha_eval = None
+        pico = es_hora_pico(conn, fecha_eval)
+        velocidad = v_pico if pico else v_valle
+        tarifa_km = ingreso / velocidad
+        recorrido = round(distancia_km * tarifa_km / redondeo) * redondeo
+        cargue = round((cargue_min / 60) * ingreso / redondeo) * redondeo
+        total = base + recorrido + cargue + total_peajes
+        return {
+            "tarifa": int(total),
+            "desglose": {
+                "modo": modo,
+                "base": int(base),
+                "recorrido": int(recorrido),
+                "cargue": int(cargue),
+                "tarifa_km": round(tarifa_km),
+                "hora_pico": pico,
+                "comision_pct": float(comision),
+                "peajes": peajes,
+                "total_peajes": int(total_peajes),
+                "distancia_km": round(distancia_km, 2),
+                "distancia_fuente": fuente_distancia,
                 "total": int(total),
             },
         }

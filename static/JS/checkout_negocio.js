@@ -65,6 +65,8 @@ var CN = (function () {
             texto = 'Este negocio no ofrece domicilio.';
         } else if (!st.lat || !st.lon) {
             texto = 'Comparte tu ubicacion para calcular el domicilio.';
+        } else if (!st.cot) {
+            texto = 'No se pudo cotizar, revisa tu conexion e intenta de nuevo.';
         }
         pintaModo();
         if (txt) txt.textContent = texto;
@@ -170,7 +172,7 @@ var CN = (function () {
         if (!nombre) { toastLocal('Ingresa tu nombre', true); return; }
         var telLimpio = telefono.replace(/\D/g, '');
         if (telLimpio.length < 10) { toastLocal('Celular debe tener al menos 10 digitos', true); return; }
-        if (st.entrega === 'domicilio' && !direccion) { toastLocal('Ingresa la direccion de entrega', true); return; }
+        if (st.entrega === 'domicilio' && !direccion && !(st.lat && st.lon)) { toastLocal('Escribe tu direccion o marca tu ubicacion', true); return; }
         var dom = estado();
         if (dom.estado === 'no_ofrece') { toastLocal('Este negocio no ofrece domicilio', true); return; }
         if (dom.estado === 'fuera_cobertura') { toastLocal('Tu ubicacion esta fuera de cobertura', true); return; }

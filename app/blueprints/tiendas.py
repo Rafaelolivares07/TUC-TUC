@@ -897,21 +897,6 @@ def tienda_publica(slug):
         if marketplace_compra:
             from .marketplace import datos_comprador
             cliente_data = datos_comprador()
-        elif session.get('usuario_id'):
-            conn2 = get_db_connection()
-            try:
-                tercero = conn2.execute(
-                    "SELECT nombre, telefono, direccion FROM terceros WHERE id = %s", (session['usuario_id'],)
-                ).fetchone()
-                if tercero:
-                    cliente_data = {
-                        'nombre': tercero['nombre'],
-                        'telefono': tercero['telefono'] or '',
-                        'direccion': tercero['direccion'] or '',
-                        'cliente_id': session['usuario_id']
-                    }
-            finally:
-                conn2.close()
         visita = _registrar_visita_generica(
             conn,
             'tienda',

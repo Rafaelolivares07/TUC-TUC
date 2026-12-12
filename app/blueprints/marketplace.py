@@ -1053,15 +1053,19 @@ def datos_pedido(data, *, restaurante=False):
         raise ValueError("Revisa los datos de tu pedido.")
     entrega = data.get("tipo_entrega")
     direccion = _texto(data.get("direccion_cliente"), 250)
-    if entrega not in ("domicilio", "recoger") or (entrega == "domicilio" and not direccion):
+    _lat = _coordenada(data.get("cliente_lat"), 90)
+    _lon = _coordenada(data.get("cliente_lon"), 180)
+    if entrega not in ("domicilio", "recoger"):
         raise ValueError("Elige cómo quieres recibir tu pedido.")
+    if entrega == "domicilio" and not direccion and (_lat is None or _lon is None):
+        raise ValueError("Escribe tu dirección o marca tu ubicación.")
     pedido = dict(
         cliente_id=perfil["cliente_id"], nombre_cliente=perfil["nombre"],
         telefono_cliente=perfil["telefono"], tipo_entrega=entrega,
         direccion_cliente=direccion, notas=_texto(data.get("notas"), 500),
         metodo_pago=_texto(data.get("metodo_pago"), 50) or "efectivo",
-        cliente_lat=_coordenada(data.get("cliente_lat"), 90),
-        cliente_lon=_coordenada(data.get("cliente_lon"), 180),
+        cliente_lat=_lat,
+        cliente_lon=_lon,
         modo_domicilio=validar_modo_domicilio(data, entrega),
     )
     if not restaurante:

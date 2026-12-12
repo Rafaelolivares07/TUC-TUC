@@ -16267,9 +16267,18 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
         for o in pendientes:
             if o['del_mes']:
                 _tpc += o['monto']
-            _cells = [o['fecha'], o['cuenta'], _pdf_sanitize(o['descripcion']), o['estado'].upper(), 'SI' if o['del_mes'] else 'NO', _pdf_money(o['monto'])]
-            for i, val in enumerate(_cells):
-                pdf.cell(_cw2[i], 6, val, border=1, align='R' if i == 5 else ('C' if i in (0, 3, 4) else 'L'))
+            _desc = _pdf_sanitize(o['descripcion'])
+            _hr = 6 * max(1, len(pdf.multi_cell(_cw2[2], 6, _desc, split_only=True)))
+            if pdf.get_y() + _hr > 270:
+                pdf.add_page()
+            _x0, _y0 = pdf.get_x(), pdf.get_y()
+            pdf.cell(_cw2[0], _hr, o['fecha'], border=1, align='C')
+            pdf.cell(_cw2[1], _hr, o['cuenta'], border=1, align='L')
+            pdf.multi_cell(_cw2[2], 6, _desc, border=1, align='L')
+            pdf.set_xy(_x0 + _cw2[0] + _cw2[1] + _cw2[2], _y0)
+            pdf.cell(_cw2[3], _hr, o['estado'].upper(), border=1, align='C')
+            pdf.cell(_cw2[4], _hr, 'SI' if o['del_mes'] else 'NO', border=1, align='C')
+            pdf.cell(_cw2[5], _hr, _pdf_money(o['monto']), border=1, align='R')
             pdf.ln()
         pdf.set_font('Helvetica', 'B', 8)
         pdf.set_fill_color(*_SLATE['100'])

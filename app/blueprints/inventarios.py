@@ -14954,6 +14954,200 @@ def _etiqueta_mes(yyyymm):
         return yyyymm
 
 
+def _siguiente_ocurrencia(frecuencia, dia_semana, dia_mes, hora_val, desde):
+    """Porte local de contabilidad._calcular_proximo (evita import circular)."""
+    import calendar as _cal
+    import datetime as _dti
+    base = desde or _dti.datetime.now()
+    if hasattr(hora_val, 'hour'):
+        h, m = hora_val.hour, hora_val.minute
+    else:
+        partes = str(hora_val or '8:00')[:5].split(':')
+        h = int(partes[0])
+        m = int(partes[1]) if len(partes) > 1 else 0
+    if frecuencia == 'diario':
+        p = base.replace(hour=h, minute=m, second=0, microsecond=0)
+        if p <= base:
+            p += _dti.timedelta(days=1)
+    elif frecuencia == 'semanal':
+        dias = (int(dia_semana or 0) - base.weekday()) % 7
+        p = (base + _dti.timedelta(days=dias)).replace(hour=h, minute=m, second=0, microsecond=0)
+        if p <= base:
+            p += _dti.timedelta(weeks=1)
+    else:
+        dia = min(max(int(dia_mes or 1), 1), 31)
+        salto = {'mensual': 1, 'bimestral': 2, 'trimestral': 3, 'semestral': 6, 'anual': 12}.get(frecuencia, 1)
+        _fin = lambda a, mm: _cal.monthrange(a, mm)[1]
+        p = base.replace(day=min(dia, _fin(base.year, base.month)), hour=h, minute=m, second=0, microsecond=0)
+        if p <= base:
+            mes, ano = base.month + salto, base.year
+            while mes > 12:
+                mes, ano = mes - 12, ano + 1
+            p = p.replace(year=ano, month=mes, day=min(dia, _fin(ano, mes)))
+    return p
+
+
+def _ocurrencias_programadas(conn, negocio_id, anio, mes, centro_utilidad_id=None, hoy=None):
+    """Ocurrencias pendientes con fecha <= fin de mes (gasto fijo/suscripcion + amortizacion).
+
+    Solo debito a gasto (5/6/7 sin 614x), monto > 0. Respeta filtro de centro
+    (+distribucion). estado vencida/futura; del_mes indica fecha dentro del mes.
+    """
+    import calendar as _cal
+    import datetime as _dti
+    if hoy is None:
+        try:
+            from zoneinfo import ZoneInfo as _ZI
+            from datetime import datetime as _dtx
+            hoy = _dtx.now(_ZI('America/Bogota')).date()
+        except Exception:
+            hoy = _dti.date.today()
+    _fin = _dti.date(anio, mes, _cal.monthrange(anio, mes)[1])
+    try:
+        _fcu = int(centro_utilidad_id)
+        if _fcu <= 0:
+            _fcu = None
+    except (ValueError, TypeError):
+        _fcu = None
+
+    def _es_gasto(cod):
+        c = str(cod or '').strip()
+        if c.startswith('6140') or c.startswith('6141'):
+            return False
+        return c.startswith('5') or c.startswith('6') or c.startswith('7')
+
+    def _share(v, monto):
+        dist = v.get('distribucion_centros') or []
+        if _fcu is None:
+            if dist:
+                return sum(float(dc.get('monto') or 0.0) for dc in dist)
+            return float(monto)
+        if dist:
+            tot = 0.0
+            for dc in dist:
+                try:
+                    cid = int(dc.get('centro_utilidad_id') or dc.get('id') or 0)
+                except (ValueError, TypeError):
+                    continue
+                if cid == _fcu:
+                    tot += float(dc.get('monto') or 0.0)
+            return tot
+        try:
+            eff = int(v.get('centro_utilidad_id') or 1)
+        except (ValueError, TypeError):
+            eff = 1
+        return float(monto) if eff == _fcu else 0.0
+
+    def _cu_txt(v):
+        dist = v.get('distribucion_centros') or []
+        if dist:
+            return 'varios'
+        return str(v.get('centro_utilidad_id') or 1)
+
+    rows = conn.execute("""
+        SELECT id, descripcion, frecuencia, dia_semana, dia_mes, hora,
+               variables_h, proximo_ejecutado
+        FROM programaciones_contables
+        WHERE negocio_id = %s AND activo IS TRUE
+    """, (negocio_id,)).fetchall()
+
+    out = []
+    for r in rows:
+        v = dict(r['variables_h'] or {})
+        is_amort = bool(v.get('cuenta_debito') and v.get('cuenta_credito') and v.get('movimiento_origen_id'))
+        is_gf = (v.get('tipo_programacion') == 'gasto_fijo_recurrente' or v.get('monto_recurrente'))
+        if not (is_amort or is_gf):
+            continue
+        cod = str(v.get('cuenta_debito') or '').strip()
+        if not _es_gasto(cod):
+            continue
+        desc = (v.get('concepto') or r['descripcion'] or '').strip() or 'Programada'
+        if is_amort:
+            _pf = v.get('proxima_fecha_cuota')
+            try:
+                _f0 = _dti.date(int(str(_pf)[:4]), int(str(_pf)[5:7]), int(str(_pf)[8:10])) if _pf else None
+            except (ValueError, TypeError):
+                _f0 = None
+            if _f0 is None:
+                _px0 = r['proximo_ejecutado']
+                _f0 = _px0.date() if hasattr(_px0, 'date') else None
+            if _f0 is None:
+                continue
+            rest = int(v.get('cuotas_restantes') or 0)
+            cron = v.get('cronograma') or []
+            _cf = float(v.get('cuota_final') or 0.0)
+            _mc = float(v.get('monto_cuota') or 0.0)
+            _f = _f0
+            _i = 0
+            _g = 0
+            while _f <= _fin and rest > 0 and _g < 40:
+                _g += 1
+                if _i < len(cron):
+                    _m = float(cron[_i].get('monto', _mc) or 0.0)
+                else:
+                    _m = _cf if (rest == 1 and _cf > 0) else _mc
+                _sh = _share(v, _m)
+                if _sh > 0:
+                    out.append({'prog_id': r['id'], 'fecha': _f.isoformat(), 'monto': round(_sh, 2),
+                                'estado': 'vencida' if _f <= hoy else 'futura',
+                                'del_mes': (_f.year == anio and _f.month == mes),
+                                'descripcion': desc, 'cuenta': cod, 'centro': _cu_txt(v),
+                                'tipo': 'amortizacion'})
+                _nm = _f.month + 1
+                _ny = _f.year + (1 if _nm > 12 else 0)
+                if _nm > 12:
+                    _nm = 1
+                _f = _dti.date(_ny, _nm, min(_f.day, _cal.monthrange(_ny, _nm)[1]))
+                rest -= 1
+                _i += 1
+        else:
+            _monto = float(v.get('monto_recurrente') or v.get('monto') or 0.0)
+            if _monto <= 0:
+                continue
+            _px = r['proximo_ejecutado']
+            if _px is None:
+                continue
+            if hasattr(_px, 'year'):
+                _occ = _px if hasattr(_px, 'hour') else _dti.datetime(_px.year, _px.month, _px.day, 8, 0)
+            else:
+                try:
+                    _occ = _dti.datetime.strptime(str(_px)[:19], '%Y-%m-%d %H:%M:%S')
+                except (ValueError, TypeError):
+                    try:
+                        _dd = _dti.datetime.strptime(str(_px)[:10], '%Y-%m-%d')
+                        _occ = _dd.replace(hour=8)
+                    except (ValueError, TypeError):
+                        continue
+            _g = 0
+            while _occ.date() <= _fin and _g < 40:
+                _g += 1
+                _sh = _share(v, _monto)
+                if _sh > 0:
+                    _fd = _occ.date()
+                    out.append({'prog_id': r['id'], 'fecha': _fd.isoformat(), 'monto': round(_sh, 2),
+                                'estado': 'vencida' if _fd <= hoy else 'futura',
+                                'del_mes': (_fd.year == anio and _fd.month == mes),
+                                'descripcion': desc, 'cuenta': cod, 'centro': _cu_txt(v),
+                                'tipo': 'gasto_fijo'})
+                _occ = _siguiente_ocurrencia(r['frecuencia'], r['dia_semana'], r['dia_mes'], r['hora'], _occ)
+    out.sort(key=lambda o: (o['fecha'], o['prog_id']))
+    return out
+
+
+def _aplicar_por_causar(conn, negocio_id, mensual, centro_utilidad_id):
+    """Anexa por_causar a la fila proyectada. Retorna lista pendientes."""
+    for m in mensual:
+        m.setdefault('por_causar', 0.0)
+    pm = next((x for x in mensual if x.get('es_proyeccion')), None)
+    if pm is None:
+        return []
+    pend = _ocurrencias_programadas(conn, negocio_id, int(pm['mes'][:4]), int(pm['mes'][5:7]), centro_utilidad_id=centro_utilidad_id)
+    pc = round(sum(o['monto'] for o in pend if o['del_mes']), 2)
+    pm['por_causar'] = pc
+    pm['proy_resultado'] = pm.get('proy_margen', 0.0) - pc
+    return pend
+
+
 def _otros_pyg_mensual(conn, negocio_id, desde, hasta, centro_utilidad_id=None):
     """{mes: (otros, noop_ing)} con la extraccion del PyG (api_estado_resultados_get).
 
@@ -15151,6 +15345,7 @@ def api_reporte_ventas_costos_mensual(negocio_id):
         costo_hora_ef = costo_hora_mod if mod_activo_mod else 0.0
 
         mensual = _query_reporte_ventas_costos_mensual(conn, negocio_id, desde, hasta, centro_utilidad_id=centro_utilidad_id, costo_hora_mod=costo_hora_ef, personas_mod=personas_mod, hora_desde=hora_desde, hora_hasta=hora_hasta)
+        pendientes = _aplicar_por_causar(conn, negocio_id, mensual, centro_utilidad_id)
         tot = {'ventas': 0.0, 'insumos': 0.0, 'minutos': 0.0, 'mod': 0.0, 'costo': 0.0, 'margen': 0.0, 'otros': 0.0, 'noop_ing': 0.0, 'resultado': 0.0}
         for m in mensual:
             for k in tot:
@@ -15160,6 +15355,7 @@ def api_reporte_ventas_costos_mensual(negocio_id):
         return jsonify({
             'ok': True,
             'mensual': mensual,
+            'pendientes': pendientes,
             'totales': tot,
             'costo_hora_mod': costo_hora_mod,
             'personas_mod': personas_mod,
@@ -15671,6 +15867,7 @@ def api_reporte_ventas_costos_pdf(negocio_id):
         modo_pdf = (request.args.get('modo') or 'producto').strip().lower()
         if modo_pdf == 'mensual':
             datos_mensual = _query_reporte_ventas_costos_mensual(conn, negocio_id, desde, hasta, centro_utilidad_id=centro_utilidad_id, costo_hora_mod=costo_hora_mod, personas_mod=personas_mod_pdf, hora_desde=hora_desde, hora_hasta=hora_hasta)
+            _pend_pdf = _aplicar_por_causar(conn, negocio_id, datos_mensual, centro_utilidad_id)
             datos = []
         else:
             datos = _query_reporte_ventas_costos(conn, negocio_id, desde, hasta, centro_utilidad_id=centro_utilidad_id, costo_hora_mod=costo_hora_mod, personas_mod=personas_mod_pdf, hora_desde=hora_desde, hora_hasta=hora_hasta)
@@ -15688,7 +15885,7 @@ def api_reporte_ventas_costos_pdf(negocio_id):
 
         conn.close()
         if modo_pdf == 'mensual':
-            pdf = _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, datos_mensual, centro_info=centro_info, costo_hora_mod=costo_hora_mod, personas_mod=personas_mod_pdf, hora_desde=hora_desde, hora_hasta=hora_hasta)
+            pdf = _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, datos_mensual, centro_info=centro_info, costo_hora_mod=costo_hora_mod, personas_mod=personas_mod_pdf, hora_desde=hora_desde, hora_hasta=hora_hasta, pendientes=_pend_pdf)
         else:
             pdf = _pdf_reporte_ventas_costos(nombre_negocio, desde, hasta, datos, centro_info=centro_info, costo_hora_mod=costo_hora_mod, personas_mod=personas_mod_pdf, hora_desde=hora_desde, hora_hasta=hora_hasta)
         resp = Response(bytes(pdf.output()), mimetype='application/pdf')
@@ -15703,7 +15900,7 @@ def api_reporte_ventas_costos_pdf(negocio_id):
 
 
 # ---------------------------------------------------------------------------
-def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, centro_info=None, costo_hora_mod=0.0, personas_mod=1.0, hora_desde=None, hora_hasta=None):
+def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, centro_info=None, costo_hora_mod=0.0, personas_mod=1.0, hora_desde=None, hora_hasta=None, pendientes=None):
     pdf = FPDF(format='letter', unit='mm')
     pdf.set_auto_page_break(auto=True, margin=14)
     pdf.add_page()
@@ -15736,6 +15933,7 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
         tot_i += _pm.get('proy_insumos', 0)
         tot_d += _pm.get('proy_mod', 0)
         tot_c += _pm.get('proy_costo', 0)
+        tot_o += _pm.get('por_causar', 0)
         tot_m = tot_v - tot_c
         tot_r = tot_m - tot_o + sum(m.get('noop_ing', 0) for m in mensual)
         pct = (tot_m / tot_v * 100.0) if tot_v else 0.0
@@ -15806,6 +16004,33 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
     for i, val in enumerate(foot):
         pdf.cell(col_w[i], 6, val, border=1, align='C' if i > 0 else 'L', fill=True)
     pdf.ln()
+
+    if pendientes:
+        pdf.ln(3)
+        pdf.set_font('Helvetica', 'B', 10)
+        _tmes = _pm['etiqueta'] if _pm is not None else ''
+        pdf.cell(0, 6, _pdf_sanitize('Causaciones programadas pendientes - %s' % _tmes), ln=1, align='L')
+        _cw2 = [22, 24, 78, 24, 16, 26]
+        _hh2 = ['Fecha', 'Cuenta', 'Descripcion', 'Estado', 'Suma', 'Monto']
+        pdf.set_font('Helvetica', 'B', 8)
+        pdf.set_fill_color(230, 230, 230)
+        for i, h in enumerate(_hh2):
+            pdf.cell(_cw2[i], 6, h, border=1, align='C', fill=True)
+        pdf.ln()
+        pdf.set_font('Helvetica', '', 8)
+        _tpc = 0.0
+        for o in pendientes:
+            if o['del_mes']:
+                _tpc += o['monto']
+            _cells = [o['fecha'], o['cuenta'], _pdf_sanitize(o['descripcion']), o['estado'].upper(), 'SI' if o['del_mes'] else 'NO', _pdf_money(o['monto'])]
+            for i, val in enumerate(_cells):
+                pdf.cell(_cw2[i], 6, val, border=1, align='R' if i == 5 else ('C' if i in (0, 3, 4) else 'L'))
+            pdf.ln()
+        pdf.set_font('Helvetica', 'B', 8)
+        pdf.set_fill_color(235, 245, 235)
+        pdf.cell(164, 6, 'POR CAUSAR DEL MES', border=1, align='R', fill=True)
+        pdf.cell(26, 6, _pdf_money(_tpc), border=1, align='R', fill=True)
+        pdf.ln()
 
     _pdf_firma_tuctuc(pdf)
 

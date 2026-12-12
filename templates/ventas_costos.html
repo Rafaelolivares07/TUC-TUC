@@ -280,13 +280,28 @@
       <div id="vc-bloque-mensual" class="hidden">
         <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
           <h3 class="text-sm font-extrabold tracking-tight text-slate-900">Totales por mes</h3>
+          <div class="flex items-center gap-2">
           <span class="inline-flex rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
             <button id="btn-graf-barras" type="button" onclick="setGrafVC('barras')" class="px-3.5 py-1.5 text-xs font-bold transition bg-slate-800 text-white cursor-pointer">Barras</button>
             <button id="btn-graf-lineas" type="button" onclick="setGrafVC('lineas')" class="px-3.5 py-1.5 text-xs font-bold transition bg-white text-slate-500 hover:bg-slate-100 cursor-pointer">Líneas</button>
           </span>
+            <button id="btn-graf-full" type="button" onclick="toggleFullGrafVC()" title="Ver gráfico en pantalla completa" class="px-3 py-1.5 text-xs font-bold transition bg-white text-slate-500 hover:bg-slate-100 cursor-pointer rounded-xl border border-slate-200 shadow-2xs">⛶ Pantalla completa</button>
+          </div>
+        </div>
+        <style>
+          #vc-graf-full:fullscreen { background:#fff; padding:16px; overflow:auto; }
+          #vc-graf-full:fullscreen #vc-grafico { border:none; margin-bottom:4px; }
+          .vc-full-only { display:none; }
+          #vc-graf-full:fullscreen .vc-full-only { display:flex; }
+        </style>
+        <div id="vc-graf-full" class="rounded-xl">
+        <div class="vc-full-only items-center justify-between mb-2">
+          <h3 class="text-sm font-extrabold text-slate-900">Ventas, Costos y Margen por Mes</h3>
+          <button type="button" onclick="document.exitFullscreen()" class="px-3 py-1.5 text-xs font-bold bg-slate-800 text-white rounded-xl cursor-pointer">✕ Salir (ESC)</button>
         </div>
         <div id="vc-grafico" class="rounded-xl border border-slate-200 bg-white p-2 mb-2 overflow-x-auto"></div>
         <p id="vc-nota-proy" class="hidden text-[11px] text-slate-500 font-medium mb-4"></p>
+        </div>
         <div class="overflow-x-auto rounded-xl border border-slate-200">
           <table class="w-full text-left border-collapse">
             <thead class="sticky top-0 z-10">
@@ -303,6 +318,23 @@
             </thead>
             <tbody id="tabla-mensual" class="divide-y divide-gray-100"></tbody>
             <tfoot id="tabla-mensual-foot" class="bg-gray-50/50 font-bold border-t border-gray-200"></tfoot>
+          </table>
+        </div>
+        <div id="vc-rep-pend" class="hidden mt-4 overflow-x-auto rounded-xl border border-amber-200">
+          <table class="w-full text-left border-collapse">
+            <caption id="vc-rep-pend-cap" class="text-left text-xs font-extrabold text-amber-800 bg-amber-50 px-3 py-2"></caption>
+            <thead>
+              <tr class="bg-amber-50/60 text-[10px] uppercase text-amber-700 border-b border-amber-100">
+                <th class="px-3 py-2 text-left whitespace-nowrap">Fecha</th>
+                <th class="px-2 py-2 text-left whitespace-nowrap">Cuenta</th>
+                <th class="px-2 py-2 text-left">Descripción</th>
+                <th class="px-2 py-2 text-center whitespace-nowrap">Estado</th>
+                <th class="px-2 py-2 text-center whitespace-nowrap">Suma</th>
+                <th class="px-2 py-2 text-right num whitespace-nowrap">Monto</th>
+              </tr>
+            </thead>
+            <tbody id="vc-rep-pend-body" class="divide-y divide-amber-50 text-xs"></tbody>
+            <tfoot id="vc-rep-pend-foot" class="bg-amber-50/70 font-bold"></tfoot>
           </table>
         </div>
       </div>
@@ -491,7 +523,9 @@
     let sortAscVC = false;
     let modoVC = 'producto';
     let grafVC = 'barras';
+    let grafFullVC = false;
     let datosMensualVC = [];
+    let datosPendVC = [];
     let rangoProdVC = null;
     let rangoMensVC = null;
     let mensualInitVC = false;
@@ -833,6 +867,21 @@
       pintarGraficoVC();
     }
 
+    function toggleFullGrafVC() {
+      const w = document.getElementById('vc-graf-full');
+      if (!w) return;
+      if (document.fullscreenElement) { document.exitFullscreen(); return; }
+      if (w.requestFullscreen) w.requestFullscreen();
+      else if (w.webkitRequestFullscreen) w.webkitRequestFullscreen();
+      else toast('Pantalla completa no disponible', false);
+    }
+    document.addEventListener('fullscreenchange', () => {
+      grafFullVC = !!document.fullscreenElement;
+      const b = document.getElementById('btn-graf-full');
+      if (b) b.textContent = grafFullVC ? '\u26f6 Salir' : '\u26f6 Pantalla completa';
+      pintarGraficoVC();
+    });
+
     function recalcularMesMOD(m) {
       const horaEf = modActivoVC ? costoHoraModVC : 0;
       const nPers = Math.max(1, parseFloat(personasModVC) || 1.0);
@@ -850,7 +899,7 @@
         m.proy_mod = m.mod * f;
         m.proy_costo = m.proy_insumos + m.proy_mod;
         m.proy_margen = m.proy_ventas - m.proy_costo;
-        m.proy_resultado = m.proy_margen;
+        m.proy_resultado = m.proy_margen - (m.por_causar || 0);
       } else {
         m.proy_ventas = 0; m.proy_insumos = 0; m.proy_mod = 0; m.proy_costo = 0; m.proy_margen = 0; m.proy_resultado = 0;
       }
@@ -882,6 +931,7 @@
           if (d.mod_activo_mod === false || d.mod_activo_mod === 0) modActivoVC = false;
           else if (d.mod_activo_mod === true || d.mod_activo_mod === 1) modActivoVC = true;
           datosMensualVC = d.mensual || [];
+          datosPendVC = d.pendientes || [];
           renderMensualVC();
         } else {
           toast(d.error || 'Error al cargar mensual', false);
@@ -933,7 +983,8 @@
       if (pmP) {
         const pvV = pmP.ventas + pmP.proy_ventas, pvC = pmP.costo + pmP.proy_costo, pvM = pvV - pvC;
         const pvP = pvV > 0 ? (pvM / pvV * 100.0) : 0;
-        const pvR = pvM - (pmP.otros || 0) + (pmP.noop_ing || 0);
+        const oMes = (pmP.otros || 0) + (pmP.por_causar || 0);
+        const pvR = pvM - oMes + (pmP.noop_ing || 0);
         const pvRP = pvV > 0 ? (pvR / pvV * 100.0) : 0;
         const pvCls = pvP >= 30 ? 'text-emerald-600' : (pvP >= 15 ? 'text-amber-600' : 'text-rose-600');
         const pvRCls = pvRP >= 20 ? 'text-blue-600' : (pvRP >= 8 ? 'text-amber-600' : 'text-rose-600');
@@ -944,12 +995,12 @@
             <td class="px-2 py-2 text-right num font-mono text-rose-700 font-bold whitespace-nowrap">~${fmtMon(pvC)}</td>
             <td class="px-2 py-2 text-right num font-mono font-semibold whitespace-nowrap ${pvM >= 0 ? 'text-indigo-700' : 'text-rose-600'}">~${fmtMon(pvM)}</td>
             <td class="px-2 py-2 text-right num font-extrabold whitespace-nowrap ${pvCls}">${fmt(pvP)}%</td>
-            <td class="px-2 py-2 text-right num font-mono whitespace-nowrap text-amber-700">${fmtMon(pmP.otros)}</td>
+            <td class="px-2 py-2 text-right num font-mono whitespace-nowrap text-amber-700" title="Causado ${fmtMon(pmP.otros)} + por causar ${fmtMon(pmP.por_causar || 0)}">~${fmtMon(oMes)}</td>
             <td class="px-2 py-2 text-right num font-mono font-bold whitespace-nowrap ${pvR >= 0 ? 'text-blue-700' : 'text-rose-600'}">~${fmtMon(pvR)}</td>
             <td class="px-2 py-2 text-right num font-extrabold whitespace-nowrap ${pvRCls}">${fmt(pvRP)}%</td>
           </tr>
         `;
-        tV += pmP.proy_ventas; tC += pmP.proy_costo; tI += pmP.proy_insumos; tD += pmP.proy_mod;
+        tV += pmP.proy_ventas; tC += pmP.proy_costo; tI += pmP.proy_insumos; tD += pmP.proy_mod; tO += (pmP.por_causar || 0);
       }
       const tM = tV - tC;
       const tR = tM - tO + tN;
@@ -979,19 +1030,52 @@
           <td class="px-2 py-2.5 text-right num font-extrabold whitespace-nowrap ${tRPCls}">${fmt(tRP)}%</td>
         </tr>
       `;
+      renderPendVC();
       pintarGraficoVC();
+    }
+
+    function renderPendVC() {
+      const box = document.getElementById('vc-rep-pend');
+      if (!box) return;
+      const rows = datosPendVC || [];
+      const pm = (datosMensualVC || []).find(m => m.es_proyeccion);
+      if (!rows.length) { box.classList.add('hidden'); return; }
+      box.classList.remove('hidden');
+      document.getElementById('vc-rep-pend-cap').textContent = `Causaciones programadas pendientes \u2014 ${pm ? pm.etiqueta : ''} (suman al proyectado)`;
+      let tot = 0;
+      document.getElementById('vc-rep-pend-body').innerHTML = rows.map(o => {
+        if (o.del_mes) tot += (o.monto || 0);
+        const est = o.estado === 'vencida' ? '<span class="font-bold text-rose-700">VENCIDA</span>' : '<span class="text-slate-500">futura</span>';
+        return `<tr class="border-b border-amber-50">
+          <td class="px-3 py-1.5 whitespace-nowrap font-mono">${vcFmtDia(o.fecha)}</td>
+          <td class="px-2 py-1.5 whitespace-nowrap font-mono">${o.cuenta || ''}</td>
+          <td class="px-2 py-1.5">${o.descripcion || ''}</td>
+          <td class="px-2 py-1.5 text-center whitespace-nowrap">${est}</td>
+          <td class="px-2 py-1.5 text-center font-bold ${o.del_mes ? 'text-emerald-700' : 'text-slate-400'}">${o.del_mes ? 'S\u00cd' : 'no'}</td>
+          <td class="px-2 py-1.5 text-right num font-mono whitespace-nowrap">${fmtMon(o.monto)}</td>
+        </tr>`;
+      }).join('');
+      document.getElementById('vc-rep-pend-foot').innerHTML = `<tr class="text-xs text-amber-900"><td colspan="5" class="px-3 py-2 text-right font-extrabold">POR CAUSAR DEL MES</td><td class="px-2 py-2 text-right num font-mono font-extrabold whitespace-nowrap">${fmtMon(tot)}</td></tr>`;
     }
 
     function pintarGraficoVC() {
       const c = document.getElementById('vc-grafico');
       if (!c) return;
-      c.innerHTML = grafVC === 'lineas' ? vcSvgLineas(datosMensualVC) : vcSvgBarras(datosMensualVC);
+      let FW = 0, FH = 0;
+      if (grafFullVC) {
+        const w = document.getElementById('vc-graf-full');
+        if (w) { FW = Math.max(600, w.clientWidth - 40); FH = Math.max(420, w.clientHeight - 140); }
+      }
+      c.innerHTML = grafVC === 'lineas' ? vcSvgLineas(datosMensualVC, FW, FH) : vcSvgBarras(datosMensualVC, FW, FH);
       const nota = document.getElementById('vc-nota-proy');
       if (nota) {
         const pm = (datosMensualVC || []).find(m => m.es_proyeccion);
         if (pm && pm.dias_base > 0) {
           nota.classList.remove('hidden');
-          nota.textContent = `${pm.etiqueta} en curso: tramo claro = proyección (~${fmtMon(pm.ventas + pm.proy_ventas)}). Promedio ${fmtMon(pm.ventas / pm.dias_base)}/día al ${vcFmtDia(pm.ultimo_dia)} (último facturado); faltan ${pm.dias_faltan} días. Otros gastos: solo lo causado a la fecha (sin proyectar); si faltan fijos por causar, el resultado sale optimista.`;
+          const pcN = pm.por_causar || 0;
+          const nPend = (datosPendVC || []).filter(o => o.del_mes).length;
+          const txtOtros = pcN > 0 ? `Otros gastos: causado ${fmtMon(pm.otros)} + por causar ${fmtMon(pcN)} (${nPend} programada(s), ver detalle abajo).` : 'Otros gastos: solo lo causado a la fecha (sin proyectar); si faltan fijos por causar, el resultado sale optimista.';
+          nota.textContent = `${pm.etiqueta} en curso: tramo claro = proyección (~${fmtMon(pm.ventas + pm.proy_ventas)}). Promedio ${fmtMon(pm.ventas / pm.dias_base)}/día al ${vcFmtDia(pm.ultimo_dia)} (último facturado); faltan ${pm.dias_faltan} días. ${txtOtros}`;
         } else nota.classList.add('hidden');
       }
     }
@@ -1011,15 +1095,15 @@
       let mn = 0, mx = 0;
       for (const m of (datos || [])) {
         mn = Math.min(mn, m.ventas || 0, m.costo || 0, m.margen || 0, m.otros || 0, m.resultado || 0);
-        mx = Math.max(mx, (m.ventas || 0) + (m.proy_ventas || 0), (m.costo || 0) + (m.proy_costo || 0), m.margen || 0, (m.margen || 0) + (m.proy_margen || 0), m.otros || 0, m.resultado || 0, (m.resultado || 0) + (m.proy_resultado || 0));
+        mx = Math.max(mx, (m.ventas || 0) + (m.proy_ventas || 0), (m.costo || 0) + (m.proy_costo || 0), m.margen || 0, (m.margen || 0) + (m.proy_margen || 0), m.otros || 0, (m.otros || 0) + (m.por_causar || 0), m.resultado || 0, (m.resultado || 0) + (m.proy_resultado || 0));
       }
       if (mn === 0 && mx === 0) mx = 1;
       const pad = (mx - mn) * 0.08 || 1;
       return {min: mn - pad, max: mx + pad};
     }
-    function vcTicks(mn, mx) {
+    function vcTicks(mn, mx, ndiv) {
       const span = (mx - mn) || 1;
-      const raw = span / 4;
+      const raw = span / (ndiv || 4);
       const mag = Math.pow(10, Math.floor(Math.log10(raw)));
       const norm = raw / mag;
       const nice = norm <= 1 ? 1 : (norm <= 2 ? 2 : (norm <= 2.5 ? 2.5 : (norm <= 5 ? 5 : 10)));
@@ -1031,15 +1115,15 @@
       if (!out.length) out.push(0);
       return out;
     }
-    function vcBaseSvg(datos, alto) {
+    function vcBaseSvg(datos, alto, ancho, ndiv) {
       const n = Math.max((datos || []).length, 1);
-      const W = Math.max(600, n * 72 + 120), H = alto || 300;
+      const W = ancho || Math.max(600, n * 72 + 120), H = alto || 300;
       const mg = {l: 68, r: 14, t: 14, b: 46};
       const mm = vcMinMax(datos);
       const cw = W - mg.l - mg.r, ch = H - mg.t - mg.b;
       const y = v => mg.t + ch - ((v - mm.min) / (mm.max - mm.min)) * ch;
       let grid = '';
-      const ticks = vcTicks(mm.min, mm.max);
+      const ticks = vcTicks(mm.min, mm.max, ndiv);
       for (const v of ticks) {
         const yy = y(v).toFixed(1);
         grid += `<line x1="${mg.l}" y1="${yy}" x2="${W - mg.r}" y2="${yy}" stroke="#e2e8f0" stroke-width="1"/>`
@@ -1056,9 +1140,10 @@
     function vcEtiq(m) {
       return m.etiqueta || String(m.mes || '');
     }
-    function vcSvgBarras(datos) {
+    function vcSvgBarras(datos, FW, FH) {
       datos = datos || [];
-      const g = vcBaseSvg(datos, 300);
+      const full = !!(FW && FH);
+      const g = vcBaseSvg(datos, full ? FH : 300, full ? FW : 0, full ? 16 : 4);
       const n = Math.max(datos.length, 1);
       const slot = g.cw / n, bw = Math.min(20, slot * 0.2);
       let s = `<svg viewBox="0 0 ${g.W} ${g.H}" width="${g.W}" height="${g.H}" role="img" font-family="Inter,sans-serif">`;
@@ -1067,7 +1152,7 @@
       datos.forEach((m, i) => {
         const cx = g.mg.l + slot * i + slot / 2;
         const colRes = (m.resultado || 0) >= 0 ? '#2563eb' : '#e11d48';
-        const pares = [[m.ventas || 0, m.proy_ventas || 0, '#059669', 'Ventas'], [m.costo || 0, m.proy_costo || 0, '#e11d48', 'Costo'], [m.otros || 0, 0, '#d97706', 'Otros costos y gastos'], [m.resultado || 0, m.proy_resultado || 0, colRes, 'Resultado']];
+        const pares = [[m.ventas || 0, m.proy_ventas || 0, '#059669', 'Ventas'], [m.costo || 0, m.proy_costo || 0, '#e11d48', 'Costo'], [m.otros || 0, m.por_causar || 0, '#d97706', 'Otros costos y gastos'], [m.resultado || 0, m.proy_resultado || 0, colRes, 'Resultado']];
         pares.forEach((p, j) => {
           const v = p[0], pv = p[1], x = cx + (j - 1.5) * (bw + 3), yy = g.y(v), y0 = g.y0;
           const top = Math.min(yy, y0), hh = Math.max(2, Math.abs(yy - y0));
@@ -1093,9 +1178,10 @@
       s += leg + '</g>';
       return s + '</svg>';
     }
-    function vcSvgLineas(datos) {
+    function vcSvgLineas(datos, FW, FH) {
       datos = datos || [];
-      const g = vcBaseSvg(datos, 300);
+      const full = !!(FW && FH);
+      const g = vcBaseSvg(datos, full ? FH : 300, full ? FW : 0, full ? 16 : 4);
       const n = Math.max(datos.length, 1);
       const slot = g.cw / n;
       const series = [
@@ -1138,6 +1224,13 @@
             }
             s += `<circle cx="${xx}" cy="${yP}" r="4" fill="#fff" stroke="${sr.c}" stroke-width="2"><title>${vcEtiq(m)} \u2014 ${sr.nom} proyectado: ${vcFmtMonG(vr + pv)}</title></circle>`;
           });
+          const pcO = m.por_causar || 0;
+          if (pcO > 0) {
+            const xxo = px(i).toFixed(1);
+            const yRo = g.y(m.otros || 0).toFixed(1), yPo = g.y((m.otros || 0) + pcO).toFixed(1);
+            s += `<line x1="${xxo}" y1="${yRo}" x2="${xxo}" y2="${yPo}" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.7"><title>${vcEtiq(m)} \u2014 Otros costos y gastos: causado ${vcFmtMonG(m.otros)} + por causar ${vcFmtMonG(pcO)}</title></line>`;
+            s += `<circle cx="${xxo}" cy="${yPo}" r="4" fill="#fff" stroke="#d97706" stroke-width="2"><title>${vcEtiq(m)} \u2014 Otros costos y gastos proyectado: ${vcFmtMonG((m.otros || 0) + pcO)}</title></circle>`;
+          }
         }
       });
       datos.forEach((m, i) => {

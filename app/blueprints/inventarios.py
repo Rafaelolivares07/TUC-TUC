@@ -15900,23 +15900,238 @@ def api_reporte_ventas_costos_pdf(negocio_id):
 
 
 # ---------------------------------------------------------------------------
+_PDF_SER = {'ventas': (5, 150, 105), 'costo': (225, 29, 72), 'margen': (79, 70, 229),
+            'otros': (217, 119, 6), 'resultado': (37, 99, 235)}
+_PDF_CLARO = {'ventas': (142, 207, 187), 'costo': (241, 153, 172),
+              'otros': (238, 194, 143), 'resultado': (157, 185, 246)}
+_SLATE = {'900': (15, 23, 42), '800': (30, 41, 59), '700': (51, 65, 85),
+          '500': (100, 116, 139), '400': (148, 163, 184), '300': (203, 213, 225),
+          '200': (226, 232, 240), '100': (241, 245, 249), '50': (248, 250, 252)}
+
+
+def _pdf_graf_minmax(mensual):
+    mn, mx = 0.0, 0.0
+    for m in mensual:
+        v = m.get('ventas', 0) or 0
+        c = m.get('costo', 0) or 0
+        mg = m.get('margen', 0) or 0
+        o = m.get('otros', 0) or 0
+        r = m.get('resultado', 0) or 0
+        mn = min(mn, v, c, mg, o, r)
+        mx = max(mx, v + (m.get('proy_ventas', 0) or 0), c + (m.get('proy_costo', 0) or 0),
+                 mg, mg + (m.get('proy_margen', 0) or 0), o, o + (m.get('por_causar', 0) or 0),
+                 r, r + (m.get('proy_resultado', 0) or 0))
+    if mn == 0 and mx == 0:
+        mx = 1.0
+    pad = (mx - mn) * 0.08 or 1.0
+    return mn - pad, mx + pad
+
+
+def _pdf_graf_ticks(mn, mx, n=4):
+    import math as _m
+    span = (mx - mn) or 1.0
+    raw = span / n
+    mag = 10.0 ** _m.floor(_m.log10(raw))
+    norm = raw / mag
+    nice = 1 if norm <= 1 else (2 if norm <= 2 else (2.5 if norm <= 2.5 else (5 if norm <= 5 else 10)))
+    step = nice * mag
+    out, v = [], _m.ceil(mn / step) * step
+    while v <= mx + 1e-9:
+        out.append(round(v / step) * step)
+        v += step
+    return out or [0.0]
+
+
+def _pdf_graf_eje(v):
+    a = abs(v)
+    if a >= 1000000:
+        s = ('%.1f' % (v / 1000000.0)).replace('.', ',').replace(',0', '')
+        return '$%s M' % s
+    if a >= 1000:
+        return '$%d k' % round(v / 1000.0)
+    return '$%d' % round(v)
+
+
+def _pdf_graf_base(pdf, mensual, x0, y0, w, h):
+    mn, mx = _pdf_graf_minmax(mensual)
+    ml, mr, mt, mb = 22.0, 3.0, 4.0, 12.0
+    cw, ch = w - ml - mr, h - mt - mb
+
+    def Y(v):
+        return y0 + mt + ch - ((v - mn) / (mx - mn)) * ch
+
+    pdf.set_draw_color(*_SLATE['200'])
+    pdf.set_line_width(0.1)
+    pdf.set_font('Helvetica', '', 7)
+    pdf.set_text_color(*_SLATE['500'])
+    for t in _pdf_graf_ticks(mn, mx):
+        yy = Y(t)
+        pdf.line(x0 + ml, yy, x0 + w - mr, yy)
+        pdf.set_xy(x0, yy - 2.5)
+        pdf.cell(ml - 1.5, 5, _pdf_graf_eje(t), align='R')
+    yc = Y(0)
+    pdf.set_draw_color(*_SLATE['400'])
+    pdf.set_line_width(0.2)
+    pdf.line(x0 + ml, yc, x0 + w - mr, yc)
+    return Y, yc, ml, mt, mb, cw
+
+
+def _pdf_graf_mes(pdf, cx, slot, y_top, etiqueta):
+    et = (etiqueta or '').split(' ')
+    pdf.set_text_color(*_SLATE['700'])
+    pdf.set_font('Helvetica', '', 7)
+    pdf.set_xy(cx - slot / 2.0, y_top + 1.5)
+    pdf.cell(slot, 4, et[0] if et else '', align='C')
+    if len(et) > 1:
+        pdf.set_font('Helvetica', '', 6)
+        pdf.set_text_color(*_SLATE['500'])
+        pdf.set_xy(cx - slot / 2.0, y_top + 5.5)
+        pdf.cell(slot, 4, et[1], align='C')
+
+
+def _pdf_graf_leyenda(pdf, x0, y0, w, items):
+    pdf.set_font('Helvetica', 'B', 6.5)
+    pdf.set_text_color(*_SLATE['700'])
+    lx = x0 + w - 2.0
+    for txt, col in reversed(items):
+        tw = pdf.get_string_width(txt) + 1.5
+        lx -= (3.6 + tw)
+        if col == 'circ':
+            pdf.set_draw_color(*_SLATE['500'])
+            pdf.set_fill_color(255, 255, 255)
+            pdf.set_line_width(0.3)
+            pdf.ellipse(lx, y0 + 1.0, 3.0, 3.0, style='DF')
+        else:
+            pdf.set_fill_color(*col)
+            pdf.rect(lx, y0 + 1.0, 3.0, 3.0, style='F')
+        pdf.set_xy(lx + 3.6, y0 - 0.4)
+        pdf.cell(tw, 5, txt)
+    pdf.set_line_width(0.2)
+
+
+def _pdf_graf_barras(pdf, mensual, x0, y0, w, h):
+    n = max(len(mensual), 1)
+    Y, yc, ml, mt, mb, cw = _pdf_graf_base(pdf, mensual, x0, y0, w, h)
+    slot = cw / n
+    bw = min(12.0, (slot * 0.9 - 3.6) / 4.0)
+    gap = 1.2
+    for i, m in enumerate(mensual):
+        cx = x0 + ml + slot * i + slot / 2.0
+        res_c = _PDF_SER['resultado'] if (m.get('resultado', 0) or 0) >= 0 else _PDF_SER['costo']
+        pares = [(m.get('ventas', 0) or 0, m.get('proy_ventas', 0) or 0, _PDF_SER['ventas'], _PDF_CLARO['ventas']),
+                 (m.get('costo', 0) or 0, m.get('proy_costo', 0) or 0, _PDF_SER['costo'], _PDF_CLARO['costo']),
+                 (m.get('otros', 0) or 0, m.get('por_causar', 0) or 0, _PDF_SER['otros'], _PDF_CLARO['otros']),
+                 (m.get('resultado', 0) or 0, m.get('proy_resultado', 0) or 0, res_c, _PDF_CLARO['resultado'])]
+        for j, (v, pv, col, cla) in enumerate(pares):
+            bx = cx + (j - 1.5) * (bw + gap)
+            yy = Y(v)
+            pdf.set_fill_color(*col)
+            pdf.rect(bx, min(yy, yc), bw, max(0.6, abs(yy - yc)), style='F')
+            if m.get('es_proyeccion') and pv != 0:
+                yT = Y(v + pv)
+                pdf.set_fill_color(*cla)
+                pdf.rect(bx, min(yy, yT), bw, max(0.6, abs(yy - yT)), style='F')
+        _pdf_graf_mes(pdf, cx, slot, y0 + h - mb, m.get('etiqueta'))
+    leg = [('Ventas', _PDF_SER['ventas']), ('Costo', _PDF_SER['costo']),
+           ('Otros', _PDF_SER['otros']), ('Resultado', _PDF_SER['resultado'])]
+    if any(m.get('es_proyeccion') for m in mensual):
+        leg = [('Proyectado', _PDF_CLARO['ventas'])] + leg
+    _pdf_graf_leyenda(pdf, x0, y0, w, leg)
+
+
+def _pdf_graf_lineas(pdf, mensual, x0, y0, w, h):
+    n = max(len(mensual), 1)
+    Y, yc, ml, mt, mb, cw = _pdf_graf_base(pdf, mensual, x0, y0, w, h)
+    slot = cw / n
+
+    def PX(i):
+        return x0 + ml + slot * i + slot / 2.0
+
+    series = [('ventas', 'proy_ventas', _PDF_SER['ventas'], 'Ventas'),
+              ('costo', 'proy_costo', _PDF_SER['costo'], 'Costo'),
+              ('margen', 'proy_margen', _PDF_SER['margen'], 'Margen'),
+              ('otros', 'por_causar', _PDF_SER['otros'], 'Otros'),
+              ('resultado', 'proy_resultado', _PDF_SER['resultado'], 'Resultado')]
+    for k, pk, col, _nom in series:
+        pdf.set_draw_color(*col)
+        pdf.set_line_width(0.5)
+        prev = None
+        for i, m in enumerate(mensual):
+            if m.get('es_proyeccion'):
+                prev = None
+                continue
+            pt = (PX(i), Y(m.get(k, 0) or 0))
+            if prev is not None:
+                pdf.line(prev[0], prev[1], pt[0], pt[1])
+            prev = pt
+        pdf.set_fill_color(*col)
+        for i, m in enumerate(mensual):
+            if m.get('es_proyeccion'):
+                continue
+            xx, yy = PX(i), Y(m.get(k, 0) or 0)
+            pdf.ellipse(xx - 0.9, yy - 0.9, 1.8, 1.8, style='F')
+    for i, m in enumerate(mensual):
+        if not m.get('es_proyeccion'):
+            continue
+        for k, pk, col, _nom in series:
+            vr = m.get(k, 0) or 0
+            pv = m.get(pk, 0) or 0
+            xx, yP = PX(i), Y(vr + pv)
+            pdf.set_draw_color(*col)
+            if i > 0:
+                db = m.get('dias_base', 0) or 0
+                dm = m.get('dias_mes', 0) or 1
+                f = min(0.95, max(0.05, db / dm))
+                xA = PX(i - 1)
+                yA = Y(mensual[i - 1].get(k, 0) or 0)
+                xc = xA + (xx - xA) * f
+                yc2 = yA + (yP - yA) * f
+                pdf.set_line_width(0.6)
+                pdf.line(xA, yA, xc, yc2)
+                pdf.set_dash_pattern(2, 1.5)
+                pdf.set_line_width(0.45)
+                pdf.line(xc, yc2, xx, yP)
+                pdf.set_dash_pattern()
+            else:
+                pdf.set_dash_pattern(2, 1.5)
+                pdf.set_line_width(0.45)
+                pdf.line(xx, Y(vr), xx, yP)
+                pdf.set_dash_pattern()
+            pdf.set_line_width(0.4)
+            pdf.set_fill_color(255, 255, 255)
+            pdf.ellipse(xx - 1.2, yP - 1.2, 2.4, 2.4, style='DF')
+    for i, m in enumerate(mensual):
+        _pdf_graf_mes(pdf, PX(i), slot, y0 + h - mb, m.get('etiqueta'))
+    leg = [(nom, col) for _k, _p, col, nom in series]
+    if any(m.get('es_proyeccion') for m in mensual):
+        leg = leg + [('Proyectado', 'circ')]
+    _pdf_graf_leyenda(pdf, x0, y0, w, leg)
+    pdf.set_line_width(0.2)
+
+
 def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, centro_info=None, costo_hora_mod=0.0, personas_mod=1.0, hora_desde=None, hora_hasta=None, pendientes=None):
     pdf = FPDF(format='letter', unit='mm')
     pdf.set_auto_page_break(auto=True, margin=14)
     pdf.add_page()
 
     pdf.set_font('Helvetica', 'B', 15)
+    pdf.set_text_color(*_SLATE['900'])
     pdf.cell(0, 9, _pdf_sanitize(nombre_negocio), ln=1, align='C')
     pdf.set_font('Helvetica', 'B', 11)
+    pdf.set_text_color(*_SLATE['700'])
+    pdf.set_text_color(*_SLATE['700'])
     sub_title = f"Ventas, Costos y Margen por Mes — {centro_info['codigo']} ({centro_info['nombre']})" if centro_info else "Ventas, Costos y Margen por Mes (Consolidado)"
+    pdf.set_text_color(*_SLATE['700'])
     pdf.cell(0, 6, _pdf_sanitize(sub_title), ln=1, align='C')
     pdf.set_font('Helvetica', '', 9)
+    pdf.set_text_color(*_SLATE['500'])
     rango_txt = f'Rango: {desde} al {hasta}'
     _hd = hora_desde or '00:00'
     _hh = hora_hasta or '23:59'
     if (hora_desde or hora_hasta) and not (_hd == '00:00' and _hh == '23:59'):
         rango_txt += f' ({_hd} - {_hh})'
     pdf.cell(0, 5, rango_txt, ln=1, align='C')
+    pdf.set_text_color(*_SLATE['900'])
 
     tot_v = sum(m['ventas'] for m in mensual)
     tot_i = sum(m['insumos'] for m in mensual)
@@ -15940,7 +16155,8 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
         pct_r = (tot_r / tot_v * 100.0) if tot_v else 0.0
 
     pdf.ln(2)
-    pdf.set_font('Helvetica', 'B', 8)
+    pdf.set_font('Helvetica', '', 8)
+    pdf.set_text_color(*_SLATE['700'])
     if float(costo_hora_mod or 0) > 0 or tot_d > 0:
         npdf = float(personas_mod or 1.0)
         if npdf <= 0:
@@ -15954,19 +16170,25 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
 
     has_mod = (float(costo_hora_mod or 0) > 0 or tot_d > 0)
     if has_mod:
-        col_w = [18, 18, 14, 12, 15, 15, 9, 16, 16, 9]
+        col_w = [36, 20, 18, 14, 20, 20, 10, 18, 18, 10]
         headers = ['Mes', 'Ventas', 'Insumos', 'MOD', 'Costo', 'Margen', '%', 'Otros', 'Result', '%R']
     else:
-        col_w = [22, 22, 20, 18, 9, 20, 20, 9]
+        col_w = [42, 23, 23, 23, 12, 23, 23, 12]
         headers = ['Mes', 'Ventas', 'Costo', 'Margen', '%', 'Otros', 'Result', '%R']
 
     pdf.set_font('Helvetica', 'B', 7.5)
-    pdf.set_fill_color(230, 230, 230)
+    pdf.set_fill_color(*_SLATE['900'])
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_draw_color(*_SLATE['200'])
+    pdf.set_line_width(0.1)
     for i, h in enumerate(headers):
         pdf.cell(col_w[i], 6, h, border=1, align='C', fill=True)
     pdf.ln()
+    pdf.set_text_color(*_SLATE['900'])
 
     pdf.set_font('Helvetica', '', 7.5)
+    pdf.set_draw_color(*_SLATE['200'])
+    pdf.set_line_width(0.1)
     for m in mensual:
         fila = [_pdf_sanitize(m['etiqueta']), _pdf_money(m['ventas'])]
         if has_mod:
@@ -15985,7 +16207,8 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
         _pv_p = (_pv_m / _pv_v * 100.0) if _pv_v else 0.0
         _pv_r = _pv_m - _pm.get('otros', 0) + _pm.get('noop_ing', 0)
         _pv_rp = (_pv_r / _pv_v * 100.0) if _pv_v else 0.0
-        pdf.set_fill_color(255, 250, 235)
+        pdf.set_fill_color(*_SLATE['100'])
+        pdf.set_text_color(*_SLATE['700'])
         _prow = [_pdf_sanitize(_pm['etiqueta'] + ' proyectado'), '~' + _pdf_money(_pv_v)]
         if has_mod:
             _prow += ['~' + _pdf_money(_pm['insumos'] + _pm.get('proy_insumos', 0)), '~' + _pdf_money(_pm['mod'] + _pm.get('proy_mod', 0))]
@@ -15995,7 +16218,8 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
             pdf.cell(col_w[i], 6, val, border=1, align='C' if i > 0 else 'L', fill=True)
         pdf.ln()
     pdf.set_font('Helvetica', 'B', 7.5)
-    pdf.set_fill_color(235, 245, 235)
+    pdf.set_fill_color(*_SLATE['100'])
+    pdf.set_text_color(*_SLATE['900'])
     foot = [('TOTAL CON PROYECTADO' if _pm is not None else 'TOTALES'), _pdf_money(tot_v)]
     if has_mod:
         foot += [_pdf_money(tot_i), _pdf_money(tot_d)]
@@ -16005,19 +16229,40 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
         pdf.cell(col_w[i], 6, val, border=1, align='C' if i > 0 else 'L', fill=True)
     pdf.ln()
 
+    pdf.add_page()
+    pdf.set_font('Helvetica', 'B', 11)
+    pdf.set_text_color(*_SLATE['800'])
+    pdf.cell(0, 7, 'Grafico de barras', ln=1, align='L')
+    _pdf_graf_barras(pdf, mensual, 10.0, pdf.get_y(), 190.0, 100.0)
+    pdf.set_y(pdf.get_y() + 106.0)
+    pdf.set_text_color(*_SLATE['900'])
+
+    pdf.add_page()
+    pdf.set_font('Helvetica', 'B', 11)
+    pdf.set_text_color(*_SLATE['800'])
+    pdf.cell(0, 7, 'Grafico de lineas', ln=1, align='L')
+    _pdf_graf_lineas(pdf, mensual, 10.0, pdf.get_y(), 190.0, 100.0)
+    pdf.set_y(pdf.get_y() + 106.0)
+    pdf.set_text_color(*_SLATE['900'])
+
     if pendientes:
-        pdf.ln(3)
-        pdf.set_font('Helvetica', 'B', 10)
+        pdf.add_page()
+        pdf.set_font('Helvetica', 'B', 11)
+        pdf.set_text_color(*_SLATE['800'])
         _tmes = _pm['etiqueta'] if _pm is not None else ''
         pdf.cell(0, 6, _pdf_sanitize('Causaciones programadas pendientes - %s' % _tmes), ln=1, align='L')
-        _cw2 = [22, 24, 78, 24, 16, 26]
+        _cw2 = [22, 26, 76, 24, 16, 26]
         _hh2 = ['Fecha', 'Cuenta', 'Descripcion', 'Estado', 'Suma', 'Monto']
         pdf.set_font('Helvetica', 'B', 8)
-        pdf.set_fill_color(230, 230, 230)
+        pdf.set_fill_color(*_SLATE['900'])
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_draw_color(*_SLATE['200'])
+        pdf.set_line_width(0.1)
         for i, h in enumerate(_hh2):
             pdf.cell(_cw2[i], 6, h, border=1, align='C', fill=True)
         pdf.ln()
         pdf.set_font('Helvetica', '', 8)
+        pdf.set_text_color(*_SLATE['900'])
         _tpc = 0.0
         for o in pendientes:
             if o['del_mes']:
@@ -16027,7 +16272,8 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
                 pdf.cell(_cw2[i], 6, val, border=1, align='R' if i == 5 else ('C' if i in (0, 3, 4) else 'L'))
             pdf.ln()
         pdf.set_font('Helvetica', 'B', 8)
-        pdf.set_fill_color(235, 245, 235)
+        pdf.set_fill_color(*_SLATE['100'])
+        pdf.set_text_color(*_SLATE['900'])
         pdf.cell(164, 6, 'POR CAUSAR DEL MES', border=1, align='R', fill=True)
         pdf.cell(26, 6, _pdf_money(_tpc), border=1, align='R', fill=True)
         pdf.ln()

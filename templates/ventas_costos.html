@@ -1140,18 +1140,19 @@
     function vcEtiq(m) {
       return m.etiqueta || String(m.mes || '');
     }
-    function vcEtiqTramo(x, bw, yA, yB, txt, fill) {
+    function vcEtiqTramo(x, bw, yA, yB, txt1, txt2, fill) {
       const h = Math.abs(yB - yA);
-      if (h < 18 || bw < 12) return '';
-      const fsV = bw >= 60 ? 12 : 10;
-      const wV = txt.length * fsV * 0.62;
+      if (h < 20 || bw < 14) return '';
+      const maxL = Math.max(txt1.length, txt2.length);
       const cxT = x + bw / 2, cyT = (yA + yB) / 2;
-      if (h >= wV + 8) {
-        return `<text x="${cxT.toFixed(1)}" y="${cyT.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" font-size="${fsV}" font-weight="bold" fill="${fill}" pointer-events="none" transform="rotate(-90 ${cxT.toFixed(1)} ${cyT.toFixed(1)})">${txt}</text>`;
+      const a = cxT.toFixed(1), b = cyT.toFixed(1);
+      const fsV = bw >= 60 ? 12 : 10;
+      if (h >= maxL * fsV * 0.62 + 8 && bw >= fsV * 2.6) {
+        return `<text x="${a}" y="${b}" text-anchor="middle" dominant-baseline="middle" font-size="${fsV}" font-weight="800" fill="${fill}" pointer-events="none" transform="rotate(-90 ${a} ${b})"><tspan dy="-0.62em">${txt1}</tspan><tspan x="${a}" dy="1.24em">${txt2}</tspan></text>`;
       }
-      const fsH = 7, wH = txt.length * fsH * 0.62;
-      if (bw >= wH + 6 && h >= fsH + 8) {
-        return `<text x="${cxT.toFixed(1)}" y="${(cyT + fsH * 0.35).toFixed(1)}" text-anchor="middle" font-size="${fsH}" font-weight="bold" fill="${fill}" pointer-events="none">${txt}</text>`;
+      const fsH = 7;
+      if (bw >= maxL * fsH * 0.62 + 6 && h >= fsH * 2 + 10) {
+        return `<text x="${a}" y="${b}" text-anchor="middle" dominant-baseline="middle" font-size="${fsH}" font-weight="800" fill="${fill}" pointer-events="none"><tspan x="${a}" dy="-0.55em">${txt1}</tspan><tspan x="${a}" dy="1.1em">${txt2}</tspan></text>`;
       }
       return '';
     }
@@ -1176,12 +1177,12 @@
           const v = p[0], pv = p[1], x = cx + (j - 1.5) * (bw + gapB), yy = g.y(v), y0 = g.y0;
           const top = Math.min(yy, y0), hh = Math.max(2, Math.abs(yy - y0));
           s += `<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${hh.toFixed(1)}" rx="3" fill="${p[2]}"><title>${vcEtiq(m)} \u2014 ${p[3]}: ${vcFmtMonG(v)} (Margen: ${vcFmtMonG(m.margen)} ${(m.margen_pct || 0).toFixed(1)}%)</title></rect>`;
-          if (m.es_proyeccion) s += vcEtiqTramo(x, bw, top, y0, 'REAL ACUMULADO', '#ffffff');
+          if (m.es_proyeccion) s += vcEtiqTramo(x, bw, top, y0, 'REAL', 'ACUMULADO', '#ffffff');
           if (m.es_proyeccion && pv !== 0) {
             const yT = g.y(v + pv);
             const top2 = Math.min(yy, yT).toFixed(1), hh2 = Math.max(2, Math.abs(yy - yT)).toFixed(1);
             s += `<rect x="${x.toFixed(1)}" y="${top2}" width="${bw.toFixed(1)}" height="${hh2}" rx="3" fill="${p[2]}" opacity="0.4"><title>${vcEtiq(m)} \u2014 ${p[3]} proyectado: ${vcFmtMonG(v + pv)} (real ${vcFmtMonG(v)} + ~${vcFmtMonG(pv)})</title></rect>`;
-            s += vcEtiqTramo(x, bw, Math.min(yy, yT), Math.max(yy, yT), 'TOTAL PROYECTADO', '#1e293b');
+            s += vcEtiqTramo(x, bw, Math.min(yy, yT), Math.max(yy, yT), 'TOTAL', 'PROYECTADO', '#64748b');
           }
         });
         const et = vcEtiq(m).split(' ');

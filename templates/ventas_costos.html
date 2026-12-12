@@ -1115,10 +1115,11 @@
       if (!out.length) out.push(0);
       return out;
     }
-    function vcBaseSvg(datos, alto, ancho, ndiv) {
+    function vcBaseSvg(datos, alto, ancho, ndiv, full) {
       const n = Math.max((datos || []).length, 1);
       const W = ancho || Math.max(600, n * 72 + 120), H = alto || 300;
-      const mg = {l: 68, r: 14, t: 14, b: 46};
+      const FS = full ? 3.5 : 1;
+      const mg = full ? {l: 150, r: 20, t: 88, b: 115} : {l: 68, r: 14, t: 14, b: 46};
       const mm = vcMinMax(datos);
       const cw = W - mg.l - mg.r, ch = H - mg.t - mg.b;
       const y = v => mg.t + ch - ((v - mm.min) / (mm.max - mm.min)) * ch;
@@ -1127,9 +1128,9 @@
       for (const v of ticks) {
         const yy = y(v).toFixed(1);
         grid += `<line x1="${mg.l}" y1="${yy}" x2="${W - mg.r}" y2="${yy}" stroke="#e2e8f0" stroke-width="1"/>`
-          + `<text x="${mg.l - 6}" y="${(+yy + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${vcFmtEje(v)}</text>`;
+          + `<text x="${mg.l - 6 * FS}" y="${(+yy + 3.5 * FS).toFixed(1)}" text-anchor="end" font-size="${(10 * FS).toFixed(0)}" fill="#64748b">${vcFmtEje(v)}</text>`;
       }
-      return {W: W, H: H, mg: mg, cw: cw, ch: ch, y: y, grid: grid, y0: y(0)};
+      return {W: W, H: H, mg: mg, cw: cw, ch: ch, y: y, grid: grid, y0: y(0), FS: FS};
     }
     function vcFmtDia(iso) {
       const p = String(iso || '').split('-');
@@ -1171,10 +1172,31 @@
       if (Math.abs(yT - y0) >= Math.abs(yy - y0)) return [Math.min(y0, yT), Math.max(y0, yT)];
       return [Math.min(y0, yy), Math.max(y0, yy)];
     }
+    function vcLeyendaFilas(items, W, LFS, _ign, circIdx) {
+      const mitad = Math.ceil(items.length / 2);
+      const filas = [items.slice(0, mitad), items.slice(mitad)];
+      let s = `<g font-size="${(10 * LFS).toFixed(0)}" font-weight="bold">`;
+      filas.forEach((fila, fi) => {
+        if (!fila.length) return;
+        let tot = 0;
+        fila.forEach((it, i) => { tot += (i < fila.length - 1) ? it[3] * LFS : ((10 + 14) * LFS + it[0].length * 10 * 0.62 * LFS); });
+        let xx = W - 20 - tot;
+        const yy = 4 + fi * 13 * LFS;
+        fila.forEach(it => {
+          const esCirc = circIdx !== null && circIdx !== undefined && items.indexOf(it) === circIdx;
+          s += esCirc
+            ? `<circle cx="${xx + 5 * LFS}" cy="${yy + 5 * LFS}" r="${4 * LFS}" fill="#fff" stroke="${it[1]}" stroke-width="2"/>`
+            : `<rect x="${xx}" y="${yy}" width="${10 * LFS}" height="${10 * LFS}" rx="2" fill="${it[1]}"${it[2] !== 1 ? ` opacity="${it[2]}"` : ''}/>`;
+          s += `<text x="${xx + 14 * LFS}" y="${yy + 9 * LFS}" fill="#475569">${it[0]}</text>`;
+          xx += it[3] * LFS;
+        });
+      });
+      return s + '</g>';
+    }
     function vcSvgBarras(datos, FW, FH) {
       datos = datos || [];
       const full = !!(FW && FH);
-      const g = vcBaseSvg(datos, full ? FH : 300, full ? FW : 0, full ? 16 : 4);
+      const g = vcBaseSvg(datos, full ? FH : 300, full ? FW : 0, full ? 16 : 4, full);
       const n = Math.max(datos.length, 1);
       const slot = g.cw / n;
       let gapB = 6, bw = (slot * 0.9 - 3 * gapB) / 4;
@@ -1205,24 +1227,29 @@
           }
         });
         const et = vcEtiq(m).split(' ');
-        s += `<text x="${cx.toFixed(1)}" y="${(g.H - g.mg.b + 16).toFixed(1)}" text-anchor="middle" font-size="10" fill="#475569">${et[0] || ''}</text>`;
-        if (et[1]) s += `<text x="${cx.toFixed(1)}" y="${(g.H - g.mg.b + 29).toFixed(1)}" text-anchor="middle" font-size="9" fill="#94a3b8">${et[1]}</text>`;
+        s += `<text x="${cx.toFixed(1)}" y="${(g.H - g.mg.b + 16 * g.FS).toFixed(1)}" text-anchor="middle" font-size="${(10 * g.FS).toFixed(0)}" fill="#475569">${et[0] || ''}</text>`;
+        if (et[1]) s += `<text x="${cx.toFixed(1)}" y="${(g.H - g.mg.b + 29 * g.FS).toFixed(1)}" text-anchor="middle" font-size="${(9 * g.FS).toFixed(0)}" fill="#94a3b8">${et[1]}</text>`;
       });
-      if (!datos.length) s += `<text x="${g.mg.l + g.cw / 2}" y="${g.mg.t + g.ch / 2}" text-anchor="middle" font-size="12" fill="#94a3b8">Sin ventas en el rango</text>`;
+      if (!datos.length) s += `<text x="${g.mg.l + g.cw / 2}" y="${g.mg.t + g.ch / 2}" text-anchor="middle" font-size="${(12 * g.FS).toFixed(0)}" fill="#94a3b8">Sin ventas en el rango</text>`;
       const legP = datos.some(m => m.es_proyeccion);
-      const lx0 = legP ? g.W - 486 : g.W - 396;
-      let leg = `<g font-size="10" font-weight="bold">`;
-      if (legP) leg += `<rect x="${lx0}" y="4" width="10" height="10" rx="2" fill="#059669" opacity="0.4"/><text x="${lx0 + 14}" y="13" fill="#475569">Proyectado</text>`;
-      const lbItems = [['Ventas', '#059669', 76], ['Costo', '#e11d48', 70], ['Otros costos y gastos', '#d97706', 130], ['Resultado', '#2563eb', 0]];
-      let lxx = lx0 + (legP ? 90 : 0);
-      lbItems.forEach(it => { leg += `<rect x="${lxx}" y="4" width="10" height="10" rx="2" fill="${it[1]}"/><text x="${lxx + 14}" y="13" fill="#475569">${it[0]}</text>`; lxx += it[2]; });
-      s += leg + '</g>';
+      if (g.FS === 1) {
+        const lx0 = legP ? g.W - 486 : g.W - 396;
+        let leg = `<g font-size="10" font-weight="bold">`;
+        if (legP) leg += `<rect x="${lx0}" y="4" width="10" height="10" rx="2" fill="#059669" opacity="0.4"/><text x="${lx0 + 14}" y="13" fill="#475569">Proyectado</text>`;
+        const lbItems = [['Ventas', '#059669', 76], ['Costo', '#e11d48', 70], ['Otros costos y gastos', '#d97706', 130], ['Resultado', '#2563eb', 0]];
+        let lxx = lx0 + (legP ? 90 : 0);
+        lbItems.forEach(it => { leg += `<rect x="${lxx}" y="4" width="10" height="10" rx="2" fill="${it[1]}"/><text x="${lxx + 14}" y="13" fill="#475569">${it[0]}</text>`; lxx += it[2]; });
+        s += leg + '</g>';
+      } else {
+        const lbF = legP ? [['Proyectado', '#059669', 0.4, 90], ['Ventas', '#059669', 1, 76], ['Costo', '#e11d48', 1, 70], ['Otros costos y gastos', '#d97706', 1, 130], ['Resultado', '#2563eb', 1, 0]] : [['Ventas', '#059669', 1, 76], ['Costo', '#e11d48', 1, 70], ['Otros costos y gastos', '#d97706', 1, 130], ['Resultado', '#2563eb', 1, 0]];
+        s += vcLeyendaFilas(lbF, g.W, g.FS, 'rect', null);
+      }
       return s + '</svg>';
     }
     function vcSvgLineas(datos, FW, FH) {
       datos = datos || [];
       const full = !!(FW && FH);
-      const g = vcBaseSvg(datos, full ? FH : 300, full ? FW : 0, full ? 16 : 4);
+      const g = vcBaseSvg(datos, full ? FH : 300, full ? FW : 0, full ? 16 : 4, full);
       const n = Math.max(datos.length, 1);
       const slot = g.cw / n;
       const series = [
@@ -1272,19 +1299,25 @@
       });
       datos.forEach((m, i) => {
         const et = vcEtiq(m).split(' ');
-        s += `<text x="${px(i).toFixed(1)}" y="${(g.H - g.mg.b + 16).toFixed(1)}" text-anchor="middle" font-size="10" fill="#475569">${et[0] || ''}</text>`;
-        if (et[1]) s += `<text x="${px(i).toFixed(1)}" y="${(g.H - g.mg.b + 29).toFixed(1)}" text-anchor="middle" font-size="9" fill="#94a3b8">${et[1]}</text>`;
+        s += `<text x="${px(i).toFixed(1)}" y="${(g.H - g.mg.b + 16 * g.FS).toFixed(1)}" text-anchor="middle" font-size="${(10 * g.FS).toFixed(0)}" fill="#475569">${et[0] || ''}</text>`;
+        if (et[1]) s += `<text x="${px(i).toFixed(1)}" y="${(g.H - g.mg.b + 29 * g.FS).toFixed(1)}" text-anchor="middle" font-size="${(9 * g.FS).toFixed(0)}" fill="#94a3b8">${et[1]}</text>`;
       });
-      if (!datos.length) s += `<text x="${g.mg.l + g.cw / 2}" y="${g.mg.t + g.ch / 2}" text-anchor="middle" font-size="12" fill="#94a3b8">Sin ventas en el rango</text>`;
-      let lx = g.W - (datos.some(m => m.es_proyeccion) ? 604 : 516);
-      s += '<g font-size="10" font-weight="bold">';
-      const anchos = [76, 70, 80, 130, 84];
-      series.forEach((sr, si) => {
-        s += `<rect x="${lx}" y="4" width="10" height="10" rx="2" fill="${sr.c}"/><text x="${lx + 14}" y="13" fill="#475569">${sr.nom}</text>`;
-        lx += anchos[si];
-      });
-      if (datos.some(m => m.es_proyeccion)) {
-        s += `<circle cx="${lx + 5}" cy="9" r="4" fill="#fff" stroke="#64748b" stroke-width="2"/><text x="${lx + 14}" y="13" fill="#475569">Proyectado</text>`;
+      if (!datos.length) s += `<text x="${g.mg.l + g.cw / 2}" y="${g.mg.t + g.ch / 2}" text-anchor="middle" font-size="${(12 * g.FS).toFixed(0)}" fill="#94a3b8">Sin ventas en el rango</text>`;
+      if (g.FS === 1) {
+        let lx = g.W - (datos.some(m => m.es_proyeccion) ? 604 : 516);
+        s += '<g font-size="10" font-weight="bold">';
+        const anchos = [76, 70, 80, 130, 84];
+        series.forEach((sr, si) => {
+          s += `<rect x="${lx}" y="4" width="10" height="10" rx="2" fill="${sr.c}"/><text x="${lx + 14}" y="13" fill="#475569">${sr.nom}</text>`;
+          lx += anchos[si];
+        });
+        if (datos.some(m => m.es_proyeccion)) {
+          s += `<circle cx="${lx + 5}" cy="9" r="4" fill="#fff" stroke="#64748b" stroke-width="2"/><text x="${lx + 14}" y="13" fill="#475569">Proyectado</text>`;
+        }
+      } else {
+        const lnF = [['Ventas', '#059669', 1, 76], ['Costo', '#e11d48', 1, 70], ['Margen', '#4f46e5', 1, 80], ['Otros costos y gastos', '#d97706', 1, 130], ['Resultado', '#2563eb', 1, 84]];
+        if (datos.some(m => m.es_proyeccion)) lnF.push(['Proyectado', '#64748b', 1, 90]);
+        s += vcLeyendaFilas(lnF, g.W, g.FS, 'rect', 5);
       }
       return s + '</g></svg>';
     }

@@ -3,9 +3,19 @@
     <div class="modal-card w-full max-w-lg rounded-t-2xl p-6 pb-8 shadow-2xl bg-white">
         <h2 class="text-xl font-extrabold txt-primary mb-4">Confirmar pedido</h2>
         <div id="cn-resumen" class="mb-4 max-h-40 overflow-y-auto space-y-1"></div>
-        <div class="flex items-center justify-between mb-4 p-3 bg-gray-50 rounded-xl card">
-            <span class="font-bold txt-primary">Total</span>
-            <span class="text-xl font-extrabold txt-accion" id="cn-total">$0</span>
+        <div class="mb-4 p-3 bg-gray-50 rounded-xl card space-y-1">
+            <div class="flex items-center justify-between text-sm">
+                <span class="font-bold txt-primary">Mercancía</span>
+                <span class="font-semibold txt-primary" id="cn-subtotal">$0</span>
+            </div>
+            <div class="flex items-center justify-between text-sm">
+                <span class="font-bold txt-primary">Domicilio</span>
+                <span class="font-semibold txt-primary" id="cn-domi-line">por confirmar</span>
+            </div>
+            <div class="flex items-center justify-between">
+                <span class="font-bold txt-primary">Total</span>
+                <span class="text-xl font-extrabold txt-accion" id="cn-total">$0</span>
+            </div>
         </div>
         <div id="cn-campos">
             <input id="cn-nombre" type="text" placeholder="Tu nombre" class="w-full border rounded-lg px-3 py-2 text-sm mb-3">

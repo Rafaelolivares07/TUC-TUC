@@ -70,6 +70,10 @@ var CN = (function () {
         }
         pintaModo();
         if (txt) txt.textContent = texto;
+        var msub = $('cn-subtotal');
+        if (msub) msub.textContent = dinero(st.subtotal);
+        var dlin = $('cn-domi-line');
+        if (dlin) dlin.textContent = st.entrega !== 'domicilio' ? '$0' : ((st.cot || {}).resuelve === 'no_ofrece' ? 'no disponible' : (valor > 0 ? dinero(valor) : 'por confirmar'));
         var tot = $('cn-total');
         if (tot) tot.textContent = dinero(st.subtotal + valor);
         return {valor: valor, texto: texto};

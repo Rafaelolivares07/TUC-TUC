@@ -1145,8 +1145,11 @@
       const full = !!(FW && FH);
       const g = vcBaseSvg(datos, full ? FH : 300, full ? FW : 0, full ? 16 : 4);
       const n = Math.max(datos.length, 1);
-      const slot = g.cw / n, bw = Math.min(60, slot * 0.17);
-      const gapB = bw >= 30 ? 6 : (bw >= 12 ? 4 : 3);
+      const slot = g.cw / n;
+      let gapB = 6, bw = (slot * 0.9 - 3 * gapB) / 4;
+      if (bw < 30) { gapB = 4; bw = (slot * 0.9 - 3 * gapB) / 4; }
+      if (bw < 12) { gapB = 3; bw = (slot * 0.9 - 3 * gapB) / 4; }
+      bw = Math.min(84, Math.max(4, bw));
       let s = `<svg viewBox="0 0 ${g.W} ${g.H}" width="${g.W}" height="${g.H}" role="img" font-family="Inter,sans-serif">`;
       s += g.grid;
       s += `<line x1="${g.mg.l}" y1="${g.y0.toFixed(1)}" x2="${g.W - g.mg.r}" y2="${g.y0.toFixed(1)}" stroke="#94a3b8" stroke-width="1"/>`;

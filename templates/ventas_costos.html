@@ -1714,7 +1714,9 @@
     // Arranque reactivo
     window.addEventListener('DOMContentLoaded', () => {
       inicializarFechasVC();
-      consultarVentasCostos();
+      const vistaQ = new URLSearchParams(window.location.search).get('vista');
+      if ((vistaQ || '').toLowerCase() === 'mensual') setModoVC('mensual');
+      else consultarVentasCostos();
     });
   </script>
 </body>

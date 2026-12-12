@@ -1184,7 +1184,7 @@
           const v = p[0], pv = p[1], x = cx + (j - 1.5) * (bw + gapB), yy = g.y(v), y0 = g.y0;
           const top = Math.min(yy, y0), hh = Math.max(2, Math.abs(yy - y0));
           s += `<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${hh.toFixed(1)}" rx="3" fill="${p[2]}"><title>${vcEtiq(m)} \u2014 ${p[3]}: ${vcFmtMonG(v)} (Margen: ${vcFmtMonG(m.margen)} ${(m.margen_pct || 0).toFixed(1)}%)</title></rect>`;
-          if (m.es_proyeccion) s += vcEtiqTramo(x, bw, top, y0, 'REAL', 'ACUMULADO', '#ffffff');
+          if (m.es_proyeccion) s += vcEtiqTramo(x, bw, yy, y0, 'REAL', 'ACUMULADO', '#ffffff');
           if (m.es_proyeccion && pv !== 0) {
             const yT = g.y(v + pv);
             const top2 = Math.min(yy, yT).toFixed(1), hh2 = Math.max(2, Math.abs(yy - yT)).toFixed(1);

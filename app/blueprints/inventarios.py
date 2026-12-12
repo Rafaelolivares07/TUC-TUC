@@ -14924,6 +14924,147 @@ def _query_reporte_ventas_costos(conn, negocio_id, desde, hasta, centro_utilidad
     return datos
 
 
+_MESES_ES_CORTO = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
+
+
+def _meses_rango(desde, hasta):
+    """Lista ['YYYY-MM', ...] cubriendo desde..hasta inclusive. Pura (pin)."""
+    try:
+        y0, m0 = int(desde[:4]), int(desde[5:7])
+        y1, m1 = int(hasta[:4]), int(hasta[5:7])
+    except (ValueError, TypeError, IndexError):
+        return []
+    if (y0, m0) > (y1, m1):
+        return []
+    out = []
+    y, m = y0, m0
+    while (y, m) <= (y1, m1):
+        out.append('%04d-%02d' % (y, m))
+        m += 1
+        if m > 12:
+            m = 1
+            y += 1
+    return out
+
+
+def _etiqueta_mes(yyyymm):
+    try:
+        return '%s %s' % (_MESES_ES_CORTO[int(yyyymm[5:7]) - 1], yyyymm[:4])
+    except (ValueError, TypeError, IndexError):
+        return yyyymm
+
+
+def _query_reporte_ventas_costos_mensual(conn, negocio_id, desde, hasta, centro_utilidad_id=None, costo_hora_mod=0.0, personas_mod=1.0, hora_desde=None, hora_hasta=None):
+    """Agregado mensual ventas/costo/MOD/margen. Mismo universo de pedidos que _query_reporte_ventas_costos."""
+    cond_cu = ""
+    params = [negocio_id, desde, hasta]
+    if centro_utilidad_id is not None:
+        try:
+            c_id = int(centro_utilidad_id)
+            if c_id > 0:
+                cond_cu = " AND ped.centro_utilidad_id = %s"
+                params.append(c_id)
+        except (ValueError, TypeError):
+            pass
+
+    cond_horas, params_horas = _cond_horas_ventas(hora_desde, hora_hasta)
+    params.extend(params_horas)
+
+    rows = conn.execute(f"""
+        WITH pedidos_periodo AS (
+            SELECT ped.id, COALESCE(ped.fecha, ped.created_at::date) AS fecha_neg
+            FROM pedidos ped
+            WHERE ped.negocio_id = %s
+              AND (ped.estado IS NULL OR ped.estado = '' OR ped.estado NOT IN ('anulado', 'premontado'))
+              AND ped.numero_documento IS NOT NULL AND ped.numero_documento != ''
+              AND COALESCE(ped.fecha, ped.created_at::date) >= %s::date
+              AND COALESCE(ped.fecha, ped.created_at::date) <= %s::date
+              {cond_cu}
+              {cond_horas}
+        )
+        SELECT
+            to_char(pp.fecha_neg, 'YYYY-MM') AS mes,
+            SUM(pi.cantidad * pi.precio_unitario) AS ventas,
+            SUM(pi.cantidad * pi.costo_unitario) AS insumos,
+            SUM(pi.cantidad * (COALESCE(p.tiempo_preparacion_min, 0) + COALESCE(p.tiempo_ensamble_min, 0))) AS minutos
+        FROM pedido_items pi
+        JOIN pedidos_periodo pp ON pp.id = pi.pedido_id
+        JOIN productos p ON p.id = pi.producto_id
+        GROUP BY 1
+        ORDER BY 1
+    """, tuple(params)).fetchall()
+
+    nper = float(personas_mod or 1.0)
+    if nper <= 0:
+        nper = 1.0
+    costo_minuto = (float(costo_hora_mod) / 60.0 * nper) if float(costo_hora_mod) > 0 else 0.0
+
+    por_mes = {}
+    for r in rows:
+        ventas = float(r['ventas'] or 0.0)
+        insumos = float(r['insumos'] or 0.0)
+        minutos = float(r['minutos'] or 0.0)
+        mod = minutos * costo_minuto
+        costo = insumos + mod
+        margen = ventas - costo
+        por_mes[str(r['mes'])] = {
+            'ventas': ventas, 'insumos': insumos, 'minutos': minutos, 'mod': mod,
+            'costo': costo, 'margen': margen,
+            'margen_pct': (margen / ventas * 100.0) if ventas > 0 else 0.0,
+        }
+
+    mensual = []
+    for mm in _meses_rango(desde, hasta):
+        d = por_mes.get(mm, {'ventas': 0.0, 'insumos': 0.0, 'minutos': 0.0, 'mod': 0.0, 'costo': 0.0, 'margen': 0.0, 'margen_pct': 0.0})
+        mensual.append({'mes': mm, 'etiqueta': _etiqueta_mes(mm), **d})
+    return mensual
+
+
+@bp.route('/api/inventario/<int:negocio_id>/reporte-ventas-costos/mensual')
+def api_reporte_ventas_costos_mensual(negocio_id):
+    if 'usuario_id' not in session:
+        return jsonify({'ok': False, 'error': 'No autenticado'}), 401
+
+    desde = request.args.get('desde')
+    hasta = request.args.get('hasta')
+    centro_utilidad_id = request.args.get('centro_utilidad_id')
+    if not desde or not hasta:
+        return jsonify({'ok': False, 'error': 'Debe especificar las fechas desde y hasta'}), 400
+    try:
+        hora_desde = _validar_hora(request.args.get('hora_desde'))
+        hora_hasta = _validar_hora(request.args.get('hora_hasta'))
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+    conn = get_db_connection()
+    try:
+        cfg_row = conn.execute("SELECT costo_hora_mod, horas_semana_mod, dias_semana_mod, personas_mod, mod_activo_mod FROM config_negocio WHERE tercero_id = %s", (negocio_id,)).fetchone()
+        costo_hora_mod = float(cfg_row['costo_hora_mod']) if cfg_row and cfg_row['costo_hora_mod'] is not None else 0.0
+        personas_mod = float(cfg_row['personas_mod']) if cfg_row and cfg_row.get('personas_mod') is not None else 1.0
+        mod_activo_mod = bool(cfg_row['mod_activo_mod']) if cfg_row and cfg_row.get('mod_activo_mod') is not None else True
+        costo_hora_ef = costo_hora_mod if mod_activo_mod else 0.0
+
+        mensual = _query_reporte_ventas_costos_mensual(conn, negocio_id, desde, hasta, centro_utilidad_id=centro_utilidad_id, costo_hora_mod=costo_hora_ef, personas_mod=personas_mod, hora_desde=hora_desde, hora_hasta=hora_hasta)
+        tot = {'ventas': 0.0, 'insumos': 0.0, 'minutos': 0.0, 'mod': 0.0, 'costo': 0.0, 'margen': 0.0}
+        for m in mensual:
+            for k in tot:
+                tot[k] += m[k]
+        tot['margen_pct'] = (tot['margen'] / tot['ventas'] * 100.0) if tot['ventas'] > 0 else 0.0
+
+        return jsonify({
+            'ok': True,
+            'mensual': mensual,
+            'totales': tot,
+            'costo_hora_mod': costo_hora_mod,
+            'personas_mod': personas_mod,
+            'mod_activo_mod': mod_activo_mod,
+        })
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
 @bp.route('/api/inventario/<int:negocio_id>/reporte-ventas-costos/detalle')
 def api_reporte_ventas_costos_detalle(negocio_id):
     if 'usuario_id' not in session:
@@ -15421,7 +15562,12 @@ def api_reporte_ventas_costos_pdf(negocio_id):
         mod_activo_pdf = bool(cfg_row['mod_activo_mod']) if cfg_row and cfg_row.get('mod_activo_mod') is not None else True
         costo_hora_mod = costo_hora_mod if mod_activo_pdf else 0.0
 
-        datos = _query_reporte_ventas_costos(conn, negocio_id, desde, hasta, centro_utilidad_id=centro_utilidad_id, costo_hora_mod=costo_hora_mod, personas_mod=personas_mod_pdf, hora_desde=hora_desde, hora_hasta=hora_hasta)
+        modo_pdf = (request.args.get('modo') or 'producto').strip().lower()
+        if modo_pdf == 'mensual':
+            datos_mensual = _query_reporte_ventas_costos_mensual(conn, negocio_id, desde, hasta, centro_utilidad_id=centro_utilidad_id, costo_hora_mod=costo_hora_mod, personas_mod=personas_mod_pdf, hora_desde=hora_desde, hora_hasta=hora_hasta)
+            datos = []
+        else:
+            datos = _query_reporte_ventas_costos(conn, negocio_id, desde, hasta, centro_utilidad_id=centro_utilidad_id, costo_hora_mod=costo_hora_mod, personas_mod=personas_mod_pdf, hora_desde=hora_desde, hora_hasta=hora_hasta)
         
         centro_info = None
         if centro_utilidad_id:
@@ -15435,9 +15581,13 @@ def api_reporte_ventas_costos_pdf(negocio_id):
                 pass
 
         conn.close()
-        pdf = _pdf_reporte_ventas_costos(nombre_negocio, desde, hasta, datos, centro_info=centro_info, costo_hora_mod=costo_hora_mod, personas_mod=personas_mod_pdf, hora_desde=hora_desde, hora_hasta=hora_hasta)
+        if modo_pdf == 'mensual':
+            pdf = _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, datos_mensual, centro_info=centro_info, costo_hora_mod=costo_hora_mod, personas_mod=personas_mod_pdf, hora_desde=hora_desde, hora_hasta=hora_hasta)
+        else:
+            pdf = _pdf_reporte_ventas_costos(nombre_negocio, desde, hasta, datos, centro_info=centro_info, costo_hora_mod=costo_hora_mod, personas_mod=personas_mod_pdf, hora_desde=hora_desde, hora_hasta=hora_hasta)
         resp = Response(bytes(pdf.output()), mimetype='application/pdf')
-        filename = f"reporte_ventas_costos_{centro_info['codigo']}.pdf" if centro_info else "reporte_ventas_costos_consolidado.pdf"
+        _pref = 'reporte_ventas_mensual' if modo_pdf == 'mensual' else 'reporte_ventas_costos'
+        filename = f"{_pref}_{centro_info['codigo']}.pdf" if centro_info else f"{_pref}_consolidado.pdf"
         resp.headers['Content-Disposition'] = f'inline; filename={filename}'
         return resp
     except Exception as e:
@@ -15447,6 +15597,83 @@ def api_reporte_ventas_costos_pdf(negocio_id):
 
 
 # ---------------------------------------------------------------------------
+def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, centro_info=None, costo_hora_mod=0.0, personas_mod=1.0, hora_desde=None, hora_hasta=None):
+    pdf = FPDF(format='letter', unit='mm')
+    pdf.set_auto_page_break(auto=True, margin=14)
+    pdf.add_page()
+
+    pdf.set_font('Helvetica', 'B', 15)
+    pdf.cell(0, 9, _pdf_sanitize(nombre_negocio), ln=1, align='C')
+    pdf.set_font('Helvetica', 'B', 11)
+    sub_title = f"Ventas, Costos y Margen por Mes — {centro_info['codigo']} ({centro_info['nombre']})" if centro_info else "Ventas, Costos y Margen por Mes (Consolidado)"
+    pdf.cell(0, 6, _pdf_sanitize(sub_title), ln=1, align='C')
+    pdf.set_font('Helvetica', '', 9)
+    rango_txt = f'Rango: {desde} al {hasta}'
+    _hd = hora_desde or '00:00'
+    _hh = hora_hasta or '23:59'
+    if (hora_desde or hora_hasta) and not (_hd == '00:00' and _hh == '23:59'):
+        rango_txt += f' ({_hd} - {_hh})'
+    pdf.cell(0, 5, rango_txt, ln=1, align='C')
+
+    tot_v = sum(m['ventas'] for m in mensual)
+    tot_i = sum(m['insumos'] for m in mensual)
+    tot_d = sum(m['mod'] for m in mensual)
+    tot_c = sum(m['costo'] for m in mensual)
+    tot_m = tot_v - tot_c
+    pct = (tot_m / tot_v * 100.0) if tot_v else 0.0
+
+    pdf.ln(2)
+    pdf.set_font('Helvetica', 'B', 8.5)
+    if float(costo_hora_mod or 0) > 0 or tot_d > 0:
+        npdf = float(personas_mod or 1.0)
+        if npdf <= 0:
+            npdf = 1.0
+        eq_txt = '' if npdf == 1 else f" (eq. {npdf:g})"
+        resumen_txt = f"Ventas: ${_pdf_money(tot_v)}   |   Insumos: ${_pdf_money(tot_i)}   |   MOD (Est{eq_txt}): ${_pdf_money(tot_d)}   |   Costo Total: ${_pdf_money(tot_c)}   |   Margen: ${_pdf_money(tot_m)} ({pct:.1f}%)"
+    else:
+        resumen_txt = f"Ventas: ${_pdf_money(tot_v)}   |   Costos: ${_pdf_money(tot_c)}   |   Margen: ${_pdf_money(tot_m)} ({pct:.1f}%)"
+    pdf.cell(0, 6, resumen_txt, ln=1, align='C')
+    pdf.ln(2)
+
+    has_mod = (float(costo_hora_mod or 0) > 0 or tot_d > 0)
+    if has_mod:
+        col_w = [30, 28, 28, 24, 28, 28, 14]
+        headers = ['Mes', 'Ventas', 'Insumos', 'MOD Est.', 'Costo Tot', 'Margen', '%']
+    else:
+        col_w = [36, 34, 34, 34, 22]
+        headers = ['Mes', 'Ventas', 'Costo Tot', 'Margen', '%']
+
+    pdf.set_font('Helvetica', 'B', 8)
+    pdf.set_fill_color(230, 230, 230)
+    for i, h in enumerate(headers):
+        pdf.cell(col_w[i], 6, h, border=1, align='C', fill=True)
+    pdf.ln()
+
+    pdf.set_font('Helvetica', '', 8)
+    for m in mensual:
+        fila = [_pdf_sanitize(m['etiqueta']), _pdf_money(m['ventas'])]
+        if has_mod:
+            fila += [_pdf_money(m['insumos']), _pdf_money(m['mod'])]
+        fila += [_pdf_money(m['costo']), _pdf_money(m['margen']), f"{m['margen_pct']:.1f}"]
+        for i, val in enumerate(fila):
+            pdf.cell(col_w[i], 6, val, border=1, align='C' if i > 0 else 'L')
+        pdf.ln()
+
+    pdf.set_font('Helvetica', 'B', 8)
+    pdf.set_fill_color(235, 245, 235)
+    foot = ['TOTALES', _pdf_money(tot_v)]
+    if has_mod:
+        foot += [_pdf_money(tot_i), _pdf_money(tot_d)]
+    foot += [_pdf_money(tot_c), _pdf_money(tot_m), f"{pct:.1f}"]
+    for i, val in enumerate(foot):
+        pdf.cell(col_w[i], 6, val, border=1, align='C' if i > 0 else 'L', fill=True)
+    pdf.ln()
+
+    _pdf_firma_tuctuc(pdf)
+
+    return pdf
+
+
 # Reporte ventas por cliente (2026-11-22, pedido Rafa): espejo del reporte
 # por producto agrupado por cliente. Detalle por documento con columna
 # Producto (no Cliente).

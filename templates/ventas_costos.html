@@ -1145,7 +1145,8 @@
       const full = !!(FW && FH);
       const g = vcBaseSvg(datos, full ? FH : 300, full ? FW : 0, full ? 16 : 4);
       const n = Math.max(datos.length, 1);
-      const slot = g.cw / n, bw = Math.min(20, slot * 0.2);
+      const slot = g.cw / n, bw = Math.min(60, slot * 0.17);
+      const gapB = bw >= 30 ? 6 : (bw >= 12 ? 4 : 3);
       let s = `<svg viewBox="0 0 ${g.W} ${g.H}" width="${g.W}" height="${g.H}" role="img" font-family="Inter,sans-serif">`;
       s += g.grid;
       s += `<line x1="${g.mg.l}" y1="${g.y0.toFixed(1)}" x2="${g.W - g.mg.r}" y2="${g.y0.toFixed(1)}" stroke="#94a3b8" stroke-width="1"/>`;
@@ -1154,7 +1155,7 @@
         const colRes = (m.resultado || 0) >= 0 ? '#2563eb' : '#e11d48';
         const pares = [[m.ventas || 0, m.proy_ventas || 0, '#059669', 'Ventas'], [m.costo || 0, m.proy_costo || 0, '#e11d48', 'Costo'], [m.otros || 0, m.por_causar || 0, '#d97706', 'Otros costos y gastos'], [m.resultado || 0, m.proy_resultado || 0, colRes, 'Resultado']];
         pares.forEach((p, j) => {
-          const v = p[0], pv = p[1], x = cx + (j - 1.5) * (bw + 3), yy = g.y(v), y0 = g.y0;
+          const v = p[0], pv = p[1], x = cx + (j - 1.5) * (bw + gapB), yy = g.y(v), y0 = g.y0;
           const top = Math.min(yy, y0), hh = Math.max(2, Math.abs(yy - y0));
           s += `<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${hh.toFixed(1)}" rx="3" fill="${p[2]}"><title>${vcEtiq(m)} \u2014 ${p[3]}: ${vcFmtMonG(v)} (Margen: ${vcFmtMonG(m.margen)} ${(m.margen_pct || 0).toFixed(1)}%)</title></rect>`;
           if (m.es_proyeccion && pv !== 0) {

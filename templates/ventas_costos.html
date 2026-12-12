@@ -167,7 +167,7 @@
       </div>
 
       <!-- KPI SUMMARY CARDS -->
-      <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-6">
+      <div id="vc-kpis" class="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-6">
         <div class="bg-emerald-50/50 border border-emerald-100 p-4 rounded-2xl">
           <span class="block text-emerald-600 font-bold uppercase tracking-wider text-[9px] mb-1">Ventas Totales</span>
           <span id="vc-kpi-ventas" class="text-xl font-black text-emerald-800 font-mono">$0</span>
@@ -187,6 +187,10 @@
         <div class="bg-amber-50/50 border border-amber-100 p-4 rounded-2xl">
           <span class="block text-amber-600 font-bold uppercase tracking-wider text-[9px] mb-1">Margen Pct Promedio</span>
           <span id="vc-kpi-pct" class="text-xl font-black text-amber-800 font-mono">0%</span>
+        </div>
+        <div id="vc-kpi-res-card" class="hidden bg-teal-50/50 border border-teal-100 p-4 rounded-2xl">
+          <span class="block text-teal-600 font-bold uppercase tracking-wider text-[9px] mb-1">Resultado Neto</span>
+          <span id="vc-kpi-res" class="text-xl font-black text-teal-800 font-mono">$0</span>
         </div>
       </div>
 
@@ -281,7 +285,8 @@
             <button id="btn-graf-lineas" type="button" onclick="setGrafVC('lineas')" class="px-3.5 py-1.5 text-xs font-bold transition bg-white text-slate-500 hover:bg-slate-100 cursor-pointer">Líneas</button>
           </span>
         </div>
-        <div id="vc-grafico" class="rounded-xl border border-slate-200 bg-white p-2 mb-4 overflow-x-auto"></div>
+        <div id="vc-grafico" class="rounded-xl border border-slate-200 bg-white p-2 mb-2 overflow-x-auto"></div>
+        <p id="vc-nota-proy" class="hidden text-[11px] text-slate-500 font-medium mb-4"></p>
         <div class="overflow-x-auto rounded-xl border border-slate-200">
           <table class="w-full text-left border-collapse">
             <thead class="sticky top-0 z-10">
@@ -291,6 +296,10 @@
                 <th class="px-2 py-2 text-right num whitespace-nowrap align-bottom text-rose-800">Costo Total</th>
                 <th class="px-2 py-2 text-right num whitespace-nowrap align-bottom text-indigo-900">Margen</th>
                 <th class="px-2 py-2 text-right num whitespace-nowrap align-bottom font-extrabold">% Margen</th>
+                <th class="px-2 py-2 text-right num whitespace-nowrap align-bottom text-amber-700">Otros</th>
+                <th class="px-2 py-2 text-right num whitespace-nowrap align-bottom text-teal-800">Resultado</th>
+                <th class="px-2 py-2 text-right num whitespace-nowrap align-bottom text-teal-800">% Res</th>
+                <th class="px-2 py-2 text-right num whitespace-nowrap align-bottom text-slate-500">Proy. cierre</th>
               </tr>
             </thead>
             <tbody id="tabla-mensual" class="divide-y divide-gray-100"></tbody>
@@ -791,6 +800,10 @@
         if (btnMod) btnMod.classList.add('hidden');
         if (btnDesg) btnDesg.classList.add('hidden');
         if (bMens) bMens.classList.remove('hidden');
+        const kResC = document.getElementById('vc-kpi-res-card');
+        if (kResC) kResC.classList.remove('hidden');
+        const kGrid = document.getElementById('vc-kpis');
+        if (kGrid) kGrid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-6';
       } else {
         if (rangoProdVC) { dInp.value = rangoProdVC.desde; hInp.value = rangoProdVC.hasta; }
         if (tit) tit.textContent = 'Margen de Contribución por Producto';
@@ -798,6 +811,10 @@
         if (badge) badge.textContent = 'Margen de Contribución por Producto';
         if (bMens) bMens.classList.add('hidden');
         if (bProd) bProd.classList.remove('hidden');
+        const kResC2 = document.getElementById('vc-kpi-res-card');
+        if (kResC2) kResC2.classList.add('hidden');
+        const kGrid2 = document.getElementById('vc-kpis');
+        if (kGrid2) kGrid2.className = 'grid grid-cols-1 sm:grid-cols-4 gap-4 mb-6';
         if (btnMod) btnMod.classList.remove('hidden');
         if (bMod && modActivoVC) bMod.classList.remove('hidden');
         if (btnDesg && modActivoVC) btnDesg.classList.remove('hidden');
@@ -825,6 +842,19 @@
       m.costo = (m.insumos || 0) + m.mod;
       m.margen = (m.ventas || 0) - m.costo;
       m.margen_pct = m.ventas > 0 ? (m.margen / m.ventas * 100.0) : 0;
+      m.resultado = m.margen - (m.otros || 0) + (m.noop_ing || 0);
+      const db = m.dias_base || 0, fl = m.dias_faltan || 0;
+      if (m.es_proyeccion && db > 0 && fl > 0) {
+        const f = fl / db;
+        m.proy_ventas = (m.ventas || 0) * f;
+        m.proy_insumos = (m.insumos || 0) * f;
+        m.proy_mod = m.mod * f;
+        m.proy_costo = m.proy_insumos + m.proy_mod;
+        m.proy_margen = m.proy_ventas - m.proy_costo;
+        m.proy_resultado = m.proy_margen;
+      } else {
+        m.proy_ventas = 0; m.proy_insumos = 0; m.proy_mod = 0; m.proy_costo = 0; m.proy_margen = 0; m.proy_resultado = 0;
+      }
     }
 
     async function consultarMensualVC() {
@@ -873,14 +903,20 @@
       const tfoot = document.getElementById('tabla-mensual-foot');
       if (!tbody) return;
 
-      let tV = 0, tC = 0, tI = 0, tD = 0;
+      let tV = 0, tC = 0, tI = 0, tD = 0, tO = 0, tN = 0;
       tbody.innerHTML = datosMensualVC.map(m => {
         recalcularMesMOD(m);
         tV += (m.ventas || 0);
         tC += (m.costo || 0);
         tI += (m.insumos || 0);
         tD += (m.mod || 0);
+        tO += (m.otros || 0);
+        tN += (m.noop_ing || 0);
         const pctCls = m.margen_pct >= 30 ? 'text-emerald-600' : (m.margen_pct >= 15 ? 'text-amber-600' : 'text-rose-600');
+        const rP = m.ventas > 0 ? (m.resultado / m.ventas * 100.0) : 0;
+        const rPCls = rP >= 20 ? 'text-teal-600' : (rP >= 8 ? 'text-amber-600' : 'text-rose-600');
+        const resTip = `Margen ${fmtMon(m.margen)} - Otros ${fmtMon(m.otros)} + No-op ${fmtMon(m.noop_ing)}` + (m.es_proyeccion ? ` | Cierre ~${fmtMon(m.resultado + m.proy_resultado)}` : '');
+        const proyTip = (m.es_proyeccion && m.dias_base > 0) ? `Promedio ${fmtMon(m.ventas / m.dias_base)}/día al ${vcFmtDia(m.ultimo_dia)} (último facturado, ${m.dias_base} días); faltan ${m.dias_faltan} de ${m.dias_mes}. Costo proy. ${fmtMon(m.proy_costo)}, margen proy. ${fmtMon(m.proy_margen)}` : 'Mes completo';
         return `
           <tr class="hover:bg-gray-50 border-b border-gray-100 text-xs transition-colors">
             <td class="px-3 py-2 font-semibold text-gray-800 whitespace-nowrap">${m.etiqueta}</td>
@@ -888,11 +924,18 @@
             <td class="px-2 py-2 text-right num font-mono text-rose-700 font-bold whitespace-nowrap">${fmtMon(m.costo)}</td>
             <td class="px-2 py-2 text-right num font-mono font-semibold whitespace-nowrap ${m.margen >= 0 ? 'text-indigo-700' : 'text-rose-600'}">${fmtMon(m.margen)}</td>
             <td class="px-2 py-2 text-right num font-extrabold whitespace-nowrap ${pctCls}">${fmt(m.margen_pct)}%</td>
+            <td class="px-2 py-2 text-right num font-mono whitespace-nowrap text-amber-700">${fmtMon(m.otros)}</td>
+            <td class="px-2 py-2 text-right num font-mono font-bold whitespace-nowrap ${m.resultado >= 0 ? 'text-teal-700' : 'text-rose-600'}" title="${resTip}">${fmtMon(m.resultado)}</td>
+            <td class="px-2 py-2 text-right num font-extrabold whitespace-nowrap ${rPCls}">${fmt(rP)}%</td>
+            <td class="px-2 py-2 text-right num font-mono whitespace-nowrap text-slate-500" title="${proyTip}">${m.es_proyeccion ? '~' + fmtMon(m.ventas + m.proy_ventas) : '\u2014'}</td>
           </tr>
         `;
       }).join('');
 
       const tM = tV - tC;
+      const tR = tM - tO + tN;
+      const tRP = tV > 0 ? (tR / tV * 100.0) : 0.0;
+      const tRPCls = tRP >= 20 ? 'text-teal-600' : (tRP >= 8 ? 'text-amber-600' : 'text-rose-600');
       const tP = tV > 0 ? (tM / tV * 100.0) : 0.0;
       const pctCls = tP >= 30 ? 'text-emerald-600' : (tP >= 15 ? 'text-amber-600' : 'text-rose-600');
 
@@ -902,6 +945,8 @@
       if (subKpi) subKpi.textContent = `Insumos: ${fmtMon(tI)} | MOD Est: ${fmtMon(tD)}`;
       document.getElementById('vc-kpi-margen').textContent = fmtMon(tM);
       document.getElementById('vc-kpi-pct').textContent = fmt(tP) + '%';
+      const kRes = document.getElementById('vc-kpi-res');
+      if (kRes) { kRes.textContent = fmtMon(tR); kRes.className = 'text-xl font-black font-mono ' + (tR >= 0 ? 'text-teal-800' : 'text-rose-700'); }
 
       tfoot.innerHTML = `
         <tr class="bg-gray-100/90 text-xs text-gray-800">
@@ -910,6 +955,10 @@
           <td class="px-2 py-2.5 text-right num font-mono font-extrabold text-rose-800 whitespace-nowrap">${fmtMon(tC)}</td>
           <td class="px-2 py-2.5 text-right num font-mono font-extrabold whitespace-nowrap ${tM >= 0 ? 'text-indigo-800' : 'text-rose-700'}">${fmtMon(tM)}</td>
           <td class="px-2 py-2.5 text-right num font-extrabold whitespace-nowrap ${pctCls}">${fmt(tP)}%</td>
+          <td class="px-2 py-2.5 text-right num font-mono font-extrabold text-amber-800 whitespace-nowrap">${fmtMon(tO)}</td>
+          <td class="px-2 py-2.5 text-right num font-mono font-extrabold whitespace-nowrap ${tR >= 0 ? 'text-teal-800' : 'text-rose-700'}">${fmtMon(tR)}</td>
+          <td class="px-2 py-2.5 text-right num font-extrabold whitespace-nowrap ${tRPCls}">${fmt(tRP)}%</td>
+          <td class="px-2 py-2.5 text-right num font-mono text-slate-400 whitespace-nowrap">\u2014</td>
         </tr>
       `;
       pintarGraficoVC();
@@ -919,6 +968,14 @@
       const c = document.getElementById('vc-grafico');
       if (!c) return;
       c.innerHTML = grafVC === 'lineas' ? vcSvgLineas(datosMensualVC) : vcSvgBarras(datosMensualVC);
+      const nota = document.getElementById('vc-nota-proy');
+      if (nota) {
+        const pm = (datosMensualVC || []).find(m => m.es_proyeccion);
+        if (pm && pm.dias_base > 0) {
+          nota.classList.remove('hidden');
+          nota.textContent = `${pm.etiqueta} en curso: tramo claro = proyección (~${fmtMon(pm.ventas + pm.proy_ventas)}). Promedio ${fmtMon(pm.ventas / pm.dias_base)}/día al ${vcFmtDia(pm.ultimo_dia)} (último facturado); faltan ${pm.dias_faltan} días. Otros gastos: solo lo causado a la fecha (sin proyectar); si faltan fijos por causar, el resultado sale optimista.`;
+        } else nota.classList.add('hidden');
+      }
     }
 
     // INICIO vcGrafMensual (puro: sin DOM; probado en node)
@@ -935,8 +992,8 @@
     function vcMinMax(datos) {
       let mn = 0, mx = 0;
       for (const m of (datos || [])) {
-        mn = Math.min(mn, m.ventas || 0, m.costo || 0, m.margen || 0);
-        mx = Math.max(mx, m.ventas || 0, m.costo || 0, m.margen || 0);
+        mn = Math.min(mn, m.ventas || 0, m.costo || 0, m.margen || 0, m.otros || 0, m.resultado || 0);
+        mx = Math.max(mx, (m.ventas || 0) + (m.proy_ventas || 0), (m.costo || 0) + (m.proy_costo || 0), m.margen || 0, (m.margen || 0) + (m.proy_margen || 0), m.otros || 0, m.resultado || 0, (m.resultado || 0) + (m.proy_resultado || 0));
       }
       if (mn === 0 && mx === 0) mx = 1;
       const pad = (mx - mn) * 0.08 || 1;
@@ -972,6 +1029,12 @@
       }
       return {W: W, H: H, mg: mg, cw: cw, ch: ch, y: y, grid: grid, y0: y(0)};
     }
+    function vcFmtDia(iso) {
+      const p = String(iso || '').split('-');
+      const ME = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+      if (p.length !== 3 || !ME[+p[1] - 1]) return iso || '';
+      return `${+p[2]}-${ME[+p[1] - 1]}`;
+    }
     function vcEtiq(m) {
       return m.etiqueta || String(m.mes || '');
     }
@@ -979,24 +1042,37 @@
       datos = datos || [];
       const g = vcBaseSvg(datos, 300);
       const n = Math.max(datos.length, 1);
-      const slot = g.cw / n, bw = Math.min(30, slot * 0.28);
+      const slot = g.cw / n, bw = Math.min(20, slot * 0.2);
       let s = `<svg viewBox="0 0 ${g.W} ${g.H}" width="${g.W}" height="${g.H}" role="img" font-family="Inter,sans-serif">`;
       s += g.grid;
       s += `<line x1="${g.mg.l}" y1="${g.y0.toFixed(1)}" x2="${g.W - g.mg.r}" y2="${g.y0.toFixed(1)}" stroke="#94a3b8" stroke-width="1"/>`;
       datos.forEach((m, i) => {
         const cx = g.mg.l + slot * i + slot / 2;
-        const pares = [[m.ventas || 0, '#059669', 'Ventas'], [m.costo || 0, '#e11d48', 'Costo']];
+        const colRes = (m.resultado || 0) >= 0 ? '#0d9488' : '#e11d48';
+        const pares = [[m.ventas || 0, m.proy_ventas || 0, '#059669', 'Ventas'], [m.costo || 0, m.proy_costo || 0, '#e11d48', 'Costo'], [m.otros || 0, 0, '#d97706', 'Otros'], [m.resultado || 0, m.proy_resultado || 0, colRes, 'Resultado']];
         pares.forEach((p, j) => {
-          const v = p[0], x = cx + (j === 0 ? -bw - 2 : 2), yy = g.y(v), y0 = g.y0;
+          const v = p[0], pv = p[1], x = cx + (j - 1.5) * (bw + 3), yy = g.y(v), y0 = g.y0;
           const top = Math.min(yy, y0), hh = Math.max(2, Math.abs(yy - y0));
-          s += `<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${hh.toFixed(1)}" rx="3" fill="${p[1]}"><title>${vcEtiq(m)} — ${p[2]}: ${vcFmtMonG(v)} (Margen: ${vcFmtMonG(m.margen)} ${(m.margen_pct || 0).toFixed(1)}%)</title></rect>`;
+          s += `<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${hh.toFixed(1)}" rx="3" fill="${p[2]}"><title>${vcEtiq(m)} \u2014 ${p[3]}: ${vcFmtMonG(v)} (Margen: ${vcFmtMonG(m.margen)} ${(m.margen_pct || 0).toFixed(1)}%)</title></rect>`;
+          if (m.es_proyeccion && pv !== 0) {
+            const yT = g.y(v + pv);
+            const top2 = Math.min(yy, yT).toFixed(1), hh2 = Math.max(2, Math.abs(yy - yT)).toFixed(1);
+            s += `<rect x="${x.toFixed(1)}" y="${top2}" width="${bw.toFixed(1)}" height="${hh2}" rx="3" fill="${p[2]}" opacity="0.4"><title>${vcEtiq(m)} \u2014 ${p[3]} proyectado: ${vcFmtMonG(v + pv)} (real ${vcFmtMonG(v)} + ~${vcFmtMonG(pv)})</title></rect>`;
+          }
         });
         const et = vcEtiq(m).split(' ');
         s += `<text x="${cx.toFixed(1)}" y="${(g.H - g.mg.b + 16).toFixed(1)}" text-anchor="middle" font-size="10" fill="#475569">${et[0] || ''}</text>`;
         if (et[1]) s += `<text x="${cx.toFixed(1)}" y="${(g.H - g.mg.b + 29).toFixed(1)}" text-anchor="middle" font-size="9" fill="#94a3b8">${et[1]}</text>`;
       });
       if (!datos.length) s += `<text x="${g.mg.l + g.cw / 2}" y="${g.mg.t + g.ch / 2}" text-anchor="middle" font-size="12" fill="#94a3b8">Sin ventas en el rango</text>`;
-      s += `<g font-size="10" font-weight="bold"><rect x="${g.W - 190}" y="4" width="10" height="10" rx="2" fill="#059669"/><text x="${g.W - 176}" y="13" fill="#475569">Ventas</text><rect x="${g.W - 110}" y="4" width="10" height="10" rx="2" fill="#e11d48"/><text x="${g.W - 96}" y="13" fill="#475569">Costo</text></g>`;
+      const legP = datos.some(m => m.es_proyeccion);
+      const lx0 = legP ? g.W - 486 : g.W - 396;
+      let leg = `<g font-size="10" font-weight="bold">`;
+      if (legP) leg += `<rect x="${lx0}" y="4" width="10" height="10" rx="2" fill="#059669" opacity="0.4"/><text x="${lx0 + 14}" y="13" fill="#475569">Proyectado</text>`;
+      const lbItems = [['Ventas', '#059669', 76], ['Costo', '#e11d48', 70], ['Otros', '#d97706', 70], ['Resultado', '#0d9488', 0]];
+      let lxx = lx0 + (legP ? 90 : 0);
+      lbItems.forEach(it => { leg += `<rect x="${lxx}" y="4" width="10" height="10" rx="2" fill="${it[1]}"/><text x="${lxx + 14}" y="13" fill="#475569">${it[0]}</text>`; lxx += it[2]; });
+      s += leg + '</g>';
       return s + '</svg>';
     }
     function vcSvgLineas(datos) {
@@ -1005,9 +1081,11 @@
       const n = Math.max(datos.length, 1);
       const slot = g.cw / n;
       const series = [
-        {k: 'ventas', c: '#059669', nom: 'Ventas'},
-        {k: 'costo', c: '#e11d48', nom: 'Costo'},
-        {k: 'margen', c: '#4f46e5', nom: 'Margen'}
+        {k: 'ventas', pk: 'proy_ventas', c: '#059669', nom: 'Ventas'},
+        {k: 'costo', pk: 'proy_costo', c: '#e11d48', nom: 'Costo'},
+        {k: 'margen', pk: 'proy_margen', c: '#4f46e5', nom: 'Margen'},
+        {k: 'otros', pk: null, c: '#d97706', nom: 'Otros'},
+        {k: 'resultado', pk: 'proy_resultado', c: '#0d9488', nom: 'Resultado'}
       ];
       let s = `<svg viewBox="0 0 ${g.W} ${g.H}" width="${g.W}" height="${g.H}" role="img" font-family="Inter,sans-serif">`;
       s += g.grid;
@@ -1023,18 +1101,34 @@
         });
       }
       datos.forEach((m, i) => {
+        if (m.es_proyeccion) {
+          const proy = series.filter(sr => sr.pk);
+          const offs = [-6, -2, 2, 6];
+          proy.forEach((sr, pi) => {
+            const pv = m[sr.pk] || 0, vr = m[sr.k] || 0;
+            const xx = (px(i) + offs[pi]).toFixed(1);
+            const yR = g.y(vr).toFixed(1), yP = g.y(vr + pv).toFixed(1);
+            s += `<line x1="${xx}" y1="${yR}" x2="${xx}" y2="${yP}" stroke="${sr.c}" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.7"/>`;
+            s += `<circle cx="${xx}" cy="${yP}" r="4" fill="#fff" stroke="${sr.c}" stroke-width="2"><title>${vcEtiq(m)} \u2014 ${sr.nom} proyectado: ${vcFmtMonG(vr + pv)}</title></circle>`;
+          });
+        }
+      });
+      datos.forEach((m, i) => {
         const et = vcEtiq(m).split(' ');
         s += `<text x="${px(i).toFixed(1)}" y="${(g.H - g.mg.b + 16).toFixed(1)}" text-anchor="middle" font-size="10" fill="#475569">${et[0] || ''}</text>`;
         if (et[1]) s += `<text x="${px(i).toFixed(1)}" y="${(g.H - g.mg.b + 29).toFixed(1)}" text-anchor="middle" font-size="9" fill="#94a3b8">${et[1]}</text>`;
       });
       if (!datos.length) s += `<text x="${g.mg.l + g.cw / 2}" y="${g.mg.t + g.ch / 2}" text-anchor="middle" font-size="12" fill="#94a3b8">Sin ventas en el rango</text>`;
-      let lx = g.W - 268;
+      let lx = g.W - (datos.some(m => m.es_proyeccion) ? 540 : 452);
       s += '<g font-size="10" font-weight="bold">';
-      const anchos = [76, 70, 80];
+      const anchos = [76, 70, 80, 66, 84];
       series.forEach((sr, si) => {
         s += `<rect x="${lx}" y="4" width="10" height="10" rx="2" fill="${sr.c}"/><text x="${lx + 14}" y="13" fill="#475569">${sr.nom}</text>`;
         lx += anchos[si];
       });
+      if (datos.some(m => m.es_proyeccion)) {
+        s += `<circle cx="${lx + 5}" cy="9" r="4" fill="#fff" stroke="#64748b" stroke-width="2"/><text x="${lx + 14}" y="13" fill="#475569">Proyectado</text>`;
+      }
       return s + '</g></svg>';
     }
     // FIN vcGrafMensual

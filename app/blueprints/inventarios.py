@@ -14954,8 +14954,57 @@ def _etiqueta_mes(yyyymm):
         return yyyymm
 
 
+def _otros_pyg_mensual(conn, negocio_id, desde, hasta, centro_utilidad_id=None):
+    """{mes: (otros, noop_ing)} con la extraccion del PyG (api_estado_resultados_get).
+
+    otros = costos operativos 6/7 (sin 614x, que ya va en costo directo) +
+    gastos operacionales 5 (sin 53/54/59) + gastos no operacionales 53/54/59.
+    noop_ing = ingresos no operacionales 42/48.
+    """
+    cond_cu = ""
+    params = [negocio_id, desde, hasta]
+    if centro_utilidad_id is not None:
+        try:
+            c_id = int(centro_utilidad_id)
+            if c_id > 0:
+                cond_cu = " AND mc.centro_utilidad_id = %s"
+                params.append(c_id)
+        except (ValueError, TypeError):
+            pass
+    rows = conn.execute(f"""
+        SELECT to_char(mc.fecha, 'YYYY-MM') AS mes, mc.cuenta AS cuenta,
+            COALESCE(SUM(CASE WHEN mc.tipo IN ('debito', 'D') THEN mc.monto ELSE 0 END), 0) AS deb,
+            COALESCE(SUM(CASE WHEN mc.tipo IN ('credito', 'C') THEN mc.monto ELSE 0 END), 0) AS cre
+        FROM movimientos_contables mc
+        WHERE mc.negocio_id = %s
+          AND mc.fecha >= %s AND mc.fecha <= %s
+          AND (mc.origen_tipo != 'cierre' OR mc.origen_tipo IS NULL)
+          AND SUBSTRING(mc.cuenta, 1, 1) IN ('4', '5', '6', '7')
+          {cond_cu}
+        GROUP BY 1, 2
+    """, tuple(params)).fetchall()
+    out = {}
+    for r in rows:
+        cod = str(r['cuenta'] or '').strip()
+        deb = float(r['deb'] or 0.0)
+        cre = float(r['cre'] or 0.0)
+        if cod.startswith('42') or cod.startswith('48'):
+            out.setdefault(str(r['mes']), [0.0, 0.0])[1] += cre - deb
+        elif cod.startswith('6140') or cod.startswith('6141'):
+            continue
+        elif cod.startswith('6') or cod.startswith('7') or cod.startswith('5'):
+            out.setdefault(str(r['mes']), [0.0, 0.0])[0] += deb - cre
+    return out
+
+
 def _query_reporte_ventas_costos_mensual(conn, negocio_id, desde, hasta, centro_utilidad_id=None, costo_hora_mod=0.0, personas_mod=1.0, hora_desde=None, hora_hasta=None):
-    """Agregado mensual ventas/costo/MOD/margen. Mismo universo de pedidos que _query_reporte_ventas_costos."""
+    """Agregado mensual ventas/costo/MOD/margen + proyeccion mes en curso.
+
+    Doctrina Rafa (2026-12-12): promedio diario = real / dias del 1o (o desde)
+    al ultimo dia facturado con ventas > 0; los ceros intermedios SI cuentan.
+    Los dias en cero despues del ultimo facturado se consideran sin meter y
+    se proyectan (promedio x dias faltantes a fin de mes). Solo el mes en curso.
+    """
     cond_cu = ""
     params = [negocio_id, desde, hasta]
     if centro_utilidad_id is not None:
@@ -14983,7 +15032,7 @@ def _query_reporte_ventas_costos_mensual(conn, negocio_id, desde, hasta, centro_
               {cond_horas}
         )
         SELECT
-            to_char(pp.fecha_neg, 'YYYY-MM') AS mes,
+            pp.fecha_neg AS dia,
             SUM(pi.cantidad * pi.precio_unitario) AS ventas,
             SUM(pi.cantidad * pi.costo_unitario) AS insumos,
             SUM(pi.cantidad * (COALESCE(p.tiempo_preparacion_min, 0) + COALESCE(p.tiempo_ensamble_min, 0))) AS minutos
@@ -14994,29 +15043,87 @@ def _query_reporte_ventas_costos_mensual(conn, negocio_id, desde, hasta, centro_
         ORDER BY 1
     """, tuple(params)).fetchall()
 
+    import calendar as _cal
+    import datetime as _dti
+    try:
+        from zoneinfo import ZoneInfo as _ZI
+        from datetime import datetime as _dt
+        _hoy = _dt.now(_ZI('America/Bogota')).date()
+    except Exception:
+        _hoy = _dti.date.today()
+    _mes_actual = '%04d-%02d' % (_hoy.year, _hoy.month)
+    _hasta_cubre_hoy = str(hasta) >= _hoy.isoformat()
+
     nper = float(personas_mod or 1.0)
     if nper <= 0:
         nper = 1.0
     costo_minuto = (float(costo_hora_mod) / 60.0 * nper) if float(costo_hora_mod) > 0 else 0.0
 
-    por_mes = {}
+    def _iso(v):
+        return v.isoformat() if hasattr(v, 'isoformat') else str(v)[:10]
+
+    por_dia = {}
     for r in rows:
-        ventas = float(r['ventas'] or 0.0)
-        insumos = float(r['insumos'] or 0.0)
-        minutos = float(r['minutos'] or 0.0)
+        por_dia[_iso(r['dia'])] = {
+            'ventas': float(r['ventas'] or 0.0),
+            'insumos': float(r['insumos'] or 0.0),
+            'minutos': float(r['minutos'] or 0.0),
+        }
+
+    _otros = _otros_pyg_mensual(conn, negocio_id, desde, hasta, centro_utilidad_id=centro_utilidad_id)
+
+    def _d(iso):
+        return _dti.date(int(iso[:4]), int(iso[5:7]), int(iso[8:10]))
+
+    _desde_d = _d(str(desde)[:10])
+    mensual = []
+    for mm in _meses_rango(desde, hasta):
+        _ini = _dti.date(int(mm[:4]), int(mm[5:7]), 1)
+        _dm = _cal.monthrange(_ini.year, _ini.month)[1]
+        _fin = _dti.date(_ini.year, _ini.month, _dm)
+        _base0 = max(_ini, _desde_d)
+        ventas = insumos = minutos = 0.0
+        ultimo = None
+        _dcur = _base0
+        while _dcur <= _fin:
+            _k = _dcur.isoformat()
+            if _k in por_dia:
+                ventas += por_dia[_k]['ventas']
+                insumos += por_dia[_k]['insumos']
+                minutos += por_dia[_k]['minutos']
+                if por_dia[_k]['ventas'] > 0:
+                    ultimo = _dcur
+            _dcur += _dti.timedelta(days=1)
         mod = minutos * costo_minuto
         costo = insumos + mod
         margen = ventas - costo
-        por_mes[str(r['mes'])] = {
-            'ventas': ventas, 'insumos': insumos, 'minutos': minutos, 'mod': mod,
-            'costo': costo, 'margen': margen,
+        _ot, _ni = _otros.get(mm, (0.0, 0.0))
+        resultado = margen - _ot + _ni
+        dias_base = ((ultimo - _base0).days + 1) if ultimo else 0
+        es_proy = (mm == _mes_actual and _hasta_cubre_hoy and ultimo is not None and ultimo < _fin)
+        faltan = ((_fin - ultimo).days) if es_proy else 0
+        if es_proy and dias_base > 0:
+            p_ventas = ventas / dias_base * faltan
+            p_insumos = insumos / dias_base * faltan
+            p_mod = mod / dias_base * faltan
+            p_costo = p_insumos + p_mod
+            p_margen = p_ventas - p_costo
+            p_resultado = p_margen
+        else:
+            p_ventas = p_insumos = p_mod = p_costo = p_margen = 0.0
+            p_resultado = 0.0
+        mensual.append({
+            'mes': mm, 'etiqueta': _etiqueta_mes(mm),
+            'ventas': ventas, 'insumos': insumos, 'minutos': minutos,
+            'dias_base': dias_base, 'dias_faltan': faltan, 'dias_mes': _dm,
+            'ultimo_dia': ultimo.isoformat() if ultimo else None,
+            'mod': mod, 'costo': costo, 'margen': margen,
+            'otros': _ot, 'noop_ing': _ni, 'resultado': resultado,
             'margen_pct': (margen / ventas * 100.0) if ventas > 0 else 0.0,
-        }
-
-    mensual = []
-    for mm in _meses_rango(desde, hasta):
-        d = por_mes.get(mm, {'ventas': 0.0, 'insumos': 0.0, 'minutos': 0.0, 'mod': 0.0, 'costo': 0.0, 'margen': 0.0, 'margen_pct': 0.0})
-        mensual.append({'mes': mm, 'etiqueta': _etiqueta_mes(mm), **d})
+            'es_proyeccion': es_proy,
+            'proy_ventas': p_ventas, 'proy_insumos': p_insumos, 'proy_mod': p_mod,
+            'proy_costo': p_costo, 'proy_margen': p_margen, 'proy_resultado': p_resultado,
+        })
     return mensual
 
 
@@ -15045,7 +15152,7 @@ def api_reporte_ventas_costos_mensual(negocio_id):
         costo_hora_ef = costo_hora_mod if mod_activo_mod else 0.0
 
         mensual = _query_reporte_ventas_costos_mensual(conn, negocio_id, desde, hasta, centro_utilidad_id=centro_utilidad_id, costo_hora_mod=costo_hora_ef, personas_mod=personas_mod, hora_desde=hora_desde, hora_hasta=hora_hasta)
-        tot = {'ventas': 0.0, 'insumos': 0.0, 'minutos': 0.0, 'mod': 0.0, 'costo': 0.0, 'margen': 0.0}
+        tot = {'ventas': 0.0, 'insumos': 0.0, 'minutos': 0.0, 'mod': 0.0, 'costo': 0.0, 'margen': 0.0, 'otros': 0.0, 'noop_ing': 0.0, 'resultado': 0.0}
         for m in mensual:
             for k in tot:
                 tot[k] += m[k]
@@ -15620,51 +15727,65 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
     tot_d = sum(m['mod'] for m in mensual)
     tot_c = sum(m['costo'] for m in mensual)
     tot_m = tot_v - tot_c
+    tot_o = sum(m.get('otros', 0) for m in mensual)
+    tot_r = tot_m - tot_o + sum(m.get('noop_ing', 0) for m in mensual)
     pct = (tot_m / tot_v * 100.0) if tot_v else 0.0
+    pct_r = (tot_r / tot_v * 100.0) if tot_v else 0.0
 
     pdf.ln(2)
-    pdf.set_font('Helvetica', 'B', 8.5)
+    pdf.set_font('Helvetica', 'B', 8)
     if float(costo_hora_mod or 0) > 0 or tot_d > 0:
         npdf = float(personas_mod or 1.0)
         if npdf <= 0:
             npdf = 1.0
         eq_txt = '' if npdf == 1 else f" (eq. {npdf:g})"
-        resumen_txt = f"Ventas: ${_pdf_money(tot_v)}   |   Insumos: ${_pdf_money(tot_i)}   |   MOD (Est{eq_txt}): ${_pdf_money(tot_d)}   |   Costo Total: ${_pdf_money(tot_c)}   |   Margen: ${_pdf_money(tot_m)} ({pct:.1f}%)"
+        resumen_txt = f"Ventas: ${_pdf_money(tot_v)} | Insumos: ${_pdf_money(tot_i)} | MOD{eq_txt}: ${_pdf_money(tot_d)} | Costo: ${_pdf_money(tot_c)} | Margen: ${_pdf_money(tot_m)} ({pct:.1f}%) | Otros: ${_pdf_money(tot_o)} | Resultado: ${_pdf_money(tot_r)}"
     else:
-        resumen_txt = f"Ventas: ${_pdf_money(tot_v)}   |   Costos: ${_pdf_money(tot_c)}   |   Margen: ${_pdf_money(tot_m)} ({pct:.1f}%)"
+        resumen_txt = f"Ventas: ${_pdf_money(tot_v)} | Costos: ${_pdf_money(tot_c)} | Margen: ${_pdf_money(tot_m)} ({pct:.1f}%) | Otros: ${_pdf_money(tot_o)} | Resultado: ${_pdf_money(tot_r)}"
     pdf.cell(0, 6, resumen_txt, ln=1, align='C')
     pdf.ln(2)
 
     has_mod = (float(costo_hora_mod or 0) > 0 or tot_d > 0)
+    has_proy = any(m.get('es_proyeccion') for m in mensual)
     if has_mod:
-        col_w = [30, 28, 28, 24, 28, 28, 14]
-        headers = ['Mes', 'Ventas', 'Insumos', 'MOD Est.', 'Costo Tot', 'Margen', '%']
+        col_w = [18, 18, 14, 12, 15, 15, 9, 16, 16, 9]
+        headers = ['Mes', 'Ventas', 'Insumos', 'MOD', 'Costo', 'Margen', '%', 'Otros', 'Result', '%R']
     else:
-        col_w = [36, 34, 34, 34, 22]
-        headers = ['Mes', 'Ventas', 'Costo Tot', 'Margen', '%']
+        col_w = [22, 22, 20, 18, 9, 20, 20, 9]
+        headers = ['Mes', 'Ventas', 'Costo', 'Margen', '%', 'Otros', 'Result', '%R']
+    if has_proy:
+        col_w = col_w + [20]
+        headers = headers + ['~Cierre']
 
-    pdf.set_font('Helvetica', 'B', 8)
+    pdf.set_font('Helvetica', 'B', 7.5)
     pdf.set_fill_color(230, 230, 230)
     for i, h in enumerate(headers):
         pdf.cell(col_w[i], 6, h, border=1, align='C', fill=True)
     pdf.ln()
 
-    pdf.set_font('Helvetica', '', 8)
+    pdf.set_font('Helvetica', '', 7.5)
     for m in mensual:
         fila = [_pdf_sanitize(m['etiqueta']), _pdf_money(m['ventas'])]
         if has_mod:
             fila += [_pdf_money(m['insumos']), _pdf_money(m['mod'])]
-        fila += [_pdf_money(m['costo']), _pdf_money(m['margen']), f"{m['margen_pct']:.1f}"]
+        _pr = (m.get('resultado', 0) / m['ventas'] * 100.0) if m['ventas'] else 0.0
+        fila += [_pdf_money(m['costo']), _pdf_money(m['margen']), f"{m['margen_pct']:.1f}",
+                 _pdf_money(m.get('otros', 0)), _pdf_money(m.get('resultado', 0)), f"{_pr:.1f}"]
+        if has_proy:
+            fila += ['~' + _pdf_money(m['ventas'] + m.get('proy_ventas', 0)) if m.get('es_proyeccion') else '-']
         for i, val in enumerate(fila):
             pdf.cell(col_w[i], 6, val, border=1, align='C' if i > 0 else 'L')
         pdf.ln()
 
-    pdf.set_font('Helvetica', 'B', 8)
+    pdf.set_font('Helvetica', 'B', 7.5)
     pdf.set_fill_color(235, 245, 235)
     foot = ['TOTALES', _pdf_money(tot_v)]
     if has_mod:
         foot += [_pdf_money(tot_i), _pdf_money(tot_d)]
-    foot += [_pdf_money(tot_c), _pdf_money(tot_m), f"{pct:.1f}"]
+    foot += [_pdf_money(tot_c), _pdf_money(tot_m), f"{pct:.1f}",
+             _pdf_money(tot_o), _pdf_money(tot_r), f"{pct_r:.1f}"]
+    if has_proy:
+        foot += ['-']
     for i, val in enumerate(foot):
         pdf.cell(col_w[i], 6, val, border=1, align='C' if i > 0 else 'L', fill=True)
     pdf.ln()

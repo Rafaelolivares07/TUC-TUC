@@ -16230,61 +16230,58 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
     pdf.ln()
 
     pdf.add_page()
-    pdf.set_font('Helvetica', 'B', 11)
+    pdf.set_font('Helvetica', 'B', 10)
     pdf.set_text_color(*_SLATE['800'])
-    pdf.cell(0, 7, 'Grafico de barras', ln=1, align='L')
-    _pdf_graf_barras(pdf, mensual, 10.0, pdf.get_y(), 190.0, 100.0)
-    pdf.set_y(pdf.get_y() + 106.0)
-    pdf.set_text_color(*_SLATE['900'])
-
-    pdf.add_page()
-    pdf.set_font('Helvetica', 'B', 11)
+    pdf.cell(0, 6, 'Grafico de barras', ln=1, align='L')
+    _pdf_graf_barras(pdf, mensual, 10.0, pdf.get_y(), 190.0, 85.0)
+    pdf.set_y(pdf.get_y() + 91.0)
+    pdf.set_font('Helvetica', 'B', 10)
     pdf.set_text_color(*_SLATE['800'])
-    pdf.cell(0, 7, 'Grafico de lineas', ln=1, align='L')
-    _pdf_graf_lineas(pdf, mensual, 10.0, pdf.get_y(), 190.0, 100.0)
-    pdf.set_y(pdf.get_y() + 106.0)
+    pdf.cell(0, 6, 'Grafico de lineas', ln=1, align='L')
+    _pdf_graf_lineas(pdf, mensual, 10.0, pdf.get_y(), 190.0, 85.0)
+    pdf.set_y(pdf.get_y() + 91.0)
     pdf.set_text_color(*_SLATE['900'])
 
     if pendientes:
         pdf.add_page()
-        pdf.set_font('Helvetica', 'B', 11)
+        pdf.set_font('Helvetica', 'B', 10)
         pdf.set_text_color(*_SLATE['800'])
         _tmes = _pm['etiqueta'] if _pm is not None else ''
         pdf.cell(0, 6, _pdf_sanitize('Causaciones programadas pendientes - %s' % _tmes), ln=1, align='L')
-        _cw2 = [22, 26, 76, 24, 16, 26]
+        _cw2 = [20, 22, 88, 20, 12, 28]
         _hh2 = ['Fecha', 'Cuenta', 'Descripcion', 'Estado', 'Suma', 'Monto']
-        pdf.set_font('Helvetica', 'B', 8)
+        pdf.set_font('Helvetica', 'B', 7)
         pdf.set_fill_color(*_SLATE['900'])
         pdf.set_text_color(255, 255, 255)
         pdf.set_draw_color(*_SLATE['200'])
         pdf.set_line_width(0.1)
         for i, h in enumerate(_hh2):
-            pdf.cell(_cw2[i], 6, h, border=1, align='C', fill=True)
+            pdf.cell(_cw2[i], 5, h, border=1, align='C', fill=True)
         pdf.ln()
-        pdf.set_font('Helvetica', '', 8)
+        pdf.set_font('Helvetica', '', 7)
         pdf.set_text_color(*_SLATE['900'])
         _tpc = 0.0
         for o in pendientes:
             if o['del_mes']:
                 _tpc += o['monto']
             _desc = _pdf_sanitize(o['descripcion'])
-            _hr = 6 * max(1, len(pdf.multi_cell(_cw2[2], 6, _desc, split_only=True)))
+            _hr = 5 * max(1, len(pdf.multi_cell(_cw2[2], 5, _desc, split_only=True)))
             if pdf.get_y() + _hr > 270:
                 pdf.add_page()
             _x0, _y0 = pdf.get_x(), pdf.get_y()
             pdf.cell(_cw2[0], _hr, o['fecha'], border=1, align='C')
             pdf.cell(_cw2[1], _hr, o['cuenta'], border=1, align='L')
-            pdf.multi_cell(_cw2[2], 6, _desc, border=1, align='L')
+            pdf.multi_cell(_cw2[2], 5, _desc, border=1, align='L')
             pdf.set_xy(_x0 + _cw2[0] + _cw2[1] + _cw2[2], _y0)
             pdf.cell(_cw2[3], _hr, o['estado'].upper(), border=1, align='C')
             pdf.cell(_cw2[4], _hr, 'SI' if o['del_mes'] else 'NO', border=1, align='C')
             pdf.cell(_cw2[5], _hr, _pdf_money(o['monto']), border=1, align='R')
             pdf.ln()
-        pdf.set_font('Helvetica', 'B', 8)
+        pdf.set_font('Helvetica', 'B', 7)
         pdf.set_fill_color(*_SLATE['100'])
         pdf.set_text_color(*_SLATE['900'])
-        pdf.cell(164, 6, 'POR CAUSAR DEL MES', border=1, align='R', fill=True)
-        pdf.cell(26, 6, _pdf_money(_tpc), border=1, align='R', fill=True)
+        pdf.cell(162, 5, 'POR CAUSAR DEL MES', border=1, align='R', fill=True)
+        pdf.cell(28, 5, _pdf_money(_tpc), border=1, align='R', fill=True)
         pdf.ln()
 
     _pdf_firma_tuctuc(pdf)

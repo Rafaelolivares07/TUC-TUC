@@ -15032,7 +15032,7 @@ def _query_reporte_ventas_costos_mensual(conn, negocio_id, desde, hasta, centro_
               {cond_horas}
         )
         SELECT
-            pp.fecha_neg AS dia,
+            pp.fecha_neg::date AS dia,
             SUM(pi.cantidad * pi.precio_unitario) AS ventas,
             SUM(pi.cantidad * pi.costo_unitario) AS insumos,
             SUM(pi.cantidad * (COALESCE(p.tiempo_preparacion_min, 0) + COALESCE(p.tiempo_ensamble_min, 0))) AS minutos
@@ -15060,15 +15060,14 @@ def _query_reporte_ventas_costos_mensual(conn, negocio_id, desde, hasta, centro_
     costo_minuto = (float(costo_hora_mod) / 60.0 * nper) if float(costo_hora_mod) > 0 else 0.0
 
     def _iso(v):
-        return v.isoformat() if hasattr(v, 'isoformat') else str(v)[:10]
+        return (v.isoformat() if hasattr(v, 'isoformat') else str(v))[:10]
 
     por_dia = {}
     for r in rows:
-        por_dia[_iso(r['dia'])] = {
-            'ventas': float(r['ventas'] or 0.0),
-            'insumos': float(r['insumos'] or 0.0),
-            'minutos': float(r['minutos'] or 0.0),
-        }
+        _e = por_dia.setdefault(_iso(r['dia']), {'ventas': 0.0, 'insumos': 0.0, 'minutos': 0.0})
+        _e['ventas'] += float(r['ventas'] or 0.0)
+        _e['insumos'] += float(r['insumos'] or 0.0)
+        _e['minutos'] += float(r['minutos'] or 0.0)
 
     _otros = _otros_pyg_mensual(conn, negocio_id, desde, hasta, centro_utilidad_id=centro_utilidad_id)
 

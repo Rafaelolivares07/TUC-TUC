@@ -1142,7 +1142,8 @@
     }
     function vcEtiqTramo(x, bw, yA, yB, txt1, txt2, fill) {
       const h = Math.abs(yB - yA);
-      if (h < 20 || bw < 14) return '';
+      if (h < 20 || bw < 10) return '';
+      const txt = txt1 + ' ' + txt2;
       const maxL = Math.max(txt1.length, txt2.length);
       const cxT = x + bw / 2, cyT = (yA + yB) / 2;
       const a = cxT.toFixed(1), b = cyT.toFixed(1);
@@ -1153,6 +1154,12 @@
       const fsH = 7;
       if (bw >= maxL * fsH * 0.62 + 6 && h >= fsH * 2 + 10) {
         return `<text x="${a}" y="${b}" text-anchor="middle" dominant-baseline="middle" font-size="${fsH}" font-weight="800" fill="${fill}" pointer-events="none"><tspan x="${a}" dy="-0.55em">${txt1}</tspan><tspan x="${a}" dy="1.1em">${txt2}</tspan></text>`;
+      }
+      if (bw >= fsV + 2 && h >= txt.length * fsV * 0.62 + 8) {
+        return `<text x="${a}" y="${b}" text-anchor="middle" dominant-baseline="middle" font-size="${fsV}" font-weight="800" fill="${fill}" pointer-events="none" transform="rotate(-90 ${a} ${b})">${txt}</text>`;
+      }
+      if (bw >= txt.length * fsH * 0.62 + 6 && h >= fsH + 8) {
+        return `<text x="${a}" y="${(cyT + fsH * 0.35).toFixed(1)}" text-anchor="middle" font-size="${fsH}" font-weight="800" fill="${fill}" pointer-events="none">${txt}</text>`;
       }
       return '';
     }

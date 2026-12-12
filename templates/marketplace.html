@@ -278,17 +278,25 @@ function mpRender() {
     m1.type = 'radio'; m1.name = 'mp-modo-' + i; m1.value = 'express'; m1.checked = (mpSel[i] || {}).modo !== 'reparto';
     m1.addEventListener('change', () => { mpGuardaSel(); mpPintaDom(); });
     labM1.append(m1, ' Express');
+    labM1.id = 'mp-molab-' + i + '-e';
+    const pE = document.createElement('span');
+    pE.id = 'mp-modo-pe-' + i;
+    labM1.append(pE);
     const labM2 = document.createElement('label');
     const m2 = document.createElement('input');
     m2.type = 'radio'; m2.name = 'mp-modo-' + i; m2.value = 'reparto'; m2.checked = (mpSel[i] || {}).modo === 'reparto';
     m2.addEventListener('change', () => { mpGuardaSel(); mpPintaDom(); });
     labM2.append(m2, ' Reparto');
+    labM2.id = 'mp-molab-' + i + '-r';
+    const pR = document.createElement('span');
+    pR.id = 'mp-modo-pr-' + i;
+    labM2.append(pR);
     const dir = document.createElement('input');
     dir.placeholder = 'Dirección de entrega';
     dir.dataset.group = i;
     dir.className = 'mp-dir';
     dir.value = (mpSel[i] || {}).dir || '';
-    dir.addEventListener('input', mpGuardaSel);
+    dir.addEventListener('input', () => { mpGuardaSel(); mpPintaDom(); mpCotizarDeb(); });
     const dom = document.createElement('p');
     dom.className = 'mp-dom';
     dom.id = 'mp-dom-' + i;
@@ -325,10 +333,20 @@ function mpPintaDom() {
     const el = document.getElementById('mp-dom-' + i);
     const ent = mpEntGrupo(i);
     let txt = '';
+    const dirEl = (document.querySelector('.mp-dir[data-group="' + i + '"]') || {});
+    const ubi = Boolean((mpGeo.lat && mpGeo.lon) || (dirEl.value || '').trim());
+    const le = document.getElementById('mp-molab-' + i + '-e');
+    const lr = document.getElementById('mp-molab-' + i + '-r');
+    if (le) le.style.display = (ent === 'domicilio' && ubi) ? '' : 'none';
+    if (lr) lr.style.display = (ent === 'domicilio' && ubi) ? '' : 'none';
+    const pe = document.getElementById('mp-modo-pe-' + i);
+    const pr = document.getElementById('mp-modo-pr-' + i);
+    if (pe) pe.textContent = '';
+    if (pr) pr.textContent = '';
     if (ent !== 'domicilio') { txt = 'Sin domicilio.'; }
     else {
       const c = mpCot[g.t + '|' + g.slug];
-      if (!c) { txt = mpGeo.lat ? 'Cotizando domicilio...' : 'Marca tu ubicación para cotizar el domicilio.'; pendientes++; }
+      if (!c) { txt = ubi ? 'Cotizando domicilio...' : 'Di donde estas: marca tu ubicacion o escribe tu direccion.'; pendientes++; }
       else if (c.resuelve === 'negocio' && c.negocio) {
         if (c.negocio.estado === 'confirmado') { txt = 'Domicilio: ' + mpMoney(c.negocio.valor); suma += Number(c.negocio.valor || 0); }
         else { txt = 'Domicilio por confirmar.'; pendientes++; }
@@ -337,6 +355,8 @@ function mpPintaDom() {
         const m = c.tuctuc[mpModoGrupo(i)] || c.tuctuc.express;
         txt = 'Domicilio Tuc-Tuc: ' + mpMoney(m.tarifa);
         suma += Number(m.tarifa || 0);
+        if (pe) pe.textContent = ' ' + mpMoney(c.tuctuc.express.tarifa);
+        if (pr) pr.textContent = ' ' + mpMoney(c.tuctuc.reparto.tarifa);
       }
       else { txt = 'Este negocio no ofrece domicilio.'; }
     }
@@ -349,15 +369,17 @@ function mpPintaDom() {
   if (nt) nt.textContent = pendientes ? '(+ domicilios por confirmar)' : '';
 }
 async function mpCotizar() {
-  if (!mpGeo.lat || !mpGeo.lon) { mpCot = {}; mpPintaDom(); return; }
   const seq = ++mpCotSeq;
   const grupos = mpGrupos();
-  const res = await Promise.all(grupos.map(g =>
-    mpPost('/api/marketplace/cotizar-domicilio', {canal: g.t === 'plato' ? 'restaurante' : 'tienda', slug: g.slug, lat: mpGeo.lat, lon: mpGeo.lon}).catch(() => null)
-  ));
+  const res = await Promise.all(grupos.map((g, i) => {
+    const dirEl = (document.querySelector('.mp-dir[data-group="' + i + '"]') || {});
+    const ubi = Boolean((mpGeo.lat && mpGeo.lon) || (dirEl.value || '').trim());
+    if (mpEntGrupo(i) !== 'domicilio' || !ubi) return null;
+    return mpPost('/api/marketplace/cotizar-domicilio', {canal: g.t === 'plato' ? 'restaurante' : 'tienda', slug: g.slug, lat: mpGeo.lat || null, lon: mpGeo.lon || null}).catch(() => null);
+  }));
   if (seq !== mpCotSeq) return;
   mpCot = {};
-  grupos.forEach((g, i) => { if (res[i] && res[i].ok) mpCot[g.t + '|' + g.slug] = res[i]; });
+  grupos.forEach((g, i) => { if (res[i] && res[i].ok) mpCot[g.t + '|' + g.slug] = res[i]; else delete mpCot[g.t + '|' + g.slug]; });
   mpPintaDom();
 }
 function mpCotizarDeb() {

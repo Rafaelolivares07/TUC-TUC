@@ -18,6 +18,19 @@ var CN = (function () {
     function init(c) {
         cfg = c;
         st = fresco();
+        var dr = $('cn-direccion');
+        if (dr) dr.addEventListener('change', function () { pintaModoVis(); cotizar(); });
+    }
+
+    function tieneUbi() {
+        var dr = ($('cn-direccion') || {}).value || '';
+        return Boolean((st.lat && st.lon) || dr.trim());
+    }
+
+    function pintaModoVis() {
+        var fm = $('cn-fila-modo');
+        var ver = st.entrega === 'domicilio' && tieneUbi();
+        if (fm) { fm.classList.toggle('hidden', !ver); fm.classList.toggle('flex', ver); }
     }
 
     function toastLocal(msg, esError) {
@@ -32,7 +45,8 @@ var CN = (function () {
         if (r) r.className = 'flex-1 py-2 rounded-xl border-2 text-sm font-semibold transition ' + (st.entrega === 'recoger' ? 'border-accion bg-accion-suave txt-accion' : 'border-gray-200 text-gray-500');
         var cd = $('cn-campo-dir'), fm = $('cn-fila-modo');
         if (cd) cd.classList.toggle('hidden', st.entrega !== 'domicilio');
-        if (fm) { fm.classList.toggle('hidden', st.entrega !== 'domicilio'); fm.classList.toggle('flex', st.entrega === 'domicilio'); }
+        if (fm) fm.classList.toggle('hidden', st.entrega !== 'domicilio');
+        pintaModoVis();
     }
 
     function pintaModo() {
@@ -63,12 +77,13 @@ var CN = (function () {
             texto = 'Domicilio Tuc-Tuc (' + (st.modo === 'reparto' ? 'Reparto' : 'Express') + '): ' + dinero(valor);
         } else if (st.cot && st.cot.resuelve === 'no_ofrece') {
             texto = 'Este negocio no ofrece domicilio.';
-        } else if (!st.lat || !st.lon) {
-            texto = 'Comparte tu ubicacion para calcular el domicilio.';
+        } else if (!tieneUbi()) {
+            texto = 'Di donde estas: marca tu ubicacion o escribe tu direccion.';
         } else if (!st.cot) {
             texto = 'No se pudo cotizar, revisa tu conexion e intenta de nuevo.';
         }
         pintaModo();
+        pintaModoVis();
         if (txt) txt.textContent = texto;
         var msub = $('cn-subtotal');
         if (msub) msub.textContent = dinero(st.subtotal);
@@ -81,7 +96,7 @@ var CN = (function () {
 
     async function cotizar() {
         pintar();
-        if (st.entrega !== 'domicilio' || !cfg.terceroId || !st.lat || !st.lon) {
+        if (st.entrega !== 'domicilio' || !cfg.terceroId || !tieneUbi()) {
             st.cot = null; pintar(); return;
         }
         var seq = ++st.seq;

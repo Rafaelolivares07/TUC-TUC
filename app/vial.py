@@ -1542,6 +1542,53 @@ def texto_push_oferta(det):
     return base
 
 
+MODOS_DOMICILIO_DEFAULT = ["domicilio", "recoger"]
+
+
+def quien_resuelve(conn, tercero_id):
+    """Doctrina 2 switches, todo leido en vivo: sw1 domicilio en modalidades
+    = acepta entregar; sw2 domicilio_propio = resuelto por su cuenta; sw2 OFF
+    => Tuc-Tuc. Sin fila: default ambos + nosotros.
+    Retorna dict(resuelve, tarifa, modo_fuera, zona)."""
+    mods = list(MODOS_DOMICILIO_DEFAULT)
+    propio = False
+    tarifa = 0.0
+    modo_fuera = "por_confirmar"
+    zona = []
+    if tercero_id:
+        try:
+            row = conn.execute("SELECT modalidades, domicilio_propio, domicilio_tarifa, "
+                               "domicilio_modo_fuera, domicilio_zona FROM config_negocio "
+                               "WHERE tercero_id = %s", (tercero_id,)).fetchone()
+        except Exception:
+            row = None
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        if row:
+            m = row["modalidades"]
+            if isinstance(m, str):
+                try:
+                    import json as _js
+                    m = _js.loads(m)
+                except ValueError:
+                    m = []
+            mods = m or list(MODOS_DOMICILIO_DEFAULT)
+            propio = bool(row["domicilio_propio"])
+            try:
+                tarifa = float(row["domicilio_tarifa"] or 0)
+            except (TypeError, ValueError):
+                tarifa = 0.0
+            modo_fuera = row["domicilio_modo_fuera"] or "por_confirmar"
+            zona = row["domicilio_zona"] or []
+    if "domicilio" not in mods:
+        return {"resuelve": "no_ofrece", "tarifa": 0.0, "modo_fuera": modo_fuera, "zona": zona}
+    if propio:
+        return {"resuelve": "negocio", "tarifa": tarifa, "modo_fuera": modo_fuera, "zona": zona}
+    return {"resuelve": "tuctuc", "tarifa": 0.0, "modo_fuera": modo_fuera, "zona": zona}
+
+
 def _coords_negocio(conn, tercero_id):
     """Centroide zona domicilio; sede; (None, None)."""
     try:
@@ -1573,7 +1620,9 @@ def _coords_negocio(conn, tercero_id):
 
 def crear_solicitud_pedido(conn, pedido_id):
     """Solicitud mercancia desde pedido domicilio. Idempotente por pedido.
-    (True, sid) / (False, codigo: sin_pedido, no_domicilio, ya_creada)."""
+    Solo cuando resuelve Tuc-Tuc (doctrina 2 switches).
+    (True, sid) / (False, codigo: sin_pedido, no_domicilio, ya_creada,
+    domicilio_propio, no_ofrece)."""
     p = conn.execute("""
         SELECT p.id, p.cliente_id, p.tipo_entrega, p.domicilio_modo, p.direccion_cliente,
                p.cliente_lat, p.cliente_lon, p.negocio_id,
@@ -1591,6 +1640,11 @@ def crear_solicitud_pedido(conn, pedido_id):
                       (pedido_id,)).fetchone()
     if ya:
         return False, "ya_creada"
+    resuelve = quien_resuelve(conn, p["negocio_id"])["resuelve"]
+    if resuelve == "negocio":
+        return False, "domicilio_propio"
+    if resuelve == "no_ofrece":
+        return False, "no_ofrece"
     negocio = p["tienda_nombre"] or p["rest_nombre"] or "Negocio"
     o_lat, o_lon = _coords_negocio(conn, p["negocio_id"])
     try:

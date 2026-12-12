@@ -1011,6 +1011,40 @@ def validar_modo_domicilio(data, entrega):
     return modo
 
 
+def cotizar_domicilio(conn, tercero_id, lat, lon):
+    """Doctrina 2 switches + precios en vivo. Todo leido, nada fijo.
+    Retorna dict(resuelve, negocio:{valor,estado}|None,
+    tuctuc:{express,reparto:{tarifa,km,fuente}}|None)."""
+    from app import vial as vial_mod
+    res = vial_mod.quien_resuelve(conn, tercero_id)
+    out = {"resuelve": res["resuelve"], "negocio": None, "tuctuc": None}
+    if res["resuelve"] == "negocio":
+        from .tiendas import _calcular_domicilio
+        valor, estado = _calcular_domicilio(conn, tercero_id, "domicilio",
+                                            _coordenada(lat, 90), _coordenada(lon, 180))
+        out["negocio"] = {"valor": float(valor or 0), "estado": estado}
+        return out
+    if res["resuelve"] != "tuctuc":
+        return out
+    o_lat, o_lon = vial_mod._coords_negocio(conn, tercero_id)
+    d_lat, d_lon = _coordenada(lat, 90), _coordenada(lon, 180)
+    km = None
+    if None not in (o_lat, o_lon, d_lat, d_lon):
+        try:
+            ruta = vial_mod.ruta_con_fallback(conn, float(o_lat), float(o_lon), d_lat, d_lon)
+        except Exception:
+            ruta = None
+        if ruta:
+            km = ruta["distancia_metros"] / 1000.0
+    modos = {}
+    for modo in ("express", "reparto"):
+        calc = vial_mod.calcular_tarifa(conn, "mercancia", distancia_km=km, modo=modo)
+        modos[modo] = {"tarifa": calc["tarifa"], "km": calc["desglose"]["distancia_km"],
+                       "fuente": calc["desglose"]["distancia_fuente"]}
+    out["tuctuc"] = modos
+    return out
+
+
 def datos_pedido(data, *, restaurante=False):
     perfil = _perfil_comprador()
     if not perfil or not perfil.get("cliente_id"):
@@ -1122,6 +1156,39 @@ def _entrar_con_pin(data, *, catalogo=False):
     if catalogo:
         datos["promotor_id"] = tercero["id"]
     return jsonify(datos)
+
+
+@bp.post("/api/marketplace/cotizar-domicilio")
+def cotizar_domicilio_api():
+    """Precios domicilio en vivo (doctrina 2 switches). Publico, sin sesion."""
+    data = request.get_json(silent=True) or {}
+    tercero_id = None
+    if data.get("tercero_id") is not None:
+        try:
+            tercero_id = int(data.get("tercero_id"))
+        except (TypeError, ValueError):
+            return jsonify(ok=False, error="tercero_id inválido"), 400
+    slug = (data.get("slug") or "").strip()
+    canal = (data.get("canal") or "tienda").strip().lower()
+    if tercero_id is None and not slug:
+        return jsonify(ok=False, error="Falta negocio (tercero_id o canal+slug)."), 400
+    if canal not in ("tienda", "restaurante"):
+        return jsonify(ok=False, error="Canal inválido."), 400
+    lat = data.get("lat", data.get("cliente_lat"))
+    lon = data.get("lon", data.get("cliente_lon"))
+    with get_db_connection() as conn:
+        if tercero_id is None:
+            if canal == "tienda":
+                row = conn.execute("SELECT tercero_id FROM tiendas WHERE slug = %s",
+                                   (slug,)).fetchone()
+            else:
+                row = conn.execute("SELECT tercero_id FROM restaurantes WHERE slug = %s",
+                                   (slug,)).fetchone()
+            if not row or not row["tercero_id"]:
+                return jsonify(ok=False, error="Negocio no encontrado."), 404
+            tercero_id = row["tercero_id"]
+        cot = cotizar_domicilio(conn, tercero_id, lat, lon)
+    return jsonify(ok=True, **cot)
 
 
 @bp.post("/api/marketplace/comprador")

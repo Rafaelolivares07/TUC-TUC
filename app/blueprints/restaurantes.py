@@ -2474,9 +2474,18 @@ def api_pedido_crear(slug):
                 "SELECT currval(pg_get_serial_sequence('pedidos','id'))"
             ).fetchone()[0]
             tercero_config_id = rest['tercero_id'] or rest['admin_id']
-            valor_domicilio, domicilio_estado = _calcular_domicilio(
-                conn, tercero_config_id, tipo_entrega, cliente_lat, cliente_lon
-            )
+            from .marketplace import cotizar_domicilio as _cotizar_dom
+            _cot = _cotizar_dom(conn, tercero_config_id, cliente_lat, cliente_lon)
+            if tipo_entrega == 'domicilio' and _cot['resuelve'] == 'no_ofrece':
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Este negocio no ofrece domicilio.'}), 400
+            if tipo_entrega == 'domicilio' and _cot['resuelve'] == 'tuctuc':
+                _modo_tt = modo_domicilio or 'express'
+                valor_domicilio, domicilio_estado = float(_cot['tuctuc'][_modo_tt]['tarifa']), 'confirmado'
+            else:
+                valor_domicilio, domicilio_estado = _calcular_domicilio(
+                    conn, tercero_config_id, tipo_entrega, cliente_lat, cliente_lon
+                )
             if domicilio_estado == 'fuera_cobertura':
                 conn.close()
                 return jsonify({'ok': False, 'error': 'La direccion esta fuera de cobertura de domicilio'}), 400
@@ -2509,9 +2518,18 @@ def api_pedido_crear(slug):
                     precio_total += float(recargo['recargo'])
             items_notificacion.append(f"Menu {tipo} - ${precio_total:,.0f}")
             tercero_config_id = rest['tercero_id'] or rest['admin_id']
-            valor_domicilio, domicilio_estado = _calcular_domicilio(
-                conn, tercero_config_id, tipo_entrega, cliente_lat, cliente_lon
-            )
+            from .marketplace import cotizar_domicilio as _cotizar_dom
+            _cot = _cotizar_dom(conn, tercero_config_id, cliente_lat, cliente_lon)
+            if tipo_entrega == 'domicilio' and _cot['resuelve'] == 'no_ofrece':
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Este negocio no ofrece domicilio.'}), 400
+            if tipo_entrega == 'domicilio' and _cot['resuelve'] == 'tuctuc':
+                _modo_tt = modo_domicilio or 'express'
+                valor_domicilio, domicilio_estado = float(_cot['tuctuc'][_modo_tt]['tarifa']), 'confirmado'
+            else:
+                valor_domicilio, domicilio_estado = _calcular_domicilio(
+                    conn, tercero_config_id, tipo_entrega, cliente_lat, cliente_lon
+                )
             if domicilio_estado == 'fuera_cobertura':
                 conn.close()
                 return jsonify({'ok': False, 'error': 'La direccion esta fuera de cobertura de domicilio'}), 400

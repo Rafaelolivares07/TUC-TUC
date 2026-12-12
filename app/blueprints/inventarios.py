@@ -16266,7 +16266,7 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
                 _tpc += o['monto']
             _desc = _pdf_sanitize(o['descripcion'])
             _hr = 5 * max(1, len(pdf.multi_cell(_cw2[2], 5, _desc, split_only=True)))
-            if pdf.get_y() + _hr > 270:
+            if pdf.get_y() + _hr > 264:
                 pdf.add_page()
             _x0, _y0 = pdf.get_x(), pdf.get_y()
             pdf.cell(_cw2[0], _hr, o['fecha'], border=1, align='C')

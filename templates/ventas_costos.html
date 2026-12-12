@@ -1033,7 +1033,7 @@
     }
     function vcBaseSvg(datos, alto) {
       const n = Math.max((datos || []).length, 1);
-      const W = Math.max(520, n * 72 + 120), H = alto || 300;
+      const W = Math.max(600, n * 72 + 120), H = alto || 300;
       const mg = {l: 68, r: 14, t: 14, b: 46};
       const mm = vcMinMax(datos);
       const cw = W - mg.l - mg.r, ch = H - mg.t - mg.b;
@@ -1067,7 +1067,7 @@
       datos.forEach((m, i) => {
         const cx = g.mg.l + slot * i + slot / 2;
         const colRes = (m.resultado || 0) >= 0 ? '#2563eb' : '#e11d48';
-        const pares = [[m.ventas || 0, m.proy_ventas || 0, '#059669', 'Ventas'], [m.costo || 0, m.proy_costo || 0, '#e11d48', 'Costo'], [m.otros || 0, 0, '#d97706', 'Otros'], [m.resultado || 0, m.proy_resultado || 0, colRes, 'Resultado']];
+        const pares = [[m.ventas || 0, m.proy_ventas || 0, '#059669', 'Ventas'], [m.costo || 0, m.proy_costo || 0, '#e11d48', 'Costo'], [m.otros || 0, 0, '#d97706', 'Otros costos y gastos'], [m.resultado || 0, m.proy_resultado || 0, colRes, 'Resultado']];
         pares.forEach((p, j) => {
           const v = p[0], pv = p[1], x = cx + (j - 1.5) * (bw + 3), yy = g.y(v), y0 = g.y0;
           const top = Math.min(yy, y0), hh = Math.max(2, Math.abs(yy - y0));
@@ -1087,7 +1087,7 @@
       const lx0 = legP ? g.W - 486 : g.W - 396;
       let leg = `<g font-size="10" font-weight="bold">`;
       if (legP) leg += `<rect x="${lx0}" y="4" width="10" height="10" rx="2" fill="#059669" opacity="0.4"/><text x="${lx0 + 14}" y="13" fill="#475569">Proyectado</text>`;
-      const lbItems = [['Ventas', '#059669', 76], ['Costo', '#e11d48', 70], ['Otros', '#d97706', 70], ['Resultado', '#2563eb', 0]];
+      const lbItems = [['Ventas', '#059669', 76], ['Costo', '#e11d48', 70], ['Otros costos y gastos', '#d97706', 130], ['Resultado', '#2563eb', 0]];
       let lxx = lx0 + (legP ? 90 : 0);
       lbItems.forEach(it => { leg += `<rect x="${lxx}" y="4" width="10" height="10" rx="2" fill="${it[1]}"/><text x="${lxx + 14}" y="13" fill="#475569">${it[0]}</text>`; lxx += it[2]; });
       s += leg + '</g>';
@@ -1102,7 +1102,7 @@
         {k: 'ventas', pk: 'proy_ventas', c: '#059669', nom: 'Ventas'},
         {k: 'costo', pk: 'proy_costo', c: '#e11d48', nom: 'Costo'},
         {k: 'margen', pk: 'proy_margen', c: '#4f46e5', nom: 'Margen'},
-        {k: 'otros', pk: null, c: '#d97706', nom: 'Otros'},
+        {k: 'otros', pk: null, c: '#d97706', nom: 'Otros costos y gastos'},
         {k: 'resultado', pk: 'proy_resultado', c: '#2563eb', nom: 'Resultado'}
       ];
       let s = `<svg viewBox="0 0 ${g.W} ${g.H}" width="${g.W}" height="${g.H}" role="img" font-family="Inter,sans-serif">`;
@@ -1110,7 +1110,7 @@
       s += `<line x1="${g.mg.l}" y1="${g.y0.toFixed(1)}" x2="${g.W - g.mg.r}" y2="${g.y0.toFixed(1)}" stroke="#94a3b8" stroke-width="1"/>`;
       const px = i => g.mg.l + slot * i + slot / 2;
       for (const sr of series) {
-        const sol = datos.map((m, i) => m.es_proyeccion ? null : [px(i), g.y(m[sr.k] || 0)]).filter(Boolean);
+        const sol = datos.map((m, i) => (m.es_proyeccion && sr.pk) ? null : [px(i), g.y(m[sr.k] || 0)]).filter(Boolean);
         if (sol.length > 1) {
           const pts = sol.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
           s += `<polyline points="${pts}" fill="none" stroke="${sr.c}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
@@ -1145,9 +1145,9 @@
         if (et[1]) s += `<text x="${px(i).toFixed(1)}" y="${(g.H - g.mg.b + 29).toFixed(1)}" text-anchor="middle" font-size="9" fill="#94a3b8">${et[1]}</text>`;
       });
       if (!datos.length) s += `<text x="${g.mg.l + g.cw / 2}" y="${g.mg.t + g.ch / 2}" text-anchor="middle" font-size="12" fill="#94a3b8">Sin ventas en el rango</text>`;
-      let lx = g.W - (datos.some(m => m.es_proyeccion) ? 540 : 452);
+      let lx = g.W - (datos.some(m => m.es_proyeccion) ? 604 : 516);
       s += '<g font-size="10" font-weight="bold">';
-      const anchos = [76, 70, 80, 66, 84];
+      const anchos = [76, 70, 80, 130, 84];
       series.forEach((sr, si) => {
         s += `<rect x="${lx}" y="4" width="10" height="10" rx="2" fill="${sr.c}"/><text x="${lx + 14}" y="13" fill="#475569">${sr.nom}</text>`;
         lx += anchos[si];

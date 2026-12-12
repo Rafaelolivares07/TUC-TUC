@@ -16209,11 +16209,11 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
         _pv_rp = (_pv_r / _pv_v * 100.0) if _pv_v else 0.0
         pdf.set_fill_color(*_SLATE['100'])
         pdf.set_text_color(*_SLATE['700'])
-        _prow = [_pdf_sanitize(_pm['etiqueta'] + ' proyectado'), '~' + _pdf_money(_pv_v)]
+        _prow = [_pdf_sanitize(_pm['etiqueta'] + ' proyectado'), _pdf_money(_pv_v)]
         if has_mod:
-            _prow += ['~' + _pdf_money(_pm['insumos'] + _pm.get('proy_insumos', 0)), '~' + _pdf_money(_pm['mod'] + _pm.get('proy_mod', 0))]
-        _prow += ['~' + _pdf_money(_pv_c), '~' + _pdf_money(_pv_m), f"{_pv_p:.1f}",
-                  _pdf_money(_pm.get('otros', 0)), '~' + _pdf_money(_pv_r), f"{_pv_rp:.1f}"]
+            _prow += [_pdf_money(_pm['insumos'] + _pm.get('proy_insumos', 0)), _pdf_money(_pm['mod'] + _pm.get('proy_mod', 0))]
+        _prow += [_pdf_money(_pv_c), _pdf_money(_pv_m), f"{_pv_p:.1f}",
+                  _pdf_money(_pm.get('otros', 0)), _pdf_money(_pv_r), f"{_pv_rp:.1f}"]
         for i, val in enumerate(_prow):
             pdf.cell(col_w[i], 6, val, border=1, align='C' if i > 0 else 'L', fill=True)
         pdf.ln()

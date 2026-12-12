@@ -1192,7 +1192,7 @@
         {k: 'ventas', pk: 'proy_ventas', c: '#059669', nom: 'Ventas'},
         {k: 'costo', pk: 'proy_costo', c: '#e11d48', nom: 'Costo'},
         {k: 'margen', pk: 'proy_margen', c: '#4f46e5', nom: 'Margen'},
-        {k: 'otros', pk: null, c: '#d97706', nom: 'Otros costos y gastos'},
+        {k: 'otros', pk: 'por_causar', c: '#d97706', nom: 'Otros costos y gastos'},
         {k: 'resultado', pk: 'proy_resultado', c: '#2563eb', nom: 'Resultado'}
       ];
       let s = `<svg viewBox="0 0 ${g.W} ${g.H}" width="${g.W}" height="${g.H}" role="img" font-family="Inter,sans-serif">`;
@@ -1221,20 +1221,16 @@
               const x0 = px(i - 1), yA = g.y(datos[i - 1][sr.k] || 0);
               const xc = x0 + (px(i) - x0) * f, yc = yA + (g.y(vr + pv) - yA) * f;
               s += `<line x1="${x0.toFixed(1)}" y1="${yA.toFixed(1)}" x2="${xc.toFixed(1)}" y2="${yc.toFixed(1)}" stroke="${sr.c}" stroke-width="2.5" stroke-linecap="round"/>`;
-              s += `<line x1="${xc.toFixed(1)}" y1="${yc.toFixed(1)}" x2="${xx}" y2="${yP}" stroke="${sr.c}" stroke-width="2" stroke-dasharray="5 4" opacity="0.8"><title>${vcEtiq(m)} \u2014 ${sr.nom}: s\u00f3lido hasta ${Math.round(f * 100)}% (${m.dias_base} de ${m.dias_mes} d\u00edas)</title></line>`;
+              const tipB = sr.k === 'otros'
+                ? `${vcEtiq(m)} \u2014 ${sr.nom}: causado ${vcFmtMonG(vr)} + por causar ${vcFmtMonG(pv)}`
+                : `${vcEtiq(m)} \u2014 ${sr.nom}: s\u00f3lido hasta ${Math.round(f * 100)}% (${m.dias_base} de ${m.dias_mes} d\u00edas)`;
+              s += `<line x1="${xc.toFixed(1)}" y1="${yc.toFixed(1)}" x2="${xx}" y2="${yP}" stroke="${sr.c}" stroke-width="2" stroke-dasharray="5 4" opacity="0.8"><title>${tipB}</title></line>`;
             } else {
               const yR = g.y(vr).toFixed(1);
               s += `<line x1="${xx}" y1="${yR}" x2="${xx}" y2="${yP}" stroke="${sr.c}" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.7"/>`;
             }
             s += `<circle cx="${xx}" cy="${yP}" r="4" fill="#fff" stroke="${sr.c}" stroke-width="2"><title>${vcEtiq(m)} \u2014 ${sr.nom} proyectado: ${vcFmtMonG(vr + pv)}</title></circle>`;
           });
-          const pcO = m.por_causar || 0;
-          if (pcO > 0) {
-            const xxo = px(i).toFixed(1);
-            const yRo = g.y(m.otros || 0).toFixed(1), yPo = g.y((m.otros || 0) + pcO).toFixed(1);
-            s += `<line x1="${xxo}" y1="${yRo}" x2="${xxo}" y2="${yPo}" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.7"><title>${vcEtiq(m)} \u2014 Otros costos y gastos: causado ${vcFmtMonG(m.otros)} + por causar ${vcFmtMonG(pcO)}</title></line>`;
-            s += `<circle cx="${xxo}" cy="${yPo}" r="4" fill="#fff" stroke="#d97706" stroke-width="2"><title>${vcEtiq(m)} \u2014 Otros costos y gastos proyectado: ${vcFmtMonG((m.otros || 0) + pcO)}</title></circle>`;
-          }
         }
       });
       datos.forEach((m, i) => {

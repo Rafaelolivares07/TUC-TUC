@@ -8,6 +8,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
     <link href="/static/CSS/color_accion.css" rel="stylesheet">
     <script src="/static/JS/color_accion.js" defer></script>
+<script src="/static/JS/checkout_negocio.js?v=1"></script>
     <style>
         body { font-family: 'Inter', sans-serif; }
         body.tema-claro { background: #faf7f2; color: #1f2937; }
@@ -175,7 +176,7 @@
         {% endif %}
         <!-- Info entrega (solo remoto, visible tras registro) -->
         <div id="info-entrega" class="cliente-pill hidden rounded-full px-3 py-2">
-            <button onclick="abrirModalRegistro()" class="flex items-center gap-2 max-w-full text-left">
+            <button onclick="CNrestAbrir()" class="flex items-center gap-2 max-w-full text-left">
                 <span class="w-2 h-2 rounded-full bg-emerald-500 flex-shrink-0"></span>
                 <span id="info-entrega-detalle" class="font-bold text-xs txt-primary truncate"></span>
                 <span id="info-entrega-tipo" class="text-[11px] text-green-600 flex-shrink-0"></span>
@@ -434,12 +435,6 @@ async function cargarConfig() {
         if (!d.ok) return;
         configNegocio = d;
         pintarMensajeSinPedidos();
-        const mods = d.modalidades || ['domicilio', 'recoger'];
-        const btnD = document.getElementById('btn-domicilio');
-        const btnR = document.getElementById('btn-recoger');
-        if (btnD) btnD.style.display = mods.includes('domicilio') ? '' : 'none';
-        if (btnR) btnR.style.display = mods.includes('recoger') ? '' : 'none';
-        if (mods.length === 1) selTipoEntrega(mods[0]);
     } catch(e) {}
 }
 
@@ -472,32 +467,6 @@ function puntoEnPoligono(lat, lon, poligono) {
         if (cruza) dentro = !dentro;
     }
     return dentro;
-}
-
-function estadoDomicilioCliente() {
-    if (tipoEntrega !== 'domicilio') return {estado: 'no_aplica', texto: 'Sin domicilio.'};
-    const tarifa = Number(configNegocio?.domicilio_tarifa || 0);
-    const zona = configNegocio?.domicilio_zona || [];
-    if (!tarifa) return {estado: 'por_confirmar', texto: 'Domicilio por confirmar.'};
-    if (!clienteLat || !clienteLon) return {estado: 'por_confirmar', texto: 'Comparte tu ubicacion para calcular el domicilio.'};
-    if (!zona.length || puntoEnPoligono(clienteLat, clienteLon, zona)) return {estado: 'confirmado', texto: `Domicilio: $${tarifa.toLocaleString('es-CO')}`};
-    if (configNegocio?.domicilio_modo_fuera === 'rechazar') return {estado: 'fuera_cobertura', texto: 'Tu ubicacion esta fuera de cobertura.'};
-    return {estado: 'por_confirmar', texto: 'Domicilio fuera de zona: tarifa por confirmar.'};
-}
-
-function actualizarTextoDomicilio() {
-    const el = document.getElementById('txt-domicilio');
-    if (el) el.textContent = estadoDomicilioCliente().texto;
-}
-
-function capturarUbicacionCliente() {
-    if (!navigator.geolocation) return toast('GPS no disponible', false);
-    toast('Localizando...');
-    navigator.geolocation.getCurrentPosition(pos => {
-        clienteLat = pos.coords.latitude;
-        clienteLon = pos.coords.longitude;
-        actualizarTextoDomicilio();
-    }, () => toast('No se pudo obtener tu ubicacion', false), {enableHighAccuracy: true, timeout: 10000});
 }
 
 let ultimoPedidoId = null;
@@ -708,6 +677,7 @@ function calcularPrecio() {
         const prot = opcionesHoy.find(o => o.opcion_id === proteinaSeleccionada);
         if (prot && prot.recargo > 0) precio += prot.recargo;
     }
+    subtotalMenuActual = precio;
     document.getElementById('cli-precio').textContent = `$${Number(precio).toLocaleString('es-CO')}`;
 }
 
@@ -1052,6 +1022,7 @@ function cartaClienteTotal() {
             });
         }
     });
+    subtotalCartaActual = total;
     document.getElementById('cli-precio').textContent = `$${Number(total).toLocaleString('es-CO')}`;
     if (!SOLO_CARTA) {
         if (total > 0) mostrarBarraPedir();
@@ -1065,7 +1036,7 @@ enviarPedido = async function() {
     if (pedidoEnviando) return;
     // Remoto: verificar registro y tipo de entrega antes de pedir
     if (!MESA && (!clienteId || !tipoEntrega)) {
-        abrirModalRegistro();
+        CNrestAbrir();
         return;
     }
     if (TIPO_REST === 'carta' || (TIPO_REST === 'ambos' && modoActual === 'carta')) {
@@ -1152,72 +1123,38 @@ enviarPedido = async function() {
 // Callback del modal de registro: enviar pedido tras registrarse
 function enviarPedidoReal() { enviarPedido(); }
 
-// ===== MODAL REGISTRO (remoto) =====
-function abrirModalRegistro() {
-    const modal = document.getElementById('modal-registro');
-    if (!modal) return;
-    if (nombreCliente) document.getElementById('reg-nombre').value = nombreCliente;
-    if (telefonoCliente) document.getElementById('reg-telefono').value = telefonoCliente;
-    if (direccionCliente) document.getElementById('reg-direccion').value = direccionCliente;
-    if (tipoEntrega) selTipoEntrega(tipoEntrega);
-    modal.classList.remove('hidden');
-}
-
-function cerrarModal() {
-    document.getElementById('modal-registro').classList.add('hidden');
-}
-
-function selTipoEntrega(tipo) {
-    tipoEntrega = tipo;
-    const clsOn = 'border-amber-500 bg-amber-50 text-amber-700';
-    const clsOff = 'btn-entrega border-gray-200 text-gray-600 hover:border-amber-400';
-    document.getElementById('btn-recoger').className = `flex-1 border-2 rounded-xl py-3 font-bold text-center transition ${tipo === 'recoger' ? clsOn : clsOff}`;
-    document.getElementById('btn-domicilio').className = `flex-1 border-2 rounded-xl py-3 font-bold text-center transition ${tipo === 'domicilio' ? clsOn : clsOff}`;
-    document.getElementById('reg-direccion').classList.toggle('hidden', tipo !== 'domicilio');
-    document.getElementById('reg-domicilio-info').classList.toggle('hidden', tipo !== 'domicilio');
-    document.getElementById('fila-modo-domicilio').classList.toggle('hidden', tipo !== 'domicilio');
-    document.getElementById('fila-modo-domicilio').classList.toggle('flex', tipo === 'domicilio');
-    actualizarTextoDomicilio();
-}
-
-function selModoDomi(modo) {
-    modoDomicilio = modo;
-    document.getElementById('btn-modo-express').className = `btn-entrega flex-1 border-2 rounded-xl py-3 font-bold text-center transition ${modo === 'express' ? 'border-amber-500 bg-amber-50 text-amber-700' : 'border-gray-200 text-gray-600 hover:border-amber-400'}`;
-    document.getElementById('btn-modo-reparto').className = `btn-entrega flex-1 border-2 rounded-xl py-3 font-bold text-center transition ${modo === 'reparto' ? 'border-amber-500 bg-amber-50 text-amber-700' : 'border-gray-200 text-gray-600 hover:border-amber-400'}`;
-}
-
-async function confirmarRegistro() {
-    const nombre = document.getElementById('reg-nombre').value.trim();
-    const telefono = document.getElementById('reg-telefono').value.trim();
-    const direccion = document.getElementById('reg-direccion').value.trim();
-
-    if (!nombre) return toast('Escribe tu nombre', false);
-    if (telefono.replace(/\D/g,'').length < 10) return toast('Celular debe tener al menos 10 digitos', false);
-    if (!tipoEntrega) return toast('Elige recoger o domicilio', false);
-    if (tipoEntrega === 'domicilio' && !direccion) return toast('Escribe tu direccion', false);
-    const dom = estadoDomicilioCliente();
-    if (dom.estado === 'fuera_cobertura') return toast('Tu ubicacion esta fuera de cobertura', false);
-
-    try {
-        const registrar = {{ (url_for('marketplace.registrar_comprador') if marketplace_compra else '') | tojson }} || `${BASE}/registrar-cliente`;
-        const r = await fetch(registrar, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ nombre, telefono, direccion })
-        });
-        const data = await r.json();
-        if (!data.ok) return toast(data.error, false);
-
-        clienteId = data.cliente_id;
-        nombreCliente = nombre;
-        telefonoCliente = telefono;
-        direccionCliente = direccion;
-        localStorage.setItem(`remoto_${SLUG}`, JSON.stringify({nombre, telefono, direccion, tipoEntrega, clienteId}));
-
-        cerrarModal();
+// === Checkout negocio (CN unificado) ===
+let subtotalCartaActual = 0;
+let subtotalMenuActual = 0;
+CN.init({
+    canal: 'restaurante', slug: SLUG, terceroId: TERCERO_ID, esMarketplace: MARKETPLACE,
+    registrarUrl: (MARKETPLACE ? '/api/marketplace/comprador' : BASE + '/registrar-cliente'),
+    leerCliente: () => ({nombre: nombreCliente, telefono: telefonoCliente, direccion: direccionCliente}),
+    guardarCliente: (d) => {
+        clienteId = d.clienteId; nombreCliente = d.nombre; telefonoCliente = d.telefono; direccionCliente = d.direccion;
+        tipoEntrega = d.entrega; modoDomicilio = d.modo || 'express'; clienteLat = d.lat; clienteLon = d.lon;
+        try { localStorage.setItem(`remoto_${SLUG}`, JSON.stringify({nombre: d.nombre, telefono: d.telefono, direccion: d.direccion, tipoEntrega: d.entrega, clienteId: d.clienteId})); } catch(e) {}
+    },
+    toast: (m, e) => toast(m, e ? false : true),
+    onConfirm: async (d) => {
+        CN.cerrar();
         actualizarInfoEntrega();
-        enviarPedidoReal();
-    } catch(e) { toast('Error de conexion', false); }
+        enviarPedido();
+    }
+});
+
+function resumenMenuCN() {
+    const partes = [];
+    if (sopaSeleccionada) { const o = opcionesHoy.find(x => x.id == sopaSeleccionada); if (o) partes.push(o.nombre); }
+    if (proteinaSeleccionada) { const o = opcionesHoy.find(x => x.id == proteinaSeleccionada); if (o) partes.push(o.nombre); }
+    if (principioSeleccionado) { const o = opcionesHoy.find(x => x.id == principioSeleccionado); if (o) partes.push(o.nombre); }
+    const txt = partes.join(' + ') || 'Men\u00fa del d\u00eda';
+    return `<div class="flex justify-between text-sm"><span class="txt-secondary">${tipoSeleccionado || 'men\u00fa'}</span><span class="font-semibold txt-primary">${txt}</span></div>`;
+}
+
+function CNrestAbrir() {
+    const esCarta = (TIPO_REST === 'carta' || (TIPO_REST === 'ambos' && modoActual === 'carta'));
+    CN.abrir(esCarta ? subtotalCartaActual : subtotalMenuActual, esCarta ? '' : resumenMenuCN());
 }
 
 function actualizarInfoEntrega() {
@@ -1311,52 +1248,7 @@ setInterval(cargarMisPedidos, 10000);
 </script>
 
 {% if not mesa_nombre %}
-<!-- Modal registro para pedido remoto -->
-<div id="modal-registro" class="fixed inset-0 bg-black/60 z-50 flex items-end justify-center hidden" onclick="if(event.target===this)cerrarModal()">
-    <div class="modal-card bg-white rounded-t-3xl w-full max-w-lg p-6 pb-8">
-        <h2 class="font-extrabold text-xl txt-primary mb-4">Datos para tu pedido</h2>
-        {% if marketplace_compra %}<p class="text-sm text-gray-600 mb-3">Los precios de los productos excluyen el envío urbano y entre ciudades. El envío se cotiza por separado.</p>{% endif %}
-        <div class="space-y-3">
-            <input id="reg-nombre" type="text" placeholder="Tu nombre"
-                class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 focus:border-amber-500 focus:outline-none font-semibold">
-            <input id="reg-telefono" type="tel" placeholder="Tu celular (10 digitos)"
-                class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 focus:border-amber-500 focus:outline-none">
-            <div class="flex gap-3">
-                <button onclick="selTipoEntrega('recoger')" id="btn-recoger"
-                    class="btn-entrega flex-1 border-2 border-gray-200 rounded-xl py-3 font-bold text-center transition hover:border-amber-400 text-gray-600">
-                    Recoger en local
-                </button>
-                <button onclick="selTipoEntrega('domicilio')" id="btn-domicilio"
-                    class="btn-entrega flex-1 border-2 border-gray-200 rounded-xl py-3 font-bold text-center transition hover:border-amber-400 text-gray-600">
-                    Domicilio
-                </button>
-            </div>
-            <div id="fila-modo-domicilio" class="gap-3 hidden">
-                <button onclick="selModoDomi('express')" id="btn-modo-express"
-                    class="btn-entrega flex-1 border-2 rounded-xl py-3 font-bold text-center transition border-amber-500 bg-amber-50 text-amber-700">
-                    Express
-                </button>
-                <button onclick="selModoDomi('reparto')" id="btn-modo-reparto"
-                    class="btn-entrega flex-1 border-2 border-gray-200 rounded-xl py-3 font-bold text-center transition hover:border-amber-400 text-gray-600">
-                    Reparto
-                </button>
-            </div>
-            <input id="reg-direccion" type="text" placeholder="Tu direccion de entrega"
-                class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 focus:border-amber-500 focus:outline-none hidden">
-            <div id="reg-domicilio-info" class="hidden">
-                <button type="button" onclick="capturarUbicacionCliente()" class="w-full btn-accion-suave border rounded-xl py-2 text-xs font-bold">
-                    Usar mi ubicacion para calcular domicilio
-                </button>
-                <p id="txt-domicilio" class="text-xs text-gray-500 mt-2">Domicilio por confirmar.</p>
-            </div>
-        </div>
-        <button onclick="confirmarRegistro()"
-            class="mt-4 btn-accion w-full py-3 rounded-xl font-bold text-lg">
-            Confirmar y Pedir
-        </button>
-        <button onclick="cerrarModal()" class="mt-2 text-gray-400 text-sm w-full text-center py-2">Cancelar</button>
-    </div>
-</div>
+{% include 'shared/checkout_negocio.html' %}
 
 {% if restaurante.lat and restaurante.lon %}
 <script>

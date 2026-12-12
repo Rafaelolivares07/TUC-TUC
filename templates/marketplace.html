@@ -159,6 +159,7 @@ for (const button of plans) {
 </div>
 <div id="mp-cart-lines"></div>
 <p><strong>Subtotal de productos <span id="mp-cart-subtotal">$0</span></strong></p>
+<p><strong>Total <span id="mp-cart-total">$0</span></strong> <small id="mp-cart-total-nota" class="mp-geo-txt"></small></p>
 <p class="mp-cart-envio">Los precios de los productos excluyen el envío urbano y entre ciudades. El envío se cotiza por separado.</p>
 <div id="mp-cart-groups"></div>
 <div class="mp-geo"><button id="mp-cart-geo" type="button">📍 Usar mi ubicación</button><span id="mp-cart-geo-txt" class="mp-geo-txt"></span></div>
@@ -255,28 +256,113 @@ function mpRender() {
   }
   const gr = document.getElementById('mp-cart-groups');
   gr.innerHTML = '';
-  mpGrupos().forEach((g, i) => {
+  const grupos = mpGrupos();
+  grupos.forEach((g, i) => {
     const f = document.createElement('fieldset');
     f.className = 'mp-group';
+    f.dataset.slug = g.slug; f.dataset.canal = g.t === 'plato' ? 'restaurante' : 'tienda';
     const leg = document.createElement('legend');
     leg.textContent = g.neg;
     const lab1 = document.createElement('label');
     const r1 = document.createElement('input');
-    r1.type = 'radio'; r1.name = 'mp-ent-' + i; r1.value = 'domicilio'; r1.checked = true;
+    r1.type = 'radio'; r1.name = 'mp-ent-' + i; r1.value = 'domicilio'; r1.checked = (mpSel[i] || {}).ent !== 'recoger';
+    r1.addEventListener('change', () => { mpGuardaSel(); mpPintaDom(); });
     lab1.append(r1, ' Domicilio');
     const lab2 = document.createElement('label');
     const r2 = document.createElement('input');
-    r2.type = 'radio'; r2.name = 'mp-ent-' + i; r2.value = 'recoger';
+    r2.type = 'radio'; r2.name = 'mp-ent-' + i; r2.value = 'recoger'; r2.checked = (mpSel[i] || {}).ent === 'recoger';
+    r2.addEventListener('change', () => { mpGuardaSel(); mpPintaDom(); });
     lab2.append(r2, ' Recoger');
+    const labM1 = document.createElement('label');
+    const m1 = document.createElement('input');
+    m1.type = 'radio'; m1.name = 'mp-modo-' + i; m1.value = 'express'; m1.checked = (mpSel[i] || {}).modo !== 'reparto';
+    m1.addEventListener('change', () => { mpGuardaSel(); mpPintaDom(); });
+    labM1.append(m1, ' Express');
+    const labM2 = document.createElement('label');
+    const m2 = document.createElement('input');
+    m2.type = 'radio'; m2.name = 'mp-modo-' + i; m2.value = 'reparto'; m2.checked = (mpSel[i] || {}).modo === 'reparto';
+    m2.addEventListener('change', () => { mpGuardaSel(); mpPintaDom(); });
+    labM2.append(m2, ' Reparto');
     const dir = document.createElement('input');
     dir.placeholder = 'Dirección de entrega';
     dir.dataset.group = i;
     dir.className = 'mp-dir';
-    f.append(leg, lab1, lab2, dir);
+    dir.value = (mpSel[i] || {}).dir || '';
+    dir.addEventListener('input', mpGuardaSel);
+    const dom = document.createElement('p');
+    dom.className = 'mp-dom';
+    dom.id = 'mp-dom-' + i;
+    f.append(leg, lab1, lab2, labM1, labM2, dir, dom);
     gr.append(f);
   });
   const total = mpCart.reduce((n, l) => n + l.pre * l.cantidad, 0);
   document.getElementById('mp-cart-subtotal').textContent = mpMoney(total);
+  mpPintaDom();
+  mpCotizarDeb();
+}
+let mpCot = {};
+let mpCotSeq = 0;
+let mpCotTimer = 0;
+let mpSel = {};
+function mpGuardaSel() {
+  mpSel = {};
+  mpGrupos().forEach((g, i) => {
+    const ent = (document.querySelector('input[name="mp-ent-' + i + '"]:checked') || {}).value || 'domicilio';
+    const modo = (document.querySelector('input[name="mp-modo-' + i + '"]:checked') || {}).value || 'express';
+    const dir = (document.querySelector('.mp-dir[data-group="' + i + '"]') || {}).value || '';
+    mpSel[i] = {ent: ent, modo: modo, dir: dir};
+  });
+}
+function mpModoGrupo(i) {
+  return (document.querySelector('input[name="mp-modo-' + i + '"]:checked') || {}).value || 'express';
+}
+function mpEntGrupo(i) {
+  return (document.querySelector('input[name="mp-ent-' + i + '"]:checked') || {}).value || 'domicilio';
+}
+function mpPintaDom() {
+  let suma = 0, pendientes = 0;
+  mpGrupos().forEach((g, i) => {
+    const el = document.getElementById('mp-dom-' + i);
+    const ent = mpEntGrupo(i);
+    let txt = '';
+    if (ent !== 'domicilio') { txt = 'Sin domicilio.'; }
+    else {
+      const c = mpCot[g.t + '|' + g.slug];
+      if (!c) { txt = mpGeo.lat ? 'Cotizando domicilio...' : 'Marca tu ubicación para cotizar el domicilio.'; pendientes++; }
+      else if (c.resuelve === 'negocio' && c.negocio) {
+        if (c.negocio.estado === 'confirmado') { txt = 'Domicilio: ' + mpMoney(c.negocio.valor); suma += Number(c.negocio.valor || 0); }
+        else { txt = 'Domicilio por confirmar.'; pendientes++; }
+      }
+      else if (c.resuelve === 'tuctuc' && c.tuctuc) {
+        const m = c.tuctuc[mpModoGrupo(i)] || c.tuctuc.express;
+        txt = 'Domicilio Tuc-Tuc: ' + mpMoney(m.tarifa);
+        suma += Number(m.tarifa || 0);
+      }
+      else { txt = 'Este negocio no ofrece domicilio.'; }
+    }
+    if (el) el.textContent = txt;
+  });
+  const sub = mpCart.reduce((n, l) => n + l.pre * l.cantidad, 0);
+  const te = document.getElementById('mp-cart-total');
+  if (te) te.textContent = mpMoney(sub + suma);
+  const nt = document.getElementById('mp-cart-total-nota');
+  if (nt) nt.textContent = pendientes ? '(+ domicilios por confirmar)' : '';
+}
+async function mpCotizar() {
+  if (!mpGeo.lat || !mpGeo.lon) { mpCot = {}; mpPintaDom(); return; }
+  const seq = ++mpCotSeq;
+  const grupos = mpGrupos();
+  const res = await Promise.all(grupos.map(g =>
+    mpPost('/api/marketplace/cotizar-domicilio', {canal: g.t === 'plato' ? 'restaurante' : 'tienda', slug: g.slug, lat: mpGeo.lat, lon: mpGeo.lon}).catch(() => null)
+  ));
+  if (seq !== mpCotSeq) return;
+  mpCot = {};
+  grupos.forEach((g, i) => { if (res[i] && res[i].ok) mpCot[g.t + '|' + g.slug] = res[i]; });
+  mpPintaDom();
+}
+function mpCotizarDeb() {
+  if (mpCotTimer) clearTimeout(mpCotTimer);
+  mpCotTimer = setTimeout(mpCotizar, 600);
 }
 let mpGeo = {lat: null, lon: null};
 function mpGeoPedir() {
@@ -286,6 +372,7 @@ function mpGeoPedir() {
   navigator.geolocation.getCurrentPosition(pos => {
     mpGeo.lat = pos.coords.latitude; mpGeo.lon = pos.coords.longitude;
     txt.textContent = 'Ubicación lista \u2713';
+    mpCotizar();
   }, () => { txt.textContent = 'No se pudo obtener tu ubicación'; }, {enableHighAccuracy: true, timeout: 10000});
 }
 document.getElementById('mp-cart-geo').addEventListener('click', mpGeoPedir);
@@ -313,6 +400,7 @@ document.getElementById('mp-cart-confirm').addEventListener('click', async () =>
       const ent = (document.querySelector('input[name="mp-ent-' + i + '"]:checked') || {}).value || 'domicilio';
       const dir = (document.querySelector('.mp-dir[data-group="' + i + '"]') || {}).value || '';
       const base = {tipo_entrega: ent, direccion_cliente: dir.trim(), notas: '', metodo_pago: 'efectivo', cliente_lat: mpGeo.lat, cliente_lon: mpGeo.lon};
+      if (ent === 'domicilio') base.modo_domicilio = mpModoGrupo(i);
       let url, cuerpo;
       if (g.t === 'plato') {
         url = '/api/marketplace/restaurante/' + g.slug + '/pedido';

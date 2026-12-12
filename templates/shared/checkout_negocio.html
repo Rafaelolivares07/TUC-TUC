@@ -1,0 +1,31 @@
+<!-- Checkout negocio unico (CN): mismo modal para tienda y restaurante. -->
+<div id="cn-modal" class="fixed inset-0 bg-black/60 z-50 flex items-end justify-center hidden" onclick="if(event.target===this)CN.cerrar()">
+    <div class="modal-card w-full max-w-lg rounded-t-2xl p-6 pb-8 shadow-2xl bg-white">
+        <h2 class="text-xl font-extrabold txt-primary mb-4">Confirmar pedido</h2>
+        <div id="cn-resumen" class="mb-4 max-h-40 overflow-y-auto space-y-1"></div>
+        <div class="flex items-center justify-between mb-4 p-3 bg-gray-50 rounded-xl card">
+            <span class="font-bold txt-primary">Total</span>
+            <span class="text-xl font-extrabold txt-accion" id="cn-total">$0</span>
+        </div>
+        <div id="cn-campos">
+            <input id="cn-nombre" type="text" placeholder="Tu nombre" class="w-full border rounded-lg px-3 py-2 text-sm mb-3">
+            <input id="cn-tel" type="tel" placeholder="Celular (10 digitos)" class="w-full border rounded-lg px-3 py-2 text-sm mb-3">
+            <div class="flex gap-3 mb-3">
+                <button type="button" onclick="CN.entrega('domicilio')" id="cn-btn-domicilio" class="flex-1 py-2 rounded-xl border-2 text-sm font-semibold border-accion bg-accion-suave txt-accion transition">Domicilio</button>
+                <button type="button" onclick="CN.entrega('recoger')" id="cn-btn-recoger" class="flex-1 py-2 rounded-xl border-2 text-sm font-semibold border-gray-200 text-gray-500 transition">Recoger</button>
+            </div>
+            <div id="cn-fila-modo" class="flex gap-3 mb-3">
+                <button type="button" onclick="CN.modo('express')" id="cn-btn-express" class="flex-1 py-2 rounded-xl border-2 text-sm font-semibold transition border-accion bg-accion-suave txt-accion">Express</button>
+                <button type="button" onclick="CN.modo('reparto')" id="cn-btn-reparto" class="flex-1 py-2 rounded-xl border-2 text-sm font-semibold transition border-gray-200 text-gray-500">Reparto</button>
+            </div>
+            <div id="cn-campo-dir">
+                <input id="cn-direccion" type="text" placeholder="Direccion de entrega" class="w-full border rounded-lg px-3 py-2 text-sm mb-3">
+                <button type="button" onclick="CN.geo()" class="w-full border border-accion-suave txt-accion bg-accion-suave rounded-lg py-2 text-xs font-bold mb-2">Usar mi ubicacion para calcular domicilio</button>
+                <p id="cn-txt-domi" class="text-xs txt-secondary mb-3">Domicilio por confirmar.</p>
+            </div>
+            <textarea id="cn-notas" placeholder="Notas (opcional)" class="w-full border rounded-lg px-3 py-2 text-sm mb-3" rows="2"></textarea>
+            <p id="cn-err" class="hidden text-sm font-semibold text-red-600 mb-3"></p>
+        </div>
+        <button onclick="CN.enviar()" id="cn-btn-enviar" class="w-full btn-accion py-3 rounded-xl font-bold text-lg transition">Enviar pedido</button>
+    </div>
+</div>

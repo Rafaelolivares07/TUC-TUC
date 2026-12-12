@@ -1116,6 +1116,7 @@
           s += `<polyline points="${pts}" fill="none" stroke="${sr.c}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
         }
         datos.forEach((m, i) => {
+          if (m.es_proyeccion) return;
           s += `<circle cx="${px(i).toFixed(1)}" cy="${g.y(m[sr.k] || 0).toFixed(1)}" r="3.5" fill="${sr.c}" stroke="#fff" stroke-width="1.5"><title>${vcEtiq(m)} — ${sr.nom}: ${vcFmtMonG(m[sr.k])}</title></circle>`;
         });
       }

@@ -299,7 +299,6 @@
                 <th class="px-2 py-2 text-right num whitespace-nowrap align-bottom text-amber-700">Otros costos y gastos</th>
                 <th class="px-2 py-2 text-right num whitespace-nowrap align-bottom text-blue-800">Resultado</th>
                 <th class="px-2 py-2 text-right num whitespace-nowrap align-bottom text-blue-800">% Res</th>
-                <th class="px-2 py-2 text-right num whitespace-nowrap align-bottom text-slate-500">Proy. cierre</th>
               </tr>
             </thead>
             <tbody id="tabla-mensual" class="divide-y divide-gray-100"></tbody>
@@ -916,7 +915,6 @@
         const rP = m.ventas > 0 ? (m.resultado / m.ventas * 100.0) : 0;
         const rPCls = rP >= 20 ? 'text-blue-600' : (rP >= 8 ? 'text-amber-600' : 'text-rose-600');
         const resTip = `Margen ${fmtMon(m.margen)} - Otros ${fmtMon(m.otros)} + No-op ${fmtMon(m.noop_ing)}` + (m.es_proyeccion ? ` | Cierre ~${fmtMon(m.resultado + m.proy_resultado)}` : '');
-        const proyTip = (m.es_proyeccion && m.dias_base > 0) ? `Promedio ${fmtMon(m.ventas / m.dias_base)}/día al ${vcFmtDia(m.ultimo_dia)} (último facturado, ${m.dias_base} días); faltan ${m.dias_faltan} de ${m.dias_mes}. Costo proy. ${fmtMon(m.proy_costo)}, margen proy. ${fmtMon(m.proy_margen)}` : 'Mes completo';
         return `
           <tr class="hover:bg-gray-50 border-b border-gray-100 text-xs transition-colors">
             <td class="px-3 py-2 font-semibold text-gray-800 whitespace-nowrap">${m.etiqueta}</td>
@@ -927,11 +925,32 @@
             <td class="px-2 py-2 text-right num font-mono whitespace-nowrap text-amber-700">${fmtMon(m.otros)}</td>
             <td class="px-2 py-2 text-right num font-mono font-bold whitespace-nowrap ${m.resultado >= 0 ? 'text-blue-700' : 'text-rose-600'}" title="${resTip}">${fmtMon(m.resultado)}</td>
             <td class="px-2 py-2 text-right num font-extrabold whitespace-nowrap ${rPCls}">${fmt(rP)}%</td>
-            <td class="px-2 py-2 text-right num font-mono whitespace-nowrap text-slate-500" title="${proyTip}">${m.es_proyeccion ? '~' + fmtMon(m.ventas + m.proy_ventas) : '\u2014'}</td>
           </tr>
         `;
       }).join('');
 
+      const pmP = (datosMensualVC || []).find(m => m.es_proyeccion && (m.dias_base || 0) > 0);
+      if (pmP) {
+        const pvV = pmP.ventas + pmP.proy_ventas, pvC = pmP.costo + pmP.proy_costo, pvM = pvV - pvC;
+        const pvP = pvV > 0 ? (pvM / pvV * 100.0) : 0;
+        const pvR = pvM - (pmP.otros || 0) + (pmP.noop_ing || 0);
+        const pvRP = pvV > 0 ? (pvR / pvV * 100.0) : 0;
+        const pvCls = pvP >= 30 ? 'text-emerald-600' : (pvP >= 15 ? 'text-amber-600' : 'text-rose-600');
+        const pvRCls = pvRP >= 20 ? 'text-blue-600' : (pvRP >= 8 ? 'text-amber-600' : 'text-rose-600');
+        tbody.innerHTML += `
+          <tr class="bg-amber-50/40 hover:bg-amber-50 border-b border-amber-100 text-xs transition-colors">
+            <td class="px-3 py-2 font-bold text-gray-800 whitespace-nowrap">${pmP.etiqueta} proyectado</td>
+            <td class="px-2 py-2 text-right num font-mono font-bold text-emerald-700 whitespace-nowrap">~${fmtMon(pvV)}</td>
+            <td class="px-2 py-2 text-right num font-mono text-rose-700 font-bold whitespace-nowrap">~${fmtMon(pvC)}</td>
+            <td class="px-2 py-2 text-right num font-mono font-semibold whitespace-nowrap ${pvM >= 0 ? 'text-indigo-700' : 'text-rose-600'}">~${fmtMon(pvM)}</td>
+            <td class="px-2 py-2 text-right num font-extrabold whitespace-nowrap ${pvCls}">${fmt(pvP)}%</td>
+            <td class="px-2 py-2 text-right num font-mono whitespace-nowrap text-amber-700">${fmtMon(pmP.otros)}</td>
+            <td class="px-2 py-2 text-right num font-mono font-bold whitespace-nowrap ${pvR >= 0 ? 'text-blue-700' : 'text-rose-600'}">~${fmtMon(pvR)}</td>
+            <td class="px-2 py-2 text-right num font-extrabold whitespace-nowrap ${pvRCls}">${fmt(pvRP)}%</td>
+          </tr>
+        `;
+        tV += pmP.proy_ventas; tC += pmP.proy_costo; tI += pmP.proy_insumos; tD += pmP.proy_mod;
+      }
       const tM = tV - tC;
       const tR = tM - tO + tN;
       const tRP = tV > 0 ? (tR / tV * 100.0) : 0.0;
@@ -950,7 +969,7 @@
 
       tfoot.innerHTML = `
         <tr class="bg-gray-100/90 text-xs text-gray-800">
-          <td class="px-3 py-2.5 text-left font-extrabold">TOTAL</td>
+          <td class="px-3 py-2.5 text-left font-extrabold">${pmP ? 'TOTAL CON PROYECTADO' : 'TOTAL'}</td>
           <td class="px-2 py-2.5 text-right num font-mono font-extrabold text-emerald-800 bg-emerald-50/30 whitespace-nowrap">${fmtMon(tV)}</td>
           <td class="px-2 py-2.5 text-right num font-mono font-extrabold text-rose-800 whitespace-nowrap">${fmtMon(tC)}</td>
           <td class="px-2 py-2.5 text-right num font-mono font-extrabold whitespace-nowrap ${tM >= 0 ? 'text-indigo-800' : 'text-rose-700'}">${fmtMon(tM)}</td>
@@ -958,7 +977,6 @@
           <td class="px-2 py-2.5 text-right num font-mono font-extrabold text-amber-800 whitespace-nowrap">${fmtMon(tO)}</td>
           <td class="px-2 py-2.5 text-right num font-mono font-extrabold whitespace-nowrap ${tR >= 0 ? 'text-blue-800' : 'text-rose-700'}">${fmtMon(tR)}</td>
           <td class="px-2 py-2.5 text-right num font-extrabold whitespace-nowrap ${tRPCls}">${fmt(tRP)}%</td>
-          <td class="px-2 py-2.5 text-right num font-mono text-slate-400 whitespace-nowrap">\u2014</td>
         </tr>
       `;
       pintarGraficoVC();

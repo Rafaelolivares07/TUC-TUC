@@ -15730,6 +15730,16 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
     tot_r = tot_m - tot_o + sum(m.get('noop_ing', 0) for m in mensual)
     pct = (tot_m / tot_v * 100.0) if tot_v else 0.0
     pct_r = (tot_r / tot_v * 100.0) if tot_v else 0.0
+    _pm = next((x for x in mensual if x.get('es_proyeccion')), None)
+    if _pm is not None:
+        tot_v += _pm.get('proy_ventas', 0)
+        tot_i += _pm.get('proy_insumos', 0)
+        tot_d += _pm.get('proy_mod', 0)
+        tot_c += _pm.get('proy_costo', 0)
+        tot_m = tot_v - tot_c
+        tot_r = tot_m - tot_o + sum(m.get('noop_ing', 0) for m in mensual)
+        pct = (tot_m / tot_v * 100.0) if tot_v else 0.0
+        pct_r = (tot_r / tot_v * 100.0) if tot_v else 0.0
 
     pdf.ln(2)
     pdf.set_font('Helvetica', 'B', 8)
@@ -15745,16 +15755,12 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
     pdf.ln(2)
 
     has_mod = (float(costo_hora_mod or 0) > 0 or tot_d > 0)
-    has_proy = any(m.get('es_proyeccion') for m in mensual)
     if has_mod:
         col_w = [18, 18, 14, 12, 15, 15, 9, 16, 16, 9]
         headers = ['Mes', 'Ventas', 'Insumos', 'MOD', 'Costo', 'Margen', '%', 'Otros', 'Result', '%R']
     else:
         col_w = [22, 22, 20, 18, 9, 20, 20, 9]
         headers = ['Mes', 'Ventas', 'Costo', 'Margen', '%', 'Otros', 'Result', '%R']
-    if has_proy:
-        col_w = col_w + [20]
-        headers = headers + ['~Cierre']
 
     pdf.set_font('Helvetica', 'B', 7.5)
     pdf.set_fill_color(230, 230, 230)
@@ -15770,21 +15776,33 @@ def _pdf_reporte_ventas_costos_mensual(nombre_negocio, desde, hasta, mensual, ce
         _pr = (m.get('resultado', 0) / m['ventas'] * 100.0) if m['ventas'] else 0.0
         fila += [_pdf_money(m['costo']), _pdf_money(m['margen']), f"{m['margen_pct']:.1f}",
                  _pdf_money(m.get('otros', 0)), _pdf_money(m.get('resultado', 0)), f"{_pr:.1f}"]
-        if has_proy:
-            fila += ['~' + _pdf_money(m['ventas'] + m.get('proy_ventas', 0)) if m.get('es_proyeccion') else '-']
         for i, val in enumerate(fila):
             pdf.cell(col_w[i], 6, val, border=1, align='C' if i > 0 else 'L')
         pdf.ln()
 
+    if _pm is not None:
+        _pv_v = _pm['ventas'] + _pm.get('proy_ventas', 0)
+        _pv_c = _pm['costo'] + _pm.get('proy_costo', 0)
+        _pv_m = _pv_v - _pv_c
+        _pv_p = (_pv_m / _pv_v * 100.0) if _pv_v else 0.0
+        _pv_r = _pv_m - _pm.get('otros', 0) + _pm.get('noop_ing', 0)
+        _pv_rp = (_pv_r / _pv_v * 100.0) if _pv_v else 0.0
+        pdf.set_fill_color(255, 250, 235)
+        _prow = [_pdf_sanitize(_pm['etiqueta'] + ' proyectado'), '~' + _pdf_money(_pv_v)]
+        if has_mod:
+            _prow += ['~' + _pdf_money(_pm['insumos'] + _pm.get('proy_insumos', 0)), '~' + _pdf_money(_pm['mod'] + _pm.get('proy_mod', 0))]
+        _prow += ['~' + _pdf_money(_pv_c), '~' + _pdf_money(_pv_m), f"{_pv_p:.1f}",
+                  _pdf_money(_pm.get('otros', 0)), '~' + _pdf_money(_pv_r), f"{_pv_rp:.1f}"]
+        for i, val in enumerate(_prow):
+            pdf.cell(col_w[i], 6, val, border=1, align='C' if i > 0 else 'L', fill=True)
+        pdf.ln()
     pdf.set_font('Helvetica', 'B', 7.5)
     pdf.set_fill_color(235, 245, 235)
-    foot = ['TOTALES', _pdf_money(tot_v)]
+    foot = [('TOTAL CON PROYECTADO' if _pm is not None else 'TOTALES'), _pdf_money(tot_v)]
     if has_mod:
         foot += [_pdf_money(tot_i), _pdf_money(tot_d)]
     foot += [_pdf_money(tot_c), _pdf_money(tot_m), f"{pct:.1f}",
              _pdf_money(tot_o), _pdf_money(tot_r), f"{pct_r:.1f}"]
-    if has_proy:
-        foot += ['-']
     for i, val in enumerate(foot):
         pdf.cell(col_w[i], 6, val, border=1, align='C' if i > 0 else 'L', fill=True)
     pdf.ln()

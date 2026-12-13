@@ -1372,6 +1372,29 @@ def datos_sesion_colaborador(conn, tercero_id):
     return datos
 
 
+def _t1_km_colaborador(conn, col_id, o_lat, o_lon):
+    """Km yo->recoger para la propuesta (None sin posicion)."""
+    try:
+        s = conn.execute("SELECT ultima_lat, ultima_lon FROM sesiones_colaboradores "
+                         "WHERE colaborador_id = %s AND estado = 'activo' "
+                         "ORDER BY ultima_actividad DESC NULLS LAST LIMIT 1", (col_id,)).fetchone()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return None
+    if not s or s["ultima_lat"] is None or s["ultima_lon"] is None:
+        return None
+    try:
+        km = _km_colaborador(conn, {"lat": float(s["ultima_lat"]), "lon": float(s["ultima_lon"])},
+                             float(o_lat) if o_lat is not None else None,
+                             float(o_lon) if o_lon is not None else None)
+    except (TypeError, ValueError):
+        return None
+    return round(km, 1) if km is not None else None
+
+
 def mi_viaje_activo(conn, tercero_id):
     """Viaje activo del colaborador para /r/pos (destino), o None."""
     col = conn.execute("SELECT id FROM colaboradores_entrega WHERE tercero_id = %s",
@@ -1398,7 +1421,8 @@ def mi_viaje_activo(conn, tercero_id):
             "destino_texto": v["destino_texto"], "origen_lat": _f(v["origen_lat"]),
             "origen_lon": _f(v["origen_lon"]), "destino_lat": _f(v["destino_lat"]),
             "destino_lon": _f(v["destino_lon"]), "distancia_km": _f(v["distancia_km"]),
-            "precio": _f(v["precio"]), "notas": v["notas"],
+            "precio": _f(v["precio"]), "ingreso": _f(v["precio"]), "notas": v["notas"],
+            "t1_km": _t1_km_colaborador(conn, col["id"], v["origen_lat"], v["origen_lon"]),
             "cliente": v["cliente"], "cliente_tel": v["cliente_tel"]}
 
 
@@ -1454,7 +1478,8 @@ def mi_oferta(conn, tercero_id):
             "destino_texto": v["destino_texto"], "origen_lat": _f(v["origen_lat"]),
             "origen_lon": _f(v["origen_lon"]), "destino_lat": _f(v["destino_lat"]),
             "destino_lon": _f(v["destino_lon"]), "distancia_km": _f(v["distancia_km"]),
-            "precio": _f(v["precio"]), "notas": v["notas"],
+            "precio": _f(v["precio"]), "ingreso": _f(v["precio"]), "notas": v["notas"],
+            "t1_km": _t1_km_colaborador(conn, col["id"], v["origen_lat"], v["origen_lon"]),
             "cliente": v["cliente"], "cliente_tel": v["cliente_tel"]}
 
 
@@ -1534,7 +1559,10 @@ def texto_push_oferta(det):
     if (det.get("tipo_servicio") or "") == "acompanamiento":
         base = "Acompañamiento %s h" % (det.get("horas_acompanamiento") or "?")
     else:
-        base = "Recoger en %s" % (det.get("origen_texto") or "origen")
+        origen = det.get("origen_texto") or "origen"
+        if origen.startswith("Recoger: "):
+            origen = origen[len("Recoger: "):]
+        base = "Recoger en %s" % origen
         if det.get("destino_texto"):
             base += " -> %s" % det["destino_texto"]
     if det.get("precio") is not None:

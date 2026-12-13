@@ -90,7 +90,8 @@ if ('serviceWorker' in navigator && /(^|\.)equipo\.tuc-tuc\.co$/.test(location.h
                 <h2 class="font-semibold text-gray-800">Nueva oferta</h2>
                 <span class="text-xs px-2 py-1 rounded bg-amber-100 text-amber-700">Oferta</span>
             </div>
-            <p id="oferta-dir" class="text-gray-800 font-medium"></p>
+            <p id="oferta-recoger" class="text-gray-800 font-medium"></p>
+            <p id="oferta-dir" class="text-gray-800 font-medium mt-1"></p>
             <p id="oferta-cliente" class="text-sm text-gray-500 mt-1"></p>
             <p id="oferta-dato" class="text-sm text-gray-500 mt-1"></p>
             <div class="grid grid-cols-2 gap-3 mt-3">
@@ -107,7 +108,8 @@ if ('serviceWorker' in navigator && /(^|\.)equipo\.tuc-tuc\.co$/.test(location.h
                 <h2 class="font-semibold text-gray-800">Mi destino</h2>
                 <span id="destino-badge" class="text-xs px-2 py-1 rounded"></span>
             </div>
-            <p id="destino-dir" class="text-gray-800 font-medium"></p>
+            <p id="destino-recoger" class="text-gray-800 font-medium"></p>
+            <p id="destino-dir" class="text-gray-800 font-medium mt-1"></p>
             <p id="destino-cliente" class="text-sm text-gray-500 mt-1"></p>
             <p id="destino-dato" class="text-sm text-gray-500 mt-1"></p>
             <button onclick="comoLlegar()" class="w-full bg-blue-600 text-white rounded-xl py-3 font-bold hover:bg-blue-700 active:scale-95 transition mt-3">
@@ -267,14 +269,7 @@ function pintarDestino(v) {
     const info = DESTINO_BADGE[v.estado] || [v.estado, 'bg-gray-100 text-gray-600'];
     badge.textContent = info[0];
     badge.className = 'text-xs px-2 py-1 rounded ' + info[1];
-    document.getElementById('destino-dir').textContent = v.destino_texto || 'Sin dirección';
-    document.getElementById('destino-cliente').textContent =
-        (v.cliente || '') + (v.cliente_tel ? ' · ' + v.cliente_tel : '');
-    const partes = [];
-    if (v.distancia_km != null) partes.push(v.distancia_km + ' km');
-    if (v.precio != null) partes.push('$' + v.precio);
-    if (v.notas) partes.push(v.notas);
-    document.getElementById('destino-dato').textContent = partes.join(' · ');
+    pintaTramos('destino', v);
     document.getElementById('btn-avanzar').textContent = DESTINO_BOTON[v.estado] || 'Avanzar';
     document.getElementById('zona-cancelar').classList.toggle('hidden', v.estado !== 'aceptada');
     document.getElementById('form-cancelar').classList.add('hidden');
@@ -300,18 +295,37 @@ async function confirmarCancelar() {
     refrescar();
 }
 
+function negocioRecoger(origen) {
+    const t = origen || '';
+    return t.startsWith('Recoger: ') ? t.slice(9) : t;
+}
+function fmtMiles(n) {
+    return Number(n).toLocaleString('es-CO');
+}
+function fmtKm(km) {
+    if (km == null || isNaN(km)) return '';
+    return (Math.round(km * 10) / 10) + ' km';
+}
+function pintaTramos(pref, v) {
+    const t1 = fmtKm(v.t1_km);
+    document.getElementById(pref + '-recoger').textContent =
+        'Recoger en ' + (negocioRecoger(v.origen_texto) || 'origen') + (t1 ? ' · ' + t1 : '');
+    document.getElementById(pref + '-dir').textContent = 'Llevar a ' + (v.destino_texto || 'Sin dirección');
+    document.getElementById(pref + '-cliente').textContent =
+        (v.cliente || '') + (v.cliente_tel ? ' · ' + v.cliente_tel : '');
+    const partes = [];
+    if (v.t1_km != null && v.distancia_km != null) partes.push('Total ' + fmtKm(v.t1_km + v.distancia_km));
+    else if (v.distancia_km != null) partes.push(fmtKm(v.distancia_km));
+    const ing = (v.ingreso != null ? v.ingreso : v.precio);
+    if (ing != null) partes.push('Ingreso $' + fmtMiles(ing));
+    if (v.notas) partes.push(v.notas);
+    document.getElementById(pref + '-dato').textContent = partes.join(' · ');
+}
 function pintarOferta(v) {
     const panel = document.getElementById('panel-oferta');
     if (!v) { panel.classList.add('hidden'); return; }
     panel.classList.remove('hidden');
-    document.getElementById('oferta-dir').textContent = v.destino_texto || 'Sin dirección';
-    document.getElementById('oferta-cliente').textContent =
-        (v.cliente || '') + (v.cliente_tel ? ' · ' + v.cliente_tel : '');
-    const partes = [];
-    if (v.distancia_km != null) partes.push(v.distancia_km + ' km');
-    if (v.precio != null) partes.push('$' + v.precio);
-    if (v.notas) partes.push(v.notas);
-    document.getElementById('oferta-dato').textContent = partes.join(' · ');
+    pintaTramos('oferta', v);
 }
 
 async function responderOferta(acepta) {
@@ -322,10 +336,14 @@ async function responderOferta(acepta) {
 
 function comoLlegar() {
     if (!viajeActual) return;
-    if (viajeActual.destino_lat != null && viajeActual.destino_lon != null) {
-        window.open('https://waze.com/ul?ll=' + viajeActual.destino_lat + ',' + viajeActual.destino_lon + '&navigate=yes', '_blank');
+    const aRecoger = viajeActual.estado === 'aceptada';
+    const lat = aRecoger ? viajeActual.origen_lat : viajeActual.destino_lat;
+    const lon = aRecoger ? viajeActual.origen_lon : viajeActual.destino_lon;
+    const txt = aRecoger ? viajeActual.origen_texto : viajeActual.destino_texto;
+    if (lat != null && lon != null) {
+        window.open('https://waze.com/ul?ll=' + lat + ',' + lon + '&navigate=yes', '_blank');
     } else {
-        window.open('https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(viajeActual.destino_texto || ''), '_blank');
+        window.open('https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(txt || ''), '_blank');
     }
 }
 

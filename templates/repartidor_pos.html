@@ -316,6 +316,7 @@ function pintaTramos(pref, v) {
     const partes = [];
     if (v.t1_km != null && v.distancia_km != null) partes.push('Total ' + fmtKm(v.t1_km + v.distancia_km));
     else if (v.distancia_km != null) partes.push(fmtKm(v.distancia_km));
+    if (v.t_total_min != null) partes.push('~' + v.t_total_min + ' min');
     const ing = (v.ingreso != null ? v.ingreso : v.precio);
     if (ing != null) partes.push('Ingreso $' + fmtMiles(ing));
     if (v.notas) partes.push(v.notas);

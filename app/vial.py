@@ -1372,6 +1372,42 @@ def datos_sesion_colaborador(conn, tercero_id):
     return datos
 
 
+def _ingreso_colaborador(conn, tipo, precio):
+    """Neto colaborador: mercancia descuenta comision viva; resto intacto."""
+    if precio is None:
+        return None
+    try:
+        p = float(precio)
+    except (TypeError, ValueError):
+        return None
+    if (tipo or "") != "mercancia":
+        return p
+    try:
+        com = float(parametro_transporte(conn, "transporte_comision_plataforma", 10))
+    except (TypeError, ValueError):
+        com = 10
+    return int(round(p * (1 - com / 100)))
+
+
+def _t_total_min(conn, t1_km, t2_km):
+    """Minutos aprox ruta total a velocidad viva + cargue (t1 ausente suma 0)."""
+    try:
+        t1 = float(t1_km) if t1_km is not None else 0
+        t2 = float(t2_km) if t2_km is not None else 0
+        if t1 + t2 <= 0:
+            return None
+        pico = es_hora_pico(conn, None)
+        vel = float(parametro_transporte(conn, "transporte_velocidad_pico" if pico else "transporte_velocidad_valle", 10 if pico else 17))
+        cargue = float(parametro_transporte(conn, "mercancia_tiempo_cargue", 4))
+        return int(round((t1 + t2) / vel * 60 + cargue))
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return None
+
+
 def _t1_km_colaborador(conn, col_id, o_lat, o_lon):
     """Km yo->recoger para la propuesta (None sin posicion)."""
     try:
@@ -1404,7 +1440,7 @@ def mi_viaje_activo(conn, tercero_id):
     v = conn.execute("""
         SELECT v.id, v.estado, v.origen_texto, v.destino_texto,
                v.origen_lat, v.origen_lon, v.destino_lat, v.destino_lon,
-               v.distancia_km, v.precio, v.notas,
+               v.distancia_km, v.precio, v.notas, v.tipo_servicio,
                t.nombre AS cliente, t.telefono AS cliente_tel
         FROM solicitudes_transporte v
         INNER JOIN terceros t ON t.id = v.tercero_id
@@ -1417,12 +1453,16 @@ def mi_viaje_activo(conn, tercero_id):
     def _f(x):
         return float(x) if x is not None else None
 
-    return {"id": v["id"], "estado": v["estado"], "origen_texto": v["origen_texto"],
+    t1 = _t1_km_colaborador(conn, col["id"], v["origen_lat"], v["origen_lon"])
+    return {"id": v["id"], "estado": v["estado"], "tipo_servicio": v["tipo_servicio"],
+            "origen_texto": v["origen_texto"],
             "destino_texto": v["destino_texto"], "origen_lat": _f(v["origen_lat"]),
             "origen_lon": _f(v["origen_lon"]), "destino_lat": _f(v["destino_lat"]),
             "destino_lon": _f(v["destino_lon"]), "distancia_km": _f(v["distancia_km"]),
-            "precio": _f(v["precio"]), "ingreso": _f(v["precio"]), "notas": v["notas"],
-            "t1_km": _t1_km_colaborador(conn, col["id"], v["origen_lat"], v["origen_lon"]),
+            "precio": _f(v["precio"]),
+            "ingreso": _ingreso_colaborador(conn, v["tipo_servicio"], v["precio"]),
+            "notas": v["notas"], "t1_km": t1,
+            "t_total_min": _t_total_min(conn, t1, v["distancia_km"]),
             "cliente": v["cliente"], "cliente_tel": v["cliente_tel"]}
 
 
@@ -1461,7 +1501,7 @@ def mi_oferta(conn, tercero_id):
     v = conn.execute("""
         SELECT v.id, v.estado, v.origen_texto, v.destino_texto,
                v.origen_lat, v.origen_lon, v.destino_lat, v.destino_lon,
-               v.distancia_km, v.precio, v.notas,
+               v.distancia_km, v.precio, v.notas, v.tipo_servicio,
                t.nombre AS cliente, t.telefono AS cliente_tel
         FROM solicitudes_transporte v
         INNER JOIN terceros t ON t.id = v.tercero_id
@@ -1474,12 +1514,16 @@ def mi_oferta(conn, tercero_id):
     def _f(x):
         return float(x) if x is not None else None
 
-    return {"id": v["id"], "estado": v["estado"], "origen_texto": v["origen_texto"],
+    t1 = _t1_km_colaborador(conn, col["id"], v["origen_lat"], v["origen_lon"])
+    return {"id": v["id"], "estado": v["estado"], "tipo_servicio": v["tipo_servicio"],
+            "origen_texto": v["origen_texto"],
             "destino_texto": v["destino_texto"], "origen_lat": _f(v["origen_lat"]),
             "origen_lon": _f(v["origen_lon"]), "destino_lat": _f(v["destino_lat"]),
             "destino_lon": _f(v["destino_lon"]), "distancia_km": _f(v["distancia_km"]),
-            "precio": _f(v["precio"]), "ingreso": _f(v["precio"]), "notas": v["notas"],
-            "t1_km": _t1_km_colaborador(conn, col["id"], v["origen_lat"], v["origen_lon"]),
+            "precio": _f(v["precio"]),
+            "ingreso": _ingreso_colaborador(conn, v["tipo_servicio"], v["precio"]),
+            "notas": v["notas"], "t1_km": t1,
+            "t_total_min": _t_total_min(conn, t1, v["distancia_km"]),
             "cliente": v["cliente"], "cliente_tel": v["cliente_tel"]}
 
 
@@ -1529,7 +1573,7 @@ def ofertar_solicitud(conn, sid, cid):
     if (col["activo"] or "") != "true":
         return False, "colaborador_inactivo"
     if v["conductor_id"] == cid:
-        return True, _detalle_oferta(v, cid, col["tercero_id"], ya_ofertada=True)
+        return True, _detalle_oferta(conn, v, cid, col["tercero_id"], ya_ofertada=True)
     abierta = conn.execute("SELECT id FROM solicitudes_transporte WHERE conductor_id = %s "
                            "AND estado = 'pendiente' AND id <> %s",
                            (cid, sid)).fetchone()
@@ -1539,15 +1583,16 @@ def ofertar_solicitud(conn, sid, cid):
     conn.execute("UPDATE solicitudes_transporte SET conductor_id = %s, "
                  "fecha_actualizacion = CURRENT_TIMESTAMP WHERE id = %s", (cid, sid))
     conn.commit()
-    return True, _detalle_oferta(v, cid, col["tercero_id"], reasignada=reasignada)
+    return True, _detalle_oferta(conn, v, cid, col["tercero_id"], reasignada=reasignada)
 
 
-def _detalle_oferta(v, cid, tercero_conductor, ya_ofertada=False, reasignada=False):
+def _detalle_oferta(conn, v, cid, tercero_conductor, ya_ofertada=False, reasignada=False):
     def _f(x):
         return float(x) if x is not None else None
     return {"solicitud_id": v["id"], "colaborador_id": cid, "tercero_id": tercero_conductor,
             "tipo_servicio": v["tipo_servicio"], "origen_texto": v["origen_texto"],
             "destino_texto": v["destino_texto"], "precio": _f(v["precio"]),
+            "ingreso": _ingreso_colaborador(conn, v["tipo_servicio"], v["precio"]),
             "horas_acompanamiento": _f(v["horas_acompanamiento"]),
             "cliente": v["cliente"], "ya_ofertada": ya_ofertada, "reasignada": reasignada}
 
@@ -1565,8 +1610,9 @@ def texto_push_oferta(det):
         base = "Recoger en %s" % origen
         if det.get("destino_texto"):
             base += " -> %s" % det["destino_texto"]
-    if det.get("precio") is not None:
-        base += " ($%s)" % format(det["precio"], ",.0f")
+    monto = det.get("ingreso", det.get("precio"))
+    if monto is not None:
+        base += " ($%s)" % format(monto, ",.0f")
     return base
 
 

@@ -32,7 +32,9 @@ $env:MUSE_VOZ_TURNO = '1'
 $jobs = @()
 try {
     $py = 'C:\Tools\Python313\python.exe'
-    $synth = Join-Path $PSScriptRoot 'habla_edge.py'
+    $raiz = Split-Path -Parent ([System.IO.Path]::GetFullPath($PSCommandPath))
+    $synth = Join-Path $raiz 'habla_edge.py'
+    $repro = Join-Path $raiz 'reproducir.ps1'
     for ($i = 0; $i -lt $partes.Count; $i++) {
         $ptxt = ('{0}_p{1}.txt' -f $base, $i)
         [System.IO.File]::WriteAllText($ptxt, $partes[$i], [System.Text.UTF8Encoding]::new($false))
@@ -55,9 +57,9 @@ try {
                 if (-not (Test-Path $mp3)) { exit 1 }
             }
             if ($i -eq $partes.Count - 1) {
-                & (Join-Path $PSScriptRoot 'reproducir.ps1') $mp3
+                & $repro $mp3
             } else {
-                & (Join-Path $PSScriptRoot 'reproducir.ps1') $mp3 -NoGap
+                & $repro $mp3 -NoGap
             }
         } finally {
             Remove-Item $mp3 -Force -ErrorAction SilentlyContinue

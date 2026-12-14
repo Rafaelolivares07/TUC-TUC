@@ -1,7 +1,8 @@
 param(
     [Parameter(Position=0, Mandatory=$true)]
     [string]$mp3,
-    [switch]$deleteAfter
+    [switch]$deleteAfter,
+    [switch]$NoGap
 )
 
 if (-not (Test-Path $mp3)) { exit 0 }
@@ -12,12 +13,17 @@ $mutexName = 'Local\TucTucVoz'
 Remove-Item -Path (Join-Path $env:TEMP "tuctuc_voz_playing.lock") -Force -Recurse -ErrorAction SilentlyContinue
 
 # Turno de audio entre terminales: mutex de sesión (atómico; se libera solo si muere el dueño)
+$turnoMadre = ($env:MUSE_VOZ_TURNO -eq '1')
 $mutex = [System.Threading.Mutex]::new($false, $mutexName)
 $adquirido = $false
-try {
-    $adquirido = $mutex.WaitOne(300000)
-} catch [System.Threading.AbandonedMutexException] {
+if ($turnoMadre) {
     $adquirido = $true
+} else {
+    try {
+        $adquirido = $mutex.WaitOne(300000)
+    } catch [System.Threading.AbandonedMutexException] {
+        $adquirido = $true
+    }
 }
 if (-not $adquirido) {
     Write-Warning "muse_voz: turno de audio ocupado 5 min, reproduzco de todos modos"
@@ -63,9 +69,9 @@ try {
         }
         $m.Close()
     }
-    Start-Sleep -Seconds $gapSec
+    if (-not $NoGap) { Start-Sleep -Seconds $gapSec }
 } finally {
-    if ($adquirido) {
+    if ($adquirido -and -not $turnoMadre) {
         try { $mutex.ReleaseMutex() } catch { }
     }
     try { $mutex.Dispose() } catch { }

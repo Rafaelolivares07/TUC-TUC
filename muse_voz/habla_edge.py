@@ -5,6 +5,7 @@ Reproducir con: powershell -File muse_voz/reproducir.ps1 <mp3>
 """
 import asyncio
 import ctypes
+import os
 import sys
 
 import edge_tts
@@ -22,6 +23,9 @@ async def main():
 
 
 def _con_turno():
+    if os.environ.get('MUSE_VOZ_TURNO') == '1':
+        asyncio.run(main())
+        return
     k = ctypes.WinDLL('kernel32', use_last_error=True)
     h = k.CreateMutexW(None, False, MUTEX)
     try:

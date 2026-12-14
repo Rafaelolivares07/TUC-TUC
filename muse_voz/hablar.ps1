@@ -6,9 +6,10 @@ param(
     [Parameter(Position=2)]
     [string]$vol = '+50%'
 )
-# Voz de Muse por partes: parte en frases y suena cada una apenas sale.
-# Turno a nivel MENSAJE (mutex aqui; hijas lo saltan con MUSE_VOZ_TURNO=1):
-# nadie intercala otro mensaje entre frases. Gap 15s solo tras la ultima.
+# Voz de Muse por partes con pipeline: sintetiza TODAS las frases en paralelo
+# y suena cada una apenas sale (la N+1 ya va lista mientras suena la N).
+# Turno a nivel MENSAJE (mutex aqui; hijas lo saltan con MUSE_VOZ_TURNO=1).
+# Gap 10s solo tras la ultima (ver reproducir.ps1: solo si otro hablo hace <10s).
 # Interrumpible: crear $env:TEMP\muse_voz_stop.mark corta entre partes.
 $mutexName = 'Local\TucTucVoz'
 $stopMark = Join-Path $env:TEMP 'muse_voz_stop.mark'
@@ -28,16 +29,31 @@ if (-not $adquirido) {
     Write-Warning 'muse_voz: turno de audio ocupado 5 min, hablo de todos modos'
 }
 $env:MUSE_VOZ_TURNO = '1'
+$jobs = @()
 try {
+    $py = 'C:\Tools\Python313\python.exe'
+    $synth = Join-Path $PSScriptRoot 'habla_edge.py'
+    for ($i = 0; $i -lt $partes.Count; $i++) {
+        $ptxt = ('{0}_p{1}.txt' -f $base, $i)
+        [System.IO.File]::WriteAllText($ptxt, $partes[$i], [System.Text.UTF8Encoding]::new($false))
+        $mp3j = ('{0}_p{1}.mp3' -f $base, $i)
+        $jobs += Start-Job -ScriptBlock {
+            param($pyJ, $synthJ, $txtJ, $mp3J, $vozJ, $volJ)
+            $env:MUSE_VOZ_TURNO = '1'
+            & $pyJ $synthJ $txtJ $mp3J $vozJ $volJ
+        } -ArgumentList $py, $synth, $ptxt, $mp3j, $voz, $vol
+    }
     for ($i = 0; $i -lt $partes.Count; $i++) {
         if (Test-Path $stopMark) { Write-Output 'muse_voz: detenido'; break }
-        $ptxt = ('{0}_p{1}.txt' -f $base, $i)
         $mp3 = ('{0}_p{1}.mp3' -f $base, $i)
+        $ptxt = ('{0}_p{1}.txt' -f $base, $i)
         try {
-            [System.IO.File]::WriteAllText($ptxt, $partes[$i], [System.Text.UTF8Encoding]::new($false))
-            & C:\Tools\Python313\python.exe (Join-Path $PSScriptRoot 'habla_edge.py') $ptxt $mp3 $voz $vol
+            Receive-Job -Job $jobs[$i] -Wait -AutoRemoveJob | Out-Null
             if (Test-Path $stopMark) { Write-Output 'muse_voz: detenido'; break }
-            if (-not (Test-Path $mp3)) { exit 1 }
+            if (-not (Test-Path $mp3)) {
+                & $py $synth $ptxt $mp3 $voz $vol
+                if (-not (Test-Path $mp3)) { exit 1 }
+            }
             if ($i -eq $partes.Count - 1) {
                 & (Join-Path $PSScriptRoot 'reproducir.ps1') $mp3
             } else {
@@ -49,6 +65,10 @@ try {
         }
     }
 } finally {
+    foreach ($j in $jobs) {
+        try { Stop-Job -Job $j -ErrorAction SilentlyContinue; Remove-Job -Job $j -Force -ErrorAction SilentlyContinue } catch { }
+    }
+    Remove-Item ($base + '_p*') -Force -ErrorAction SilentlyContinue
     Remove-Item Env:MUSE_VOZ_TURNO -ErrorAction SilentlyContinue
     if ($adquirido) {
         try { $mutex.ReleaseMutex() } catch { }

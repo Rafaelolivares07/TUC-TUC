@@ -7,7 +7,7 @@ param(
 
 if (-not (Test-Path $mp3)) { exit 0 }
 
-$gapSec = 15
+$gapSec = 10
 $mutexName = 'Local\TucTucVoz'
 # Higiene: candado de directorio de la versión vieja (tenía carrera, ya no se usa)
 Remove-Item -Path (Join-Path $env:TEMP "tuctuc_voz_playing.lock") -Force -Recurse -ErrorAction SilentlyContinue
@@ -69,7 +69,23 @@ try {
         }
         $m.Close()
     }
-    if (-not $NoGap) { Start-Sleep -Seconds $gapSec }
+    # Gap 10s SOLO si otra terminal hablo hace <10s (turnos entre terminales;
+    # misma terminal, o solo en tablero, = sin pausa). La marca la escribe
+    # cada mensaje final al terminar su audio (ticks UTC + dueno MUSE_TAG).
+    if (-not $NoGap) {
+        $ultimoMark = Join-Path $env:TEMP 'muse_voz_ultimo.mark'
+        $miTag = if ($env:MUSE_TAG) { $env:MUSE_TAG } else { 'desconocido' }
+        $otroReciente = $false
+        try {
+            $m = (Get-Content $ultimoMark -ErrorAction Stop).Split("`n")
+            $t0 = [long]($m[0].Trim())
+            $dueno = if ($m.Count -gt 1) { $m[1].Trim() } else { '' }
+            $hace = ([DateTime]::UtcNow.Ticks - $t0) / 10000000
+            $otroReciente = ($hace -ge 0 -and $hace -lt $gapSec -and $dueno -ne '' -and $dueno -ne $miTag)
+        } catch { $otroReciente = $false }
+        if ($otroReciente) { Start-Sleep -Seconds $gapSec }
+        Set-Content -Path $ultimoMark -Value ([string][DateTime]::UtcNow.Ticks + "`n" + $miTag) -Encoding Ascii -ErrorAction SilentlyContinue
+    }
 } finally {
     if ($adquirido -and -not $turnoMadre) {
         try { $mutex.ReleaseMutex() } catch { }

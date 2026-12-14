@@ -9,6 +9,7 @@ if (-not (Test-Path $mp3)) { exit 0 }
 
 $gapSec = 10
 $mutexName = 'Local\TucTucVoz'
+$stopMark = Join-Path $env:TEMP 'muse_voz_stop.mark'
 # Higiene: candado de directorio de la versión vieja (tenía carrera, ya no se usa)
 Remove-Item -Path (Join-Path $env:TEMP "tuctuc_voz_playing.lock") -Force -Recurse -ErrorAction SilentlyContinue
 
@@ -44,6 +45,12 @@ try {
         }
         $played = ($wmp.playState -eq 3)
         while ($wmp.playState -eq 3) {
+            if (Test-Path $stopMark) {
+                try { $wmp.controls.stop() } catch { }
+                Remove-Item $stopMark -Force -ErrorAction SilentlyContinue
+                Write-Output 'muse_voz: detenido'
+                break
+            }
             Start-Sleep -Milliseconds 150
         }
         $wmp.close()
@@ -65,7 +72,16 @@ try {
             $n++
         }
         if ($m.NaturalDuration.HasTimeSpan) {
-            Start-Sleep -Seconds ($m.NaturalDuration.TimeSpan.TotalSeconds + 0.3)
+            $finVoz = (Get-Date).AddSeconds($m.NaturalDuration.TimeSpan.TotalSeconds + 0.3)
+            while ((Get-Date) -lt $finVoz) {
+                if (Test-Path $stopMark) {
+                    try { $m.Stop() } catch { }
+                    Remove-Item $stopMark -Force -ErrorAction SilentlyContinue
+                    Write-Output 'muse_voz: detenido'
+                    break
+                }
+                Start-Sleep -Milliseconds 150
+            }
         }
         $m.Close()
     }

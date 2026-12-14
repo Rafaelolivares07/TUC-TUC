@@ -46,6 +46,31 @@ check('hablar mp3 unico', '$PID' in HAB and 'Ticks' in HAB)
 check('hablar usa habla+reproduce', 'habla_edge.py' in HAB and 'reproducir.ps1' in HAB)
 check('hablar limpia mp3', 'Remove-Item $mp3' in HAB)
 
+# 2c. Voz corrida (14/12, veredicto Rafa: una sola sintesis + un solo play;
+# picar en frases metia pausas del reproductor entre archivos)
+check('hablar sintesis unica', '-split' not in HAB and 'habla_edge.py' in HAB)
+check('hablar turno mensaje', "$env:MUSE_VOZ_TURNO = '1'" in HAB and 'WaitOne(' in HAB)
+check('hablar respeta stop', 'muse_voz_stop.mark' in HAB)
+check('ps1 respeta NoGap', '[switch]$NoGap' in PS1 and '-not $NoGap' in PS1)
+check('ps1 salta turno madre', 'MUSE_VOZ_TURNO' in PS1)
+check('py salta turno madre', 'MUSE_VOZ_TURNO' in PY)
+
+# 2d. Gap solo entre terminales (13/12, veredicto Rafa: misma terminal o solo
+# en tablero = sin pausa; otro hablando hace <15s = gap 15s tras mi audio)
+check('ps1 gap solo otro reciente', 'muse_voz_ultimo.mark' in PS1 and 'if ($otroReciente)' in PS1)
+check('ps1 dueno por tag', 'MUSE_TAG' in PS1)
+
+# 2e. Corrida sin jobs + corte a mitad (14/12: sin Start-Job; reproducir corta
+# a mitad si aparece la marca y la consume para no cortar el siguiente)
+check('hablar sin jobs', 'Start-Job' not in HAB and 'Receive-Job' not in HAB)
+check('hablar turno hijo unico', HAB.count("$env:MUSE_VOZ_TURNO = '1'") == 1)
+check('hablar sin archivos parte', '_p{' not in HAB and '_p*' not in HAB)
+check('hablar rutas absolutas', 'GetFullPath($PSCommandPath)' in HAB)
+check('hablar play unico', '-NoGap' not in HAB)
+check('hablar debug tiempos', 'MUSE_VOZ_DEBUG' in HAB)
+check('ps1 corta a mitad', 'muse_voz_stop.mark' in PS1 and 'controls.stop()' in PS1)
+check('ps1 consume stop', 'Remove-Item $stopMark' in PS1)
+
 # 3. py_compila
 r = subprocess.run([sys.executable, '-m', 'py_compile',
                     os.path.join(ROOT, 'muse_voz', 'habla_edge.py')],

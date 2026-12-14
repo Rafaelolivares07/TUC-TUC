@@ -18,14 +18,14 @@ $raw = [System.IO.File]::ReadAllText($txt, [System.Text.UTF8Encoding]::new($fals
 $partes = @($raw -split '(?<=[.!?;])\s+|\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
 if ($partes.Count -eq 0) { exit 0 }
 $base = Join-Path $env:TEMP ("muse_voz_{0}_{1}" -f $PID, [DateTime]::Now.Ticks)
-$mutex = [System.Threading.Mutex]::new($false, $mutexName)
-$adquirido = $false
+$mtxVoz = [System.Threading.Mutex]::new($false, $mutexName)
+$adqVoz = $false
 try {
-    $adquirido = $mutex.WaitOne(300000)
+    $adqVoz = $mtxVoz.WaitOne(300000)
 } catch [System.Threading.AbandonedMutexException] {
-    $adquirido = $true
+    $adqVoz = $true
 }
-if (-not $adquirido) {
+if (-not $adqVoz) {
     Write-Warning 'muse_voz: turno de audio ocupado 5 min, hablo de todos modos'
 }
 $env:MUSE_VOZ_TURNO = '1'
@@ -56,10 +56,11 @@ try {
                 & $py $synth $ptxt $mp3 $voz $vol
                 if (-not (Test-Path $mp3)) { exit 1 }
             }
+            # Dot-source: suena en ESTE proceso (sin powershell nuevo por frase).
             if ($i -eq $partes.Count - 1) {
-                & $repro $mp3
+                . $repro $mp3
             } else {
-                & $repro $mp3 -NoGap
+                . $repro $mp3 -NoGap
             }
         } finally {
             Remove-Item $mp3 -Force -ErrorAction SilentlyContinue
@@ -72,8 +73,8 @@ try {
     }
     Remove-Item ($base + '_p*') -Force -ErrorAction SilentlyContinue
     Remove-Item Env:MUSE_VOZ_TURNO -ErrorAction SilentlyContinue
-    if ($adquirido) {
-        try { $mutex.ReleaseMutex() } catch { }
+    if ($adqVoz) {
+        try { $mtxVoz.ReleaseMutex() } catch { }
     }
-    try { $mutex.Dispose() } catch { }
+    try { $mtxVoz.Dispose() } catch { }
 }

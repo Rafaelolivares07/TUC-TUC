@@ -46,6 +46,13 @@ function Sonar-Parte([string]$f) {
     if ($d -gt 0) { Start-Sleep -Seconds ($d + 0.3) }
 }
 $jobs = @()
+$tPh0 = Get-Date
+function Marca($k) {
+    if ($env:MUSE_VOZ_DEBUG -eq '1') {
+        Write-Output ("VOZ-T {0} +{1}s" -f $k, [int]((Get-Date) - $tPh0).TotalSeconds)
+    }
+}
+Marca 'ini'
 try {
     $py = 'C:\Tools\Python313\python.exe'
     $raiz = Split-Path -Parent ([System.IO.Path]::GetFullPath($PSCommandPath))
@@ -61,6 +68,7 @@ try {
             & $pyJ $synthJ $txtJ $mp3J $vozJ $volJ
         } -ArgumentList $py, $synth, $ptxt, $mp3j, $voz, $vol
     }
+    Marca 'jobs'
     for ($i = 0; $i -lt $partes.Count; $i++) {
         if (Test-Path $stopMark) { Write-Output 'muse_voz: detenido'; break }
         $mp3 = ('{0}_p{1}.mp3' -f $base, $i)
@@ -79,6 +87,7 @@ try {
             } else {
                 Sonar-Parte $mp3
             }
+            Marca ("sono-" + $i)
         } finally {
             Remove-Item $mp3 -Force -ErrorAction SilentlyContinue
             Remove-Item $ptxt -Force -ErrorAction SilentlyContinue

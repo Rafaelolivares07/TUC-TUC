@@ -29,6 +29,22 @@ if (-not $adqVoz) {
     Write-Warning 'muse_voz: turno de audio ocupado 5 min, hablo de todos modos'
 }
 $env:MUSE_VOZ_TURNO = '1'
+# Un solo player para las intermedias (crear uno por frase = ~7s c/u).
+$playerVoz = New-Object -ComObject WMPlayer.OCX
+$playerVoz.settings.volume = 100
+function Sonar-Parte([string]$f) {
+    $playerVoz.URL = [Uri]([System.IO.Path]::GetFullPath($f)).AbsoluteUri
+    $t0p = Get-Date
+    $sonando = $false
+    while (((Get-Date) - $t0p).TotalSeconds -lt 20) {
+        try { if ($playerVoz.playState -eq 3) { $sonando = $true; break } } catch { }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $sonando) { return }
+    $d = 0
+    try { $d = [double]$playerVoz.currentMedia.duration } catch { $d = 0 }
+    if ($d -gt 0) { Start-Sleep -Seconds ($d + 0.3) }
+}
 $jobs = @()
 try {
     $py = 'C:\Tools\Python313\python.exe'
@@ -56,11 +72,12 @@ try {
                 & $py $synth $ptxt $mp3 $voz $vol
                 if (-not (Test-Path $mp3)) { exit 1 }
             }
-            # Dot-source: suena en ESTE proceso (sin powershell nuevo por frase).
+            # Intermedias por player compartido (rapido); ultima por repro
+            # (reusa logica de gap/marca ya probada).
             if ($i -eq $partes.Count - 1) {
                 . $repro $mp3
             } else {
-                . $repro $mp3 -NoGap
+                Sonar-Parte $mp3
             }
         } finally {
             Remove-Item $mp3 -Force -ErrorAction SilentlyContinue

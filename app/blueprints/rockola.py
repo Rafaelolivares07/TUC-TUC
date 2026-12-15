@@ -170,6 +170,7 @@ def _ensure_db():
             conn.execute("ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS modo_repetir_lista BOOLEAN DEFAULT FALSE;")
             conn.execute("ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS modo_autoplay BOOLEAN DEFAULT FALSE;")
             conn.execute("ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS modo_pausa BOOLEAN DEFAULT FALSE;")
+            conn.execute("ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS aviso_tv TEXT;")
             conn.execute("ALTER TABLE rockola_dispositivos ADD COLUMN IF NOT EXISTS tercero_id INTEGER REFERENCES terceros(id) ON DELETE SET NULL;")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS rockola_compartidos (
@@ -2846,6 +2847,7 @@ def cola(sala_id):
         modo_repetir_lista=bool(sala.get('modo_repetir_lista') or False),
         modo_autoplay=bool(sala.get('modo_autoplay') or False),
         modo_pausa=bool(sala.get('modo_pausa') or False),
+        aviso_tv=sala.get('aviso_tv') or '',
     )
 
 
@@ -2948,6 +2950,28 @@ def modos(sala_id):
         conn.close()
     return jsonify(ok=True)
 
+
+@bp.route('/<sala_id>/aviso', methods=['POST'])
+def aviso_tv(sala_id):
+    """Texto del control para mostrar en grande en el TV (claves, recados)."""
+    data = request.get_json(silent=True) or {}
+    conn = _connect()
+    try:
+        with _lock:
+            if not _es_admin_sala(conn, sala_id, data):
+                return jsonify(ok=False, error='No autorizado'), 403
+            texto = data.get('texto') or ''
+            if not isinstance(texto, str):
+                texto = str(texto)
+            texto = texto.strip()[:500]
+            conn.execute(
+                "UPDATE rockola_salas SET aviso_tv = %s WHERE sala_id = %s",
+                (texto, sala_id),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+    return jsonify(ok=True)
 
 @bp.route('/<sala_id>/biblioteca')
 def biblioteca(sala_id):

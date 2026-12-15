@@ -124,6 +124,17 @@ input[type=range].slider-range { width:100%; margin:0; padding:0; border:none; b
     </div>
 
     <div class="card">
+      <div class="label">Mostrar en el TV</div>
+      <div class="muted">Escribe acá y aparece en grande en el televisor, con botón para copiar.</div>
+      <input id="aviso-tv-input" type="text" placeholder="Clave, recado, lo que sea..." maxlength="500">
+      <div class="actions">
+        <button class="btn" onclick="enviarAvisoTv()">Mostrar en TV</button>
+        <button class="btn secondary" onclick="borrarAvisoTv()">Borrar</button>
+      </div>
+      <div class="muted" id="aviso-tv-status"></div>
+    </div>
+
+    <div class="card">
       <div class="label">Volumen del reproductor</div>
       <div class="muted">Controla el volumen interno de la sala. El equipo fisico sigue teniendo su propio volumen.</div>
       <div class="volume-row">
@@ -596,6 +607,40 @@ async function guardarModoControl(campo, valor) {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ modo: 'control', admin_key: adminKey, [campo]: !!valor })
   });
+}
+
+async function enviarAvisoTv() {
+  const st = document.getElementById('aviso-tv-status');
+  const texto = (document.getElementById('aviso-tv-input').value || '').trim();
+  if (!texto) { if (st) st.textContent = 'Escribe algo primero'; return; }
+  if (st) st.textContent = 'Enviando...';
+  try {
+    const r = await fetch(`/rockola/${SALA}/aviso`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ modo: 'control', admin_key: adminKey, texto: texto })
+    });
+    const d = await r.json();
+    if (st) st.textContent = d.ok ? 'En el TV ✓' : (d.error || 'No se pudo enviar');
+  } catch (e) {
+    if (st) st.textContent = 'Sin conexión';
+  }
+}
+
+async function borrarAvisoTv() {
+  const st = document.getElementById('aviso-tv-status');
+  document.getElementById('aviso-tv-input').value = '';
+  try {
+    const r = await fetch(`/rockola/${SALA}/aviso`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ modo: 'control', admin_key: adminKey, texto: '' })
+    });
+    const d = await r.json();
+    if (st) st.textContent = d.ok ? 'Borrado del TV' : (d.error || 'No se pudo borrar');
+  } catch (e) {
+    if (st) st.textContent = 'Sin conexión';
+  }
 }
 
 async function mezclarYaControl() {

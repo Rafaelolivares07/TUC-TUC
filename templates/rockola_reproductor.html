@@ -60,6 +60,12 @@ body.tv-mode #tv-start.visible { display: flex; }
 /* diag TV oculto 31/10 (Rafa): quitar display:none para verlo. Codigo intacto. */
 #tv-diag { display: none; margin-top: 2vh; padding: 1.2vh 1.2vw; border-radius: 12px; background: #0a1626; border: 1px solid #1d3a5f; color: #9fd8ff; font-size: clamp(15px, 1.6vw, 26px); font-family: ui-monospace, Consolas, monospace; min-height: 1.4em; word-break: break-word; cursor: pointer; }
 #tv-diag.collapsed { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 2.4em; font-size: clamp(12px, 1.2vw, 18px); opacity: .8; }
+#tv-aviso { display: none; margin-top: 2vh; padding: 1.6vh 1.4vw; border-radius: 14px; background: #0a1a2e; border: 2px solid #00d4ff; }
+#tv-aviso.visible { display: block; }
+#tv-aviso-txt { font-size: clamp(30px, 4vw, 72px); font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; color: #fff; }
+#tv-aviso-row { display: flex; gap: 1vw; align-items: center; margin-top: 1.2vh; }
+#tv-btn-copiar { padding: 1.2vh 2.4vw; font-size: clamp(20px, 2.2vw, 40px); font-weight: 800; border: none; border-radius: 12px; background: #00d4ff; color: #00101b; cursor: pointer; font-family: inherit; }
+#tv-aviso-msg { font-size: clamp(16px, 1.8vw, 30px); color: #8aa0b8; }
 </style>
 {% endif %}
 <script src="https://www.youtube.com/iframe_api"></script>
@@ -7956,6 +7962,14 @@ function cerrarDebugPanel() {
       <div id="tv-owner"></div>
       <div id="tv-prog"><div id="tv-prog-fill"></div></div>
       <div id="tv-time"></div>
+      <div id="tv-aviso">
+        <div class="tv-label">DEL CONTROL</div>
+        <div id="tv-aviso-txt"></div>
+        <div id="tv-aviso-row">
+          <button id="tv-btn-copiar">COPIAR</button>
+          <span id="tv-aviso-msg"></span>
+        </div>
+      </div>
       <div id="tv-diag" class="collapsed" title="tocar para expandir">listo: toca EMPEZAR</div>
       <div class="tv-next">
         <div class="tv-label">SIGUIENTE</div>
@@ -8096,6 +8110,7 @@ async function tvCargarCola() {
     const res = await fetch('/rockola/' + encodeURIComponent(SALA) + '/cola');
     const data = await res.json();
     tvRenderCola((data && data.cola) || []);
+    try { tvMostrarAviso(data ? data.aviso_tv : ''); } catch (eAv) {}
   } catch (e) {}
 }
 function tvProgreso() {
@@ -8133,6 +8148,44 @@ function tvProgreso() {
   fill.style.width = Math.min(100, (act.currentTime / act.duration) * 100) + '%';
   time.textContent = tvFmt(act.currentTime) + ' / ' + tvFmt(act.duration);
 }
+let tvAvisoActual = '';
+function tvMostrarAviso(txt) {
+  try {
+    txt = (txt || '').toString();
+    if (txt === tvAvisoActual) return;
+    tvAvisoActual = txt;
+    const box = document.getElementById('tv-aviso');
+    const el = document.getElementById('tv-aviso-txt');
+    const msg = document.getElementById('tv-aviso-msg');
+    if (!box || !el) return;
+    if (!txt) { box.classList.remove('visible'); el.textContent = ''; if (msg) msg.textContent = ''; return; }
+    el.textContent = txt;
+    if (msg) msg.textContent = '';
+    box.classList.add('visible');
+  } catch (e) {}
+}
+async function tvCopiarAviso() {
+  const msg = document.getElementById('tv-aviso-msg');
+  const done = (ok) => { if (msg) msg.textContent = ok ? 'Copiado \u2713' : 'No se pudo copiar'; };
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(tvAvisoActual);
+      done(true);
+      return;
+    }
+  } catch (e) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = tvAvisoActual;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    done(!!ok);
+  } catch (e2) { done(false); }
+}
 (function tvInit() {
   const url = 'https://rockola.tuc-tuc.co/rockola/' + encodeURIComponent(SALA);
   document.getElementById('tv-url').textContent = url;
@@ -8142,6 +8195,7 @@ function tvProgreso() {
     } catch (e) {}
   }
   document.getElementById('tv-btn-empezar').addEventListener('click', tvEmpezar);
+  document.getElementById('tv-btn-copiar').addEventListener('click', tvCopiarAviso);
   document.getElementById('tv-diag').addEventListener('click', function() { this.classList.toggle('collapsed'); });
 })();
 </script>

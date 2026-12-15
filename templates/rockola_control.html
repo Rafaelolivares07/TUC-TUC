@@ -36,6 +36,9 @@ body { font-family:'Space Grotesk',sans-serif; background:var(--bg); color:var(-
 .btn.secondary { background:var(--surface2); color:var(--ac1); border:1px solid var(--border); }
 .btn.danger { background:rgba(255,77,109,.12); color:var(--danger); border:1px solid rgba(255,77,109,.35); }
 .queue { list-style:none; }
+.est-lista { color:#4ade80; font-weight:700; }
+.est-bajando { color:#ffb020; font-weight:700; }
+.est-fria { color:#64748b; }
 .item { display:flex; align-items:center; gap:10px; padding:11px 0; border-top:1px solid rgba(0,212,255,.08); }
 .item:first-child { border-top:none; }
 .handle { color:var(--muted); cursor:grab; font-size:16px; }
@@ -417,6 +420,8 @@ function limpiarNombre(nombre) {
   return (nombre || '').replace(/\.[^.]+$/, '');
 }
 
+function estAudioTxt(e) { return e === 'lista' ? 'lista' : (e === 'bajando' ? 'bajando…' : 'por bajar'); }
+
 function renderCola(cola) {
   document.getElementById('queue-label').textContent = `Cola · ${cola.length} canción${cola.length === 1 ? '' : 'es'}`;
   if (!cola.length) {
@@ -428,7 +433,7 @@ function renderCola(cola) {
       <span class="handle">⠿</span>
       <div class="song">
         <div class="song-name">${limpiarNombre(c.nombre)}</div>
-        <div class="song-sub">${i === 0 ? 'Sonando ahora' : '#' + (i + 1)}${c.youtube_url ? ' · 🔗 link' : ''}</div>
+        <div class="song-sub">${i === 0 ? 'Sonando ahora' : '#' + (i + 1)}${c.youtube_url ? ' · 🔗 link' : ''}${c.estado_audio ? ` · <span class="est-${c.estado_audio}">${estAudioTxt(c.estado_audio)}</span>` : ''}</div>
       </div>
       <button class="mini danger" onclick="quitar('${c.id}')">Quitar</button>
     </li>

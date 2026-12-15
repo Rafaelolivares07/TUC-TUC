@@ -287,7 +287,34 @@ def _get_cola(conn, sala_id):
         """,
         (sala_id,),
     ).fetchall()
-    return [_row_dict(row) for row in rows]
+    items = [_row_dict(row) for row in rows]
+    _anotar_estado_audio(sala_id, items)
+    return items
+
+
+def _anotar_estado_audio(sala_id, items):
+    """P2: cada item YT trae estado_audio (lista/bajando/fria). Resto = lista."""
+    try:
+        upload_dir = _upload_dir(sala_id)
+    except OSError:
+        upload_dir = None
+    for it in items:
+        try:
+            if not it.get('youtube_url'):
+                it['estado_audio'] = 'lista'
+                continue
+            iid = it.get('id') or ''
+            if upload_dir and any(
+                _archivo_audio_valido(os.path.join(upload_dir, cand))
+                for cand in (iid, iid + '.mp3', iid + '.m4a', iid + '.webm')
+            ):
+                it['estado_audio'] = 'lista'
+                continue
+            with _DESCARGAS_LOCK:
+                bajando = (sala_id, iid) in _DESCARGAS_EN_CURSO
+            it['estado_audio'] = 'bajando' if bajando else 'fria'
+        except Exception:
+            it['estado_audio'] = 'fria'
 
 
 def _get_item_cola(conn, sala_id, archivo_id):
@@ -2626,6 +2653,43 @@ def _buscar_descarga_existente(sala_id, upload_dir, canon, excluir_id):
     return None
 
 
+def _buscar_descarga_global(upload_dir, canon):
+    """Archivo valido del mismo video en CUALQUIER sala, o None (P1)."""
+    if not canon:
+        return None
+    base_tmp = os.path.dirname(upload_dir)
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            """
+            SELECT sala_id, archivo_id, youtube_url FROM rockola_biblioteca
+            WHERE youtube_url IS NOT NULL AND youtube_url <> ''
+            ORDER BY creado_en DESC LIMIT 800
+            """,
+        ).fetchall()
+    finally:
+        conn.close()
+    for r in rows:
+        try:
+            sala_or = r['sala_id'] or ''
+            aid = r['archivo_id'] or ''
+            if not sala_or or not aid:
+                continue
+            if '/' in sala_or or chr(92) in sala_or or '/' in aid or chr(92) in aid:
+                continue
+            if _canon_youtube(r['youtube_url']) != canon:
+                continue
+            for cand in (aid, aid + '.mp3', aid + '.m4a', aid + '.webm'):
+                if '/' in cand or chr(92) in cand:
+                    continue
+                ruta = os.path.join(base_tmp, sala_or, cand)
+                if _archivo_audio_valido(ruta):
+                    return ruta
+        except Exception:
+            continue
+    return None
+
+
 @bp.route('/<sala_id>/resolver', methods=['POST'])
 def resolver(sala_id):
     data = request.get_json(silent=True) or {}
@@ -2679,6 +2743,22 @@ def _resolver_item(sala_id, item_id, target_url):
         ya = _buscar_descarga_existente(sala_id, upload_dir, canon, item_id)
         if ya:
             return {'ok': True, 'url': f'/rockola/{sala_id}/archivo/{ya}', 'cache': True}, 200
+
+    # P1: el mismo video bajado en OTRA sala se copia, no se re-baja
+    if canon:
+        ruta_or = _buscar_descarga_global(upload_dir, canon)
+        if ruta_or:
+            try:
+                import shutil
+                ext = os.path.splitext(ruta_or)[1].lower() or '.mp3'
+                if ext not in ('.mp3', '.m4a', '.webm', '.ogg', '.wav'):
+                    ext = '.mp3'
+                destino_cp = os.path.join(upload_dir, item_id + ext)
+                shutil.copyfile(ruta_or, destino_cp)
+                if _archivo_audio_valido(destino_cp):
+                    return {'ok': True, 'url': f'/rockola/{sala_id}/archivo/{item_id}{ext}', 'cache': True}, 200
+            except OSError:
+                pass
 
     clave_descarga = (sala_id, item_id)
     evento_descarga = None

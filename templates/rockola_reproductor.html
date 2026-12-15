@@ -5431,6 +5431,7 @@ function renderCola(cola) {
     <li class="queue-item ${i === 0 ? 'is-playing' : ''}" data-id="${c.id}">
       <span class="handle" style="${i === 0 ? 'visibility:hidden;pointer-events:none;' : ''}">⠿</span>
       <span class="q-num">${i === 0 ? '▶' : '#'+(i + 1)}</span>
+      <span style="color:${c.estado_audio==='lista'?'#4ade80':(c.estado_audio==='bajando'?'#ffb020':'#64748b')};font-size:10px;" title="${c.estado_audio==='lista'?'Lista para sonar':(c.estado_audio==='bajando'?'Bajando...':'Por bajar')}">●</span>
       <span class="q-nombre">${limpiarNombre(c.nombre)}</span>
       ${c.youtube_url ? (
         yaGuardada ? 
@@ -8095,8 +8096,13 @@ function tvRenderCola(items) {
     pos.textContent = (i + 3);
     const nom = document.createElement('span');
     nom.textContent = it.nombre || 'Cancion';
+    const est = document.createElement('span');
+    est.style.color = it.estado_audio === 'lista' ? '#4ade80' : (it.estado_audio === 'bajando' ? '#ffb020' : '#5a6f88');
+    est.style.marginLeft = 'auto';
+    est.textContent = '\u25cf';
     li.appendChild(pos);
     li.appendChild(nom);
+    li.appendChild(est);
     ul.appendChild(li);
   });
   if (resto.length > nVis) {

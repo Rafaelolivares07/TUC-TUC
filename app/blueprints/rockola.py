@@ -137,7 +137,33 @@ def _liberar_descarga(clave, evento):
             evento.set()
         except Exception:
             pass
+_FONDO_SEM = threading.Semaphore(2)
+
+
+def _fondo_descargar(sala_id, item_id, url):
+    """Hilo best-effort: deja el audio cacheado desde que entra a la fila."""
+    try:
+        if not _FONDO_SEM.acquire(blocking=False):
+            return
+        try:
+            _resolver_item(sala_id, item_id, url)
+        finally:
+            _FONDO_SEM.release()
+    except Exception:
+        pass
+
+
+def _disparar_fondo(sala_id, item_id, url):
+    try:
+        if not url:
+            return
+        threading.Thread(target=_fondo_descargar, args=(sala_id, item_id, url), daemon=True).start()
+    except Exception:
+        pass
+
+
 _db_ready = False
+
 
 
 def _row_dict(row):
@@ -2003,6 +2029,7 @@ def _encolar_cancion_chat(conn, sala_id, tercero_id, cp):
             return dup['id']
         item_id = 'yt-' + uuid.uuid4().hex[:12]
         _agregar_a_cola(conn, sala_id, item_id, nombre, tercero_id, youtube_url=yt)
+        _disparar_fondo(sala_id, item_id, yt)
         _recordar_cancion(conn, sala_id, item_id, nombre, tercero_id, 'youtube-link', youtube_url=yt)
         return item_id
     if origen == 'archivo':
@@ -2431,6 +2458,8 @@ def _descargar_youtube_con_ytdlp(url, upload_dir, nombre_id):
         'noplaylist': True,
         'quiet': True,
         'no_warnings': True,
+        'socket_timeout': 25,
+        'retries': 2,
     }
     cookie_path = os.environ.get('YOUTUBE_COOKIES_PATH') or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'cookies.txt')
     if os.path.exists(cookie_path):
@@ -2507,6 +2536,7 @@ def youtube(sala_id):
     try:
         with _lock:
             _agregar_a_cola(conn, sala_id, item_id, nombre_display, tercero_id, youtube_url=url, modo=modo)
+            _disparar_fondo(sala_id, item_id, url)
             _recordar_cancion(conn, sala_id, item_id, nombre_display, tercero_id, 'youtube-link', youtube_url=url, duracion=duracion)
             conn.commit()
     finally:
@@ -2603,6 +2633,12 @@ def resolver(sala_id):
     target_url = (data.get('url') or '').strip()
     if not item_id or '/' in item_id or '\\' in item_id:
         return jsonify(ok=False, error='Id invalido'), 400
+    cuerpo, codigo = _resolver_item(sala_id, item_id, target_url)
+    return jsonify(**cuerpo), codigo
+
+
+def _resolver_item(sala_id, item_id, target_url):
+    """Devuelve (dict, codigo). Lo usan /resolver y la pre-descarga en fondo."""
     upload_dir = _upload_dir(sala_id)
     for candidato in (item_id, item_id + '.mp3', item_id + '.m4a', item_id + '.webm'):
         ruta = os.path.join(upload_dir, candidato)
@@ -2613,7 +2649,7 @@ def resolver(sala_id):
                 pass
             continue
         if _archivo_audio_valido(ruta):
-            return jsonify(ok=True, url=f'/rockola/{sala_id}/archivo/{candidato}', cache=True)
+            return {'ok': True, 'url': f'/rockola/{sala_id}/archivo/{candidato}', 'cache': True}, 200
     conn = _connect()
     try:
         item = _get_item_cola(conn, sala_id, item_id)
@@ -2635,14 +2671,14 @@ def resolver(sala_id):
         target_url = (item.get('youtube_url') or '').strip()
 
     if not target_url:
-        return jsonify(ok=False, error='Sin audio disponible para este item'), 200
+        return {'ok': False, 'error': 'Sin audio disponible para este item'}, 200
 
     # Dedup: el mismo video ya descargado se reusa, no se baja otra vez
     canon = _canon_youtube(target_url)
     if canon:
         ya = _buscar_descarga_existente(sala_id, upload_dir, canon, item_id)
         if ya:
-            return jsonify(ok=True, url=f'/rockola/{sala_id}/archivo/{ya}', cache=True)
+            return {'ok': True, 'url': f'/rockola/{sala_id}/archivo/{ya}', 'cache': True}, 200
 
     clave_descarga = (sala_id, item_id)
     evento_descarga = None
@@ -2658,39 +2694,39 @@ def resolver(sala_id):
         for candidato in (item_id, item_id + '.mp3', item_id + '.m4a', item_id + '.webm'):
             ruta = os.path.join(upload_dir, candidato)
             if _archivo_audio_valido(ruta):
-                return jsonify(ok=True, url=f'/rockola/{sala_id}/archivo/{candidato}', cache=True)
+                return {'ok': True, 'url': f'/rockola/{sala_id}/archivo/{candidato}', 'cache': True}, 200
     if evento_descarga is None:
-        return jsonify(ok=False, error='Descarga en curso, reintenta en unos segundos', pendiente=True), 200
+        return {'ok': False, 'error': 'Descarga en curso, reintenta en unos segundos', 'pendiente': True}, 200
     destino = os.path.join(upload_dir, item_id + '.mp3')
     try:
-        # 1. Intentar primero con pytubefix MWEB (probado que evade el SABR PoToken de YouTube en servidores AWS)
-        descarga, error_pytube = _descargar_youtube_con_pytubefix(target_url, upload_dir, item_id)
-        
-        # 2. Si falla pytubefix, intentar con yt-dlp
-        error_ytdlp = None
+        # 1. Cobalt primero (2026-12-15: unico vivo desde AWS; directos bot-blocked)
+        descarga, error_cobalt = _descargar_youtube_con_cobalt(target_url, destino)
+
+        # 2. Si falla cobalt, pytubefix MWEB/WEB
+        error_pytube = None
+        if not descarga:
+            descarga, error_pytube = _descargar_youtube_con_pytubefix(target_url, upload_dir, item_id)
+
+        # 3. Ultimo: yt-dlp
         if not descarga:
             descarga, error_ytdlp = _descargar_youtube_con_ytdlp(target_url, upload_dir, item_id)
-
-        # 3. Fallback adicional con cobalt
-        if not descarga:
-            descarga, error_cobalt = _descargar_youtube_con_cobalt(target_url, destino)
             if not descarga:
                 err_final = 'YouTube bloqueó la descarga automatizada en la IP del servidor en la nube (Sign in to confirm you are not a bot). La canción sonará normalmente en vivo cuando llegue su turno en la cola.'
                 _liberar_descarga(clave_descarga, evento_descarga)
-                return jsonify(ok=False, error=err_final), 200
+                return {'ok': False, 'error': err_final}, 200
         _limpiar_archivos_antiguos(upload_dir)
     except Exception as error:
         _liberar_descarga(clave_descarga, evento_descarga)
-        return jsonify(ok=False, error=f'No se pudo resolver el audio: {error}'), 502
+        return {'ok': False, 'error': f'No se pudo resolver el audio: {error}'}, 502
     if not _archivo_audio_valido(descarga["path"]):
         try:
             os.remove(descarga["path"])
         except OSError:
             pass
         _liberar_descarga(clave_descarga, evento_descarga)
-        return jsonify(ok=False, error='Descarga vacia, se reintenta en el siguiente turno'), 200
+        return {'ok': False, 'error': 'Descarga vacia, se reintenta en el siguiente turno'}, 200
     _liberar_descarga(clave_descarga, evento_descarga)
-    return jsonify(ok=True, url=f'/rockola/{sala_id}/archivo/{os.path.basename(descarga["path"])}')
+    return {'ok': True, 'url': f'/rockola/{sala_id}/archivo/{os.path.basename(descarga["path"])}'}, 200
 
 
 @bp.route('/<sala_id>/local', methods=['POST'])
@@ -3062,6 +3098,7 @@ def poner_desde_biblioteca(sala_id, archivo_id):
             elif yt_url:
                 nuevo_id = 'yt-' + uuid.uuid4().hex[:12]
                 _agregar_a_cola(conn, sala_id, nuevo_id, nombre, tercero_id, youtube_url=yt_url, modo=modo)
+                _disparar_fondo(sala_id, nuevo_id, yt_url)
             else:
                 return jsonify(ok=False, error='Archivo no disponible en el servidor'), 404
             conn.commit()

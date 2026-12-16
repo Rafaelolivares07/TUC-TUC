@@ -20349,8 +20349,9 @@ def _asegurar_acceso_centros_impl(conn):
 def api_listar_centros_utilidad(negocio_id):
     if 'usuario_id' not in session:
         return jsonify({'ok': False, 'error': 'No autenticado'}), 401
-    conn = get_db_connection()
+    conn = None
     try:
+        conn = get_db_connection()
         _crear_tablas(conn)
         _contexto, error = _validar_negocio_json(conn, negocio_id)
         if error:
@@ -20433,7 +20434,8 @@ def api_listar_centros_utilidad(negocio_id):
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 500
     finally:
-        conn.close()
+        if conn:
+            conn.close()
 
 
 @bp.route('/api/contexto/cambiar_centro', methods=['POST'])

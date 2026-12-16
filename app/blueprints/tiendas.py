@@ -1444,8 +1444,9 @@ def _foto_producto_tienda(imagen, slug, producto_id):
 @bp.route('/api/caja/<slug>/productos')
 @bp.route('/api/tienda/<slug>/productos')
 def api_tienda_productos(slug):
-    conn = get_db_connection()
+    conn = None
     try:
+        conn = get_db_connection()
         _crear_tablas(conn)
         negocio = _obtener_negocio_por_slug(conn, slug)
         if not negocio:
@@ -1605,7 +1606,8 @@ def api_tienda_productos(slug):
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 500
     finally:
-        conn.close()
+        if conn:
+            conn.close()
 
 
 @bp.route('/api/tienda/<slug>/producto', methods=['POST'])

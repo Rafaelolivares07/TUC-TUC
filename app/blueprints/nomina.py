@@ -30,8 +30,9 @@ TIPOS_HORA = {
 
 # Parametros generales iniciales (editables en UI; piso legal 2026).
 PARAMS_SEED = {
-    'salario_minimo': '1751000',
-    'auxilio_transporte': '249000',
+    'salario_minimo': '1750905',
+    'auxilio_transporte': '249095',
+    'modo_auxilio': 'completo_42',
     'cesantias_pct': '8.33',
     'intereses_cesantias_pct': '12.0',
     'prima_pct': '8.33',
@@ -113,6 +114,12 @@ def _asegurar_nomina(conn):
             " ON CONFLICT (clave) DO NOTHING",
             (clave, valor),
         )
+    # 2026-12-17: seed slice1 iba redondeado (1751000/249000); corrige
+    # solo si conserva esos valores (respeta edicion del usuario).
+    conn.execute("UPDATE nomina_parametros SET valor = '1750905'"
+                 " WHERE clave = 'salario_minimo' AND valor = '1751000'")
+    conn.execute("UPDATE nomina_parametros SET valor = '249095'"
+                 " WHERE clave = 'auxilio_transporte' AND valor = '249000'")
     conn.commit()
 
 

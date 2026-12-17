@@ -28,6 +28,17 @@ TIPOS_HORA = {
     'REC': 'Con recargo',
 }
 
+# Rubros nomina -> variables contables modulo 'nomina' (seed en
+# contabilidad._seed_variables). CODIGO en BD, texto hardcodeado.
+RUBROS_NOMINA = (
+    ('sal_ordinario', 'Salario / ordinarias'),
+    ('hextras', 'Horas extras'),
+    ('rec_nocturno', 'Recargo nocturno'),
+    ('dom_festivos', 'Dominicales y festivos'),
+    ('aux_transporte', 'Auxilio de transporte'),
+)
+VAR_TOTAL_NOMINA = 'total_nomina'
+
 # Parametros generales iniciales (editables en UI; piso legal 2026).
 PARAMS_SEED = {
     'salario_minimo': '1750905',
@@ -763,6 +774,13 @@ def pagina_liquidacion():
     return render_template('nomina_liquidacion.html', tipos_hora=TIPOS_HORA)
 
 
+@bp.route('/nomina/mapeo')
+def pagina_mapeo():
+    if 'usuario_id' not in session and 'rol' not in session:
+        return redirect(url_for('auth.entrar'))
+    return render_template('nomina_mapeo.html')
+
+
 # --------------------------------------------- resumen + edicion asistencia
 @bp.route('/api/nomina/asistencia/resumen', methods=['GET'])
 def api_nomina_asistencia_resumen():
@@ -1264,3 +1282,180 @@ def dias_descanso_mes(anio, mes, empieza=0):
     n = calendar.monthrange(anio, mes)[1]
     return [date(anio, mes, d) for d in range(1, n + 1)
             if date(anio, mes, d).weekday() == rest]
+
+# ------------------------------------------------------- mapeo contable
+def _cuenta_puc(conn, cid):
+    try:
+        cid = int(cid)
+    except (TypeError, ValueError):
+        return None
+    return conn.execute(
+        "SELECT id, codigo, nombre FROM cuentas_puc WHERE id = %s", (cid,)).fetchone()
+
+
+def _tipo_doc_negocio(conn, negocio_id, tid):
+    try:
+        tid = int(tid)
+    except (TypeError, ValueError):
+        return None
+    return conn.execute(
+        "SELECT id, codigo, nombre, tipo_movimiento FROM tipos_documento_negocio"
+        " WHERE id = %s AND negocio_id = %s AND activo = TRUE", (tid, negocio_id)).fetchone()
+
+
+def _vars_nomina(conn):
+    rows = conn.execute(
+        "SELECT id, codigo FROM modulo_variables_contables WHERE modulo = 'nomina'"
+    ).fetchall() or []
+    return {r['codigo']: r['id'] for r in rows}
+
+
+def _param_upsert(conn, negocio_id, tipo_doc_id, descripcion):
+    return conn.execute(
+        "INSERT INTO parametros_contables_negocio (negocio_id, tipo_doc_id, descripcion_asiento, activo)"
+        " VALUES (%s, %s, %s, TRUE)"
+        " ON CONFLICT (negocio_id, tipo_doc_id) DO UPDATE SET descripcion_asiento = EXCLUDED.descripcion_asiento,"
+        " activo = TRUE RETURNING id",
+        (negocio_id, tipo_doc_id, descripcion)).fetchone()['id']
+
+
+def _param_modulo_conflicto(conn, pid, modulo='nomina'):
+    return conn.execute(
+        "SELECT v.modulo FROM parametros_lineas_contables l"
+        " JOIN modulo_variables_contables v ON v.id = l.variable_id"
+        " WHERE l.parametro_id = %s AND l.origen = 'H' AND l.activo = TRUE AND v.modulo != %s"
+        " LIMIT 1", (pid, modulo)).fetchone()
+
+
+def _lineas_nomina_limpiar(conn, pid):
+    conn.execute(
+        "DELETE FROM parametros_lineas_contables l USING modulo_variables_contables v"
+        " WHERE l.parametro_id = %s AND l.variable_id = v.id AND v.modulo = 'nomina'", (pid,))
+
+
+@bp.route('/api/nomina/mapeo', methods=['GET'])
+def api_nomina_mapeo_get():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
+        if neg is None:
+            return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
+        params = conn.execute(
+            "SELECT p.id, p.tipo_doc_id, t.codigo, t.nombre, t.tipo_movimiento,"
+            " BOOL_OR(l.cuenta_dinamica IS NOT NULL) AS es_pago"
+            " FROM parametros_contables_negocio p"
+            " JOIN tipos_documento_negocio t ON t.id = p.tipo_doc_id"
+            " JOIN parametros_lineas_contables l ON l.parametro_id = p.id AND l.activo = TRUE AND l.origen = 'H'"
+            " JOIN modulo_variables_contables v ON v.id = l.variable_id AND v.modulo = 'nomina'"
+            " WHERE p.negocio_id = %s AND p.activo = TRUE"
+            " GROUP BY p.id, p.tipo_doc_id, t.codigo, t.nombre, t.tipo_movimiento"
+            " ORDER BY p.id", (neg,)).fetchall() or []
+        mapeos = []
+        for p in params:
+            lins = conn.execute(
+                "SELECT v.codigo AS var, l.tipo_mov, l.cuenta_puc_id, c.codigo AS cta, c.nombre AS cta_nom"
+                " FROM parametros_lineas_contables l"
+                " JOIN modulo_variables_contables v ON v.id = l.variable_id"
+                " JOIN cuentas_puc c ON c.id = l.cuenta_puc_id"
+                " WHERE l.parametro_id = %s AND l.activo = TRUE AND l.origen = 'H' AND v.modulo = 'nomina'"
+                " ORDER BY l.orden", (p['id'],)).fetchall() or []
+            rubros, por_pagar = {}, None
+            for ln in lins:
+                cta = {'id': ln['cuenta_puc_id'], 'codigo': ln['cta'], 'nombre': ln['cta_nom']}
+                if p['es_pago']:
+                    if ln['tipo_mov'] == 'D':
+                        por_pagar = cta
+                elif ln['tipo_mov'] == 'D':
+                    rubros[ln['var']] = cta
+                else:
+                    por_pagar = cta
+            mapeos.append({'tipo_doc_id': p['tipo_doc_id'], 'codigo': p['codigo'], 'nombre': p['nombre'],
+                           'tipo_movimiento': p['tipo_movimiento'],
+                           'kind': 'pago' if p['es_pago'] else 'causa',
+                           'rubros': rubros, 'por_pagar': por_pagar})
+        return jsonify({'ok': True, 'mapeos': mapeos,
+                        'rubros': [{'codigo': c, 'nombre': n} for c, n in RUBROS_NOMINA]})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/mapeo', methods=['POST'])
+def api_nomina_mapeo_post():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, data.get('negocio_id'))
+        if err:
+            return err
+        if neg is None:
+            return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
+        td_causa = _tipo_doc_negocio(conn, neg, data.get('tipo_doc_causa_id'))
+        td_pago = _tipo_doc_negocio(conn, neg, data.get('tipo_doc_pago_id'))
+        if not td_causa or not td_pago:
+            return jsonify({'ok': False, 'error': 'tipos de documento invalidos'}), 400
+        if td_causa['id'] == td_pago['id']:
+            return jsonify({'ok': False, 'error': 'causacion y pago requieren documentos distintos'}), 400
+        rubros = data.get('rubros') or {}
+        ctas = {}
+        for cod, _nom in RUBROS_NOMINA:
+            c = _cuenta_puc(conn, rubros.get(cod))
+            if not c:
+                return jsonify({'ok': False, 'error': 'cuenta invalida: %s' % cod}), 400
+            ctas[cod] = c['id']
+        pp = _cuenta_puc(conn, data.get('por_pagar_id'))
+        if not pp:
+            return jsonify({'ok': False, 'error': 'cuenta nomina por pagar invalida'}), 400
+        vids = _vars_nomina(conn)
+        if any(c not in vids for c, _n in RUBROS_NOMINA) or VAR_TOTAL_NOMINA not in vids:
+            return jsonify({'ok': False, 'error': 'variables nomina sin seed'}), 500
+        pid_c = _param_upsert(conn, neg, td_causa['id'], 'Mapeo nomina - causacion')
+        pid_p = _param_upsert(conn, neg, td_pago['id'], 'Mapeo nomina - erogacion')
+        for pid in (pid_c, pid_p):
+            otro = _param_modulo_conflicto(conn, pid)
+            if otro:
+                conn.rollback()
+                return jsonify({'ok': False, 'error': "el documento ya usa modulo '%s'" % otro['modulo']}), 400
+        _lineas_nomina_limpiar(conn, pid_c)
+        _lineas_nomina_limpiar(conn, pid_p)
+        orden = 10
+        for cod, _nom in RUBROS_NOMINA:
+            conn.execute(
+                "INSERT INTO parametros_lineas_contables (parametro_id, cuenta_puc_id, tipo_mov, origen, variable_id, orden)"
+                " VALUES (%s, %s, 'D', 'H', %s, %s)", (pid_c, ctas[cod], vids[cod], orden))
+            conn.execute(
+                "INSERT INTO parametros_lineas_contables (parametro_id, cuenta_puc_id, tipo_mov, origen, variable_id, orden)"
+                " VALUES (%s, %s, 'C', 'H', %s, %s)", (pid_c, pp['id'], vids[cod], orden + 50))
+            orden += 10
+        conn.execute(
+            "INSERT INTO parametros_lineas_contables (parametro_id, cuenta_puc_id, tipo_mov, origen, variable_id, orden)"
+            " VALUES (%s, %s, 'D', 'H', %s, 10)", (pid_p, pp['id'], vids[VAR_TOTAL_NOMINA]))
+        conn.execute(
+            "INSERT INTO parametros_lineas_contables (parametro_id, cuenta_puc_id, tipo_mov, origen, variable_id, orden, cuenta_dinamica)"
+            " VALUES (%s, %s, 'C', 'H', %s, 20, 'metodo_pago_pago')",
+            (pid_p, pp['id'], vids[VAR_TOTAL_NOMINA]))
+        conn.commit()
+        return jsonify({'ok': True, 'param_causa_id': pid_c, 'param_pago_id': pid_p})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()

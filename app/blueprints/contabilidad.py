@@ -436,6 +436,12 @@ def _seed_variables(conn):
         ('produccion',        'costo_total',            'Costo total de producción',                 1),
         ('produccion',        'costo_unitario',         'Costo unitario del producto fabricado',     2),
         ('produccion',        'cantidad_producida',     'Cantidad producida',                        3),
+        ('nomina',            'sal_ordinario',          'Salario y horas ordinarias',                1),
+        ('nomina',            'hextras',                'Horas extras',                              2),
+        ('nomina',            'rec_nocturno',           'Recargo nocturno',                          3),
+        ('nomina',            'dom_festivos',           'Dominicales y festivos',                    4),
+        ('nomina',            'aux_transporte',         'Auxilio de transporte',                     5),
+        ('nomina',            'total_nomina',           'Total nomina a pagar (erogacion)',           6),
     ]
     for modulo, codigo, descripcion, orden in variables:
         conn.execute("""

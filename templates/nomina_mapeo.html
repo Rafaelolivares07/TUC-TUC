@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nómina — Mapeo contable</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
+.mono{font-family:'JetBrains Mono',monospace}
+.card{background:#fff;border-radius:14px;box-shadow:0 1px 4px rgba(0,0,0,.08);padding:18px}
+.lbl{font-size:12px;font-weight:700;color:#374151;text-transform:uppercase;margin-bottom:4px;display:block}
+.inp{width:100%;border:1px solid #d1d5db;border-radius:8px;padding:8px 10px;font-size:15px}
+.inp:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+#toasts{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{background:#111827;color:#fff;padding:10px 18px;border-radius:10px;font-size:14px}
+.toast.ok{background:#047857}.toast.err{background:#b91c1c}
+.ac-wrap{position:relative}
+.ac-grid{position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #d1d5db;border-radius:0 0 10px 10px;max-height:240px;overflow:auto;z-index:40;box-shadow:0 8px 20px rgba(0,0,0,.12)}
+.ac-item{padding:8px 12px;cursor:pointer;font-size:14px}
+.ac-item.sel,.ac-item:hover{background:#dbeafe}
+</style>
+</head>
+<body>
+<header class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between sticky top-0 z-50">
+<div class="flex items-center gap-3">
+<span class="font-black text-lg">TT</span>
+<span class="text-sm text-slate-300">Nómina — Mapeo contable</span>
+<span class="text-xs bg-emerald-600 px-2 py-0.5 rounded">desk</span>
+<span class="text-xs bg-indigo-600 px-2 py-0.5 rounded" title="Negocio seleccionado">🏢 {{ negocio_activo.nombre if negocio_activo else 'Sin negocio' }}</span>
+{% if session_negocios|length > 1 %}
+<select onchange="cambiarNegocio(this.value)" class="text-xs bg-slate-700 px-2 py-1 rounded-lg" title="Cambiar negocio">
+{% for neg in session_negocios %}<option value="{{ neg.id }}" {% if negocio_activo and neg.id == negocio_activo.id %}selected{% endif %}>{{ neg.nombre }}</option>{% endfor %}
+</select>
+{% endif %}
+</div>
+<a href="/portal" class="text-sm bg-slate-700 px-3 py-1.5 rounded-lg hover:bg-slate-600">Inicio</a>
+</header>
+
+<main class="max-w-3xl mx-auto p-4 flex flex-col gap-4" data-marker="nomina-map-v1">
+<h1 class="text-2xl font-black text-gray-900">Mapeo contable <span id="origen-tag" class="text-sm font-bold text-gray-400"></span></h1>
+<p class="text-sm text-gray-500 -mt-2">Cada rubro a su cuenta de gasto contra nómina por pagar (causación), y el pago contra banco/caja según modalidad (erogación).</p>
+
+<section class="card">
+<h2 class="font-extrabold text-gray-800 mb-3">① Causación — liquidación</h2>
+<div class="mb-3"><label class="lbl">Documento de causación</label><select id="td-causa" class="inp"></select></div>
+<div id="rubros" class="flex flex-col gap-3"></div>
+<div class="ac-wrap mt-3">
+<label class="lbl">Nómina por pagar (crédito común)</label>
+<input id="pp-q" class="inp mono" autocomplete="off" placeholder="Cuenta PUC (mín. 2 caracteres)...">
+<input type="hidden" id="pp-id">
+<div id="pp-grid" class="ac-grid" style="display:none"></div>
+</div>
+</section>
+
+<section class="card">
+<h2 class="font-extrabold text-gray-800 mb-3">② Erogación — pago</h2>
+<div class="mb-2"><label class="lbl">Documento de pago</label><select id="td-pago" class="inp"></select></div>
+<p class="text-sm text-gray-500">Débito a nómina por pagar y crédito a banco/caja según la modalidad de pago del desembolso (automático).</p>
+</section>
+
+<button onclick="guardarMapeo()" class="bg-blue-700 text-white font-bold py-3 rounded-xl hover:bg-blue-800">Guardar mapeo</button>
+</main>
+
+<div id="toasts"></div>
+<script>
+const NEG={{ negocio_activo.id if negocio_activo else 'null' }};
+const RUBROS=[['sal_ordinario','Salario / ordinarias'],['hextras','Horas extras'],['rec_nocturno','Recargo nocturno'],['dom_festivos','Dominicales y festivos'],['aux_transporte','Auxilio de transporte']];
+function toast(msg,cls){const t=document.createElement('div');t.className='toast '+(cls||'');t.textContent=msg;document.getElementById('toasts').appendChild(t);setTimeout(()=>t.remove(),3200);}
+async function api(url,opt){const r=await fetch(url,opt);const d=await r.json().catch(()=>({ok:false,error:'respuesta no JSON'}));if(!r.ok||!d.ok)throw new Error(d.error||('HTTP '+r.status));return d;}
+(function(){const o=new URLSearchParams(location.search).get('origen');document.getElementById('origen-tag').textContent=o==='conta'?'(desde Contabilidad)':o==='nomina'?'(desde Nómina)':'';})();
+function acField(qId,gridId,hidId){
+  const st={items:[],sel:-1,timer:null};
+  const q=document.getElementById(qId),g=document.getElementById(gridId),h=document.getElementById(hidId);
+  function pintar(){
+    if(!st.items.length){g.style.display='none';return;}
+    g.style.display='block';
+    g.innerHTML=st.items.slice(0,10).map((c,i)=>'<div class="ac-item'+(i===st.sel?' sel':'')+'" data-i="'+i+'"><span class="mono text-blue-700">'+c.codigo+'</span> '+c.nombre+'</div>').join('');
+    g.querySelectorAll('.ac-item').forEach(el=>{el.onmousedown=()=>elegir(+el.dataset.i);});
+  }
+  function elegir(i){const c=st.items[i];if(!c)return;q.value=c.codigo+' '+c.nombre;h.value=c.id;g.style.display='none';}
+  q.addEventListener('input',()=>{h.value='';clearTimeout(st.timer);const v=q.value.trim();
+    if(v.length<2){g.style.display='none';return;}
+    st.timer=setTimeout(async()=>{try{
+      const modo=/^\d/.test(v)?'codigo':'nombre';
+      const d=await api('/api/contabilidad/puc?q='+encodeURIComponent(v)+'&modo='+modo+'&solo_movimiento=1');
+      st.items=d.cuentas||[];st.sel=-1;pintar();
+    }catch(e){toast('Búsqueda PUC falló','err');}},280);});
+  q.addEventListener('keydown',e=>{
+    if(g.style.display==='none')return;
+    if(e.key==='ArrowDown'){e.preventDefault();st.sel=Math.min(st.sel+1,st.items.length-1);pintar();}
+    else if(e.key==='ArrowUp'){e.preventDefault();st.sel=Math.max(st.sel-1,0);pintar();}
+    else if(e.key==='Enter'){e.preventDefault();if(st.sel>=0)elegir(st.sel);}
+    else if(e.key==='Escape'){g.style.display='none';}
+  });
+  q.addEventListener('blur',()=>{setTimeout(()=>{g.style.display='none';},180);});
+  return{set:(id,txt)=>{h.value=id||'';q.value=txt||'';},get:()=>h.value};
+}
+const acPP=acField('pp-q','pp-grid','pp-id');
+const acRub={};
+RUBROS.forEach(([cod,nom])=>{
+  const w=document.createElement('div');w.className='ac-wrap';
+  w.innerHTML='<label class="lbl">'+nom+'</label><input id="q-'+cod+'" class="inp mono" autocomplete="off" placeholder="Cuenta gasto..."><input type="hidden" id="h-'+cod+'"><div id="g-'+cod+'" class="ac-grid" style="display:none"></div>';
+  document.getElementById('rubros').appendChild(w);
+  acRub[cod]=acField('q-'+cod,'g-'+cod,'h-'+cod);
+});
+async function cargarTipos(){
+  const d=await api('/api/contabilidad/'+NEG+'/tipos-doc');
+  const acts=(d.tipos||[]).filter(t=>t.activo);
+  const mk=(selId,prefMov)=>{
+    const s=document.getElementById(selId);
+    s.innerHTML=acts.map(t=>'<option value="'+t.id+'">'+t.nombre+' ('+t.codigo+')</option>').join('');
+    const pref=acts.find(t=>t.predeterminado&&t.tipo_movimiento===prefMov)||acts.find(t=>t.predeterminado)||acts[0];
+    if(pref)s.value=pref.id;
+  };
+  mk('td-causa','gasto');mk('td-pago','pago');
+}
+async function cargarMapeo(){
+  try{
+    const d=await api('/api/nomina/mapeo');
+    const causa=(d.mapeos||[]).find(m=>m.kind==='causa'),pago=(d.mapeos||[]).find(m=>m.kind==='pago');
+    if(causa){document.getElementById('td-causa').value=causa.tipo_doc_id;
+      RUBROS.forEach(([cod])=>{const c=(causa.rubros||{})[cod];if(c)acRub[cod].set(c.id,c.codigo+' '+c.nombre);});
+      if(causa.por_pagar)acPP.set(causa.por_pagar.id,causa.por_pagar.codigo+' '+causa.por_pagar.nombre);}
+    if(pago){document.getElementById('td-pago').value=pago.tipo_doc_id;
+      if(pago.por_pagar&&!acPP.get())acPP.set(pago.por_pagar.id,pago.por_pagar.codigo+' '+pago.por_pagar.nombre);}
+  }catch(e){toast('No cargó mapeo: '+e.message,'err');}
+}
+async function guardarMapeo(){
+  const rubros={};
+  for(const [cod] of RUBROS){const v=acRub[cod].get();if(!v){toast('Falta cuenta: '+cod,'err');return;}rubros[cod]=+v;}
+  const pp=acPP.get();if(!pp){toast('Falta nómina por pagar','err');return;}
+  const body={tipo_doc_causa_id:+document.getElementById('td-causa').value,tipo_doc_pago_id:+document.getElementById('td-pago').value,rubros:rubros,por_pagar_id:+pp};
+  try{await api('/api/nomina/mapeo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});toast('Mapeo guardado','ok');}
+  catch(e){toast('Error: '+e.message,'err');}
+}
+function cambiarNegocio(id){fetch('/api/session/switch-negocio/'+id,{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok)location.reload();else toast('No se pudo cambiar','err');});}
+if(NEG===null){toast('Elige un negocio primero','err');}else{cargarTipos().then(cargarMapeo).catch(e=>toast('No cargó: '+e.message,'err'));}
+</script>
+</body>
+</html>

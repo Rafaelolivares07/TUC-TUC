@@ -60,7 +60,7 @@ check('gemelas: 2 entradas', len(gem) == 2)
 check('gemelas: modulos', sorted(c[4] for c in gem) == ['Contabilidad', 'Nómina'])
 check('gemelas: query difiere', gem[0][5] != gem[1][5]
       and 'origen=' in gem[0][5] and 'origen=' in gem[1][5])
-check('catalogo 81', len(_CATALOGO_PANTALLAS) == 81)
+check('catalogo 82', len(_CATALOGO_PANTALLAS) == 82)
 
 # 4) template
 TPL = io.open(os.path.join(BASE, 'templates/nomina_mapeo.html'), encoding='utf-8').read()

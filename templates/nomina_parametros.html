@@ -188,7 +188,7 @@ async function cargarParams(){
     actualizarVhHint();
   }catch(e){toast('No cargaron parámetros: '+e.message,'err');}
 }
-function valClave(c){const el=document.querySelector('[data-clave="'+c+'"]');return el?el.value:'';}
+function valClave(c){let v='';document.querySelectorAll('[data-clave]').forEach(el=>{if(el.dataset.clave===c)v=el.value;});return v;}
 function actualizarVhHint(){
   const el=document.getElementById('vh-hint');if(!el)return;
   const hs=+valClave('horas_semana_ordinarias')||42,hd=+valClave('horas_dia_valor')||5;

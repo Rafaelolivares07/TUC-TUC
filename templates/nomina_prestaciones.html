@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nómina — Prestaciones</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
+.mono{font-family:'JetBrains Mono',monospace}
+.card{background:#fff;border-radius:14px;box-shadow:0 1px 4px rgba(0,0,0,.08);padding:18px}
+.lbl{font-size:12px;font-weight:700;color:#374151;text-transform:uppercase;margin-bottom:4px;display:block}
+.inp{width:100%;border:1px solid #d1d5db;border-radius:8px;padding:8px 10px;font-size:15px}
+.inp:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+#toasts{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{background:#111827;color:#fff;padding:10px 18px;border-radius:10px;font-size:14px}
+.toast.ok{background:#047857}.toast.err{background:#b91c1c}
+table.pres{width:100%;border-collapse:collapse;font-size:14px}
+table.pres th,table.pres td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:right}
+table.pres th:first-child,table.pres td:first-child{text-align:left}
+</style>
+</head>
+<body>
+<header class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between sticky top-0 z-50">
+<div class="flex items-center gap-3">
+<span class="font-black text-lg">TT</span>
+<span class="text-sm text-slate-300">Nómina — Prestaciones</span>
+<span class="text-xs bg-emerald-600 px-2 py-0.5 rounded">desk</span>
+<span class="text-xs bg-indigo-600 px-2 py-0.5 rounded" title="Negocio seleccionado">🏢 {{ negocio_activo.nombre if negocio_activo else 'Sin negocio' }}</span>
+{% if session_negocios|length > 1 %}
+<select onchange="cambiarNegocio(this.value)" class="text-xs bg-slate-700 px-2 py-1 rounded-lg" title="Cambiar negocio">
+{% for neg in session_negocios %}<option value="{{ neg.id }}" {% if negocio_activo and neg.id == negocio_activo.id %}selected{% endif %}>{{ neg.nombre }}</option>{% endfor %}
+</select>
+{% endif %}
+</div>
+<a href="/portal" class="text-sm bg-slate-700 px-3 py-1.5 rounded-lg hover:bg-slate-600">Inicio</a>
+</header>
+
+<main class="max-w-3xl mx-auto p-4 flex flex-col gap-4" data-marker="nomina-pres-v1">
+<h1 class="text-2xl font-black text-gray-900">Prestaciones sociales</h1>
+<p class="text-sm text-gray-500 -mt-2">Provisiones por empleado acumuladas en el rango (de liquidaciones valorizadas).</p>
+
+<section class="card">
+<div class="grid grid-cols-2 gap-3 mb-3">
+<div><label class="lbl">Desde</label><input type="date" id="pre-desde" class="inp"></div>
+<div><label class="lbl">Hasta</label><input type="date" id="pre-hasta" class="inp"></div>
+</div>
+<button onclick="cargarPrestaciones()" class="bg-blue-700 text-white font-bold px-4 py-2 rounded-lg">Cargar</button>
+<div id="pre-tab" class="mt-3"></div>
+</section>
+</main>
+
+<div id="toasts"></div>
+<script>
+function toast(msg,cls){const t=document.createElement('div');t.className='toast '+(cls||'');t.textContent=msg;document.getElementById('toasts').appendChild(t);setTimeout(()=>t.remove(),3200);}
+async function api(url,opt){const r=await fetch(url,opt);const d=await r.json().catch(()=>({ok:false,error:'respuesta no JSON'}));if(!r.ok||!d.ok)throw new Error(d.error||('HTTP '+r.status));return d;}
+const fmt=n=>Number(n||0).toLocaleString('es-CO');
+async function cargarPrestaciones(){
+  const d0=document.getElementById('pre-desde').value,d1=document.getElementById('pre-hasta').value;
+  if(!d0||!d1){toast('Elige rango','err');return;}
+  try{
+    const d=await api('/api/nomina/prestaciones?'+new URLSearchParams({desde:d0,hasta:d1}));
+    const c=document.getElementById('pre-tab');
+    if(!d.empleados.length){c.innerHTML='<p class="text-gray-500 text-sm">Sin provisiones en el rango.</p>';return;}
+    const cols=[['pres_cesantias','Cesantías'],['pres_intereses','Int. ces.'],['pres_prima','Prima'],['pres_vacaciones','Vacaciones']];
+    c.innerHTML='<table class="pres"><tr><th>Empleado</th>'+cols.map(x=>'<th>'+x[1]+'</th>').join('')+'<th>Total</th></tr>'+
+      d.empleados.map(e=>'<tr><td>'+e.nombre+'</td>'+cols.map(x=>'<td class="mono">$'+fmt(e.rubros[x[0]])+'</td>').join('')+'<td class="mono"><b>$'+fmt(e.total)+'</b></td></tr>').join('')+
+      '<tr><td><b>TOTALES</b></td>'+cols.map(x=>'<td class="mono"><b>$'+fmt(d.totales[x[0]])+'</b></td>').join('')+'<td></td></tr></table>';
+  }catch(e){toast('Error: '+e.message,'err');}
+}
+function cambiarNegocio(id){fetch('/api/session/switch-negocio/'+id,{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok)location.reload();else toast('No se pudo cambiar','err');});}
+</script>
+</body>
+</html>

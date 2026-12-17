@@ -8,12 +8,23 @@ nomina_empleados, nomina_asistencia, nomina_horas. Empleado = tercero
 + datos laborales (doctrina: todos somos terceros; jamas nombres
 copiados, solo codigo de tercero).
 """
+import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from flask import Blueprint, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, jsonify, redirect, render_template, request, session, url_for
 
 from ..db import get_db_connection
+
+try:
+    from fpdf import FPDF
+except ImportError:
+    FPDF = None
+
+try:
+    from .contabilidad import _ejecutar_asiento_automatico as _asiento_auto
+except ImportError:
+    _asiento_auto = None
 
 bp = Blueprint('nomina', __name__)
 
@@ -51,6 +62,11 @@ RUBROS_NOMINA = (
     ('ded_fsp', 'Fondo solidaridad', 'Deducciones'),
 )
 VAR_TOTAL_NOMINA = 'total_nomina'
+RUBRO_NOMBRES = dict((c, n) for c, n, _g in RUBROS_NOMINA)
+RUBRO_NOMBRES['total_nomina'] = 'Total'
+_DEVENGOS = ('sal_ordinario', 'hextras', 'rec_nocturno', 'dom_festivos', 'aux_transporte')
+_DEDUC = ('ded_salud', 'ded_pension', 'ded_fsp')
+_PREST = ('pres_cesantias', 'pres_intereses', 'pres_prima', 'pres_vacaciones')
 
 # Parametros generales iniciales (editables en UI; piso legal 2026).
 PARAMS_SEED = {
@@ -196,6 +212,8 @@ def _asegurar_nomina(conn):
                  " (negocio_id, tercero_id) WHERE negocio_id IS NOT NULL")
     conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
                  " semana_empieza_dia TEXT")
+    conn.execute("ALTER TABLE nomina_liquidaciones ADD COLUMN IF NOT EXISTS"
+                 " comprobantes JSONB DEFAULT '[]'")
     # 2026-12-17: seed slice1 iba redondeado (1751000/249000); corrige
     # solo si conserva esos valores (respeta edicion del usuario).
     conn.execute("UPDATE nomina_parametros SET valor = '1750905'"
@@ -979,7 +997,7 @@ def api_nomina_liquidaciones_listar():
         if neg is not None:
             cond, vals = 'WHERE l.negocio_id = %s', [neg]
         rows = conn.execute(
-            "SELECT l.id, l.desde, l.hasta, l.liquidador_usuario_id,"
+            "SELECT l.id, l.desde, l.hasta, l.liquidador_usuario_id, l.comprobantes,"
             " COUNT(h.id) AS lineas, COALESCE(SUM(h.cantidad), 0) AS horas"
             " FROM nomina_liquidaciones l"
             " LEFT JOIN nomina_liquidacion_horas h ON h.liquidacion_id = l.id "
@@ -988,7 +1006,8 @@ def api_nomina_liquidaciones_listar():
             {'id': r['id'], 'desde': r['desde'].isoformat(),
              'hasta': r['hasta'].isoformat(),
              'liquidador_usuario_id': r['liquidador_usuario_id'],
-             'lineas': int(r['lineas']), 'horas': float(r['horas'] or 0)}
+             'lineas': int(r['lineas']), 'horas': float(r['horas'] or 0),
+             'contabilizada': bool(r['comprobantes'] if isinstance(r, dict) else False)}
             for r in rows]})
     except Exception as e:
         conn.rollback()
@@ -1730,7 +1749,7 @@ def api_nomina_valores(lid):
     try:
         _asegurar_nomina(conn)
         liq = conn.execute(
-            "SELECT id, negocio_id FROM nomina_liquidaciones WHERE id = %s", (lid,)).fetchone()
+            "SELECT id, negocio_id, comprobantes FROM nomina_liquidaciones WHERE id = %s", (lid,)).fetchone()
         if not liq:
             return jsonify({'ok': False, 'error': 'liquidacion inexistente'}), 404
         _neg, err = _resolver_negocio(conn, liq['negocio_id'])
@@ -1753,7 +1772,389 @@ def api_nomina_valores(lid):
             e['deducciones'] = round(sum(rb.get(k, 0) for k in _DED), 2)
             e['neto'] = round(e['devengado'] - e['deducciones'], 2)
             e['total'] = round(sum(v for k, v in rb.items() if k != 'total_nomina'), 2)
-        return jsonify({'ok': True, 'liquidacion_id': lid, 'empleados': list(emp.values())})
+        _comps = liq['comprobantes'] or []
+        if isinstance(_comps, str):
+            try:
+                _comps = json.loads(_comps)
+            except ValueError:
+                _comps = []
+        return jsonify({'ok': True, 'liquidacion_id': lid, 'empleados': list(emp.values()),
+                        'comprobantes': _comps})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+# ------------------------------------------------- contabilizar (slice10)
+def _doc_nomina_asegurar(conn, neg, tid=None):
+    """(doc, None) doc mov-nomina elegido/predeterminado; crea CAU_NOM si no hay."""
+    if tid:
+        d = _tipo_doc_negocio(conn, neg, tid)
+        if not d:
+            return None, 'documento invalido'
+        if d['tipo_movimiento'] != 'nomina':
+            return None, 'documento no es de nomina'
+        return d, None
+    d = conn.execute(
+        "SELECT id, codigo, nombre, tipo_movimiento FROM tipos_documento_negocio"
+        " WHERE negocio_id = %s AND tipo_movimiento = 'nomina' AND activo = TRUE"
+        " ORDER BY predeterminado DESC, id LIMIT 1", (neg,)).fetchone()
+    if d:
+        return d, None
+    return conn.execute(
+        "INSERT INTO tipos_documento_negocio (negocio_id, codigo, nombre, tipo_movimiento,"
+        " predeterminado, activo) VALUES (%s, 'CAU_NOM', 'Causacion nomina', 'nomina', TRUE, TRUE)"
+        " ON CONFLICT (negocio_id, codigo) DO UPDATE SET activo = TRUE, tipo_movimiento = 'nomina'"
+        " RETURNING id, codigo, nombre, tipo_movimiento", (neg,)).fetchone(), None
+
+
+def _mapeo_sync_param(conn, neg, tipo_doc_id, mmap):
+    """(pid, None) volcado mapeo -> param del doc (reemplazo quirurgico nomina)."""
+    pid = _param_upsert(conn, neg, tipo_doc_id, 'Mapeo nomina - causacion')
+    otro = _param_modulo_conflicto(conn, pid)
+    if otro:
+        return None, "el documento ya usa modulo '%s'" % otro['modulo']
+    _lineas_nomina_limpiar(conn, pid)
+    vids = _vars_nomina(conn)
+    orden = 10
+    for cod, (g, c) in sorted(mmap.items()):
+        if cod not in vids:
+            continue
+        conn.execute(
+            "INSERT INTO parametros_lineas_contables (parametro_id, cuenta_puc_id, tipo_mov, origen, variable_id, orden)"
+            " VALUES (%s, %s, 'D', 'H', %s, %s)", (pid, g, vids[cod], orden))
+        conn.execute(
+            "INSERT INTO parametros_lineas_contables (parametro_id, cuenta_puc_id, tipo_mov, origen, variable_id, orden)"
+            " VALUES (%s, %s, 'C', 'H', %s, %s)", (pid, c, vids[cod], orden + 100))
+        orden += 10
+    return pid, None
+
+
+@bp.route('/api/nomina/liquidaciones/<int:lid>/contabilizar', methods=['POST'])
+def api_nomina_contabilizar(lid):
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    if _asiento_auto is None:
+        return jsonify({'ok': False, 'error': 'motor contable no disponible'}), 500
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        liq = conn.execute(
+            "SELECT id, desde, hasta, negocio_id, comprobantes FROM nomina_liquidaciones WHERE id = %s",
+            (lid,)).fetchone()
+        if not liq:
+            return jsonify({'ok': False, 'error': 'liquidacion inexistente'}), 404
+        neg, err = _resolver_negocio(conn, liq['negocio_id'])
+        if err:
+            return err
+        nb = neg if neg is not None else liq['negocio_id']
+        comps = liq['comprobantes'] or []
+        if isinstance(comps, str):
+            try:
+                comps = json.loads(comps)
+            except ValueError:
+                comps = []
+        if comps:
+            return jsonify({'ok': False, 'error': 'ya contabilizada', 'comprobantes': comps}), 409
+        vrows = conn.execute(
+            "SELECT v.tercero_id, t.nombre, v.rubro, v.valor FROM nomina_liquidacion_valores v"
+            " JOIN terceros t ON t.id = v.tercero_id WHERE v.liquidacion_id = %s", (lid,)).fetchall() or []
+        if not vrows:
+            return jsonify({'ok': False, 'error': 'valoriza primero'}), 400
+        mrows = conn.execute(
+            "SELECT rubro, cuenta_gasto_id, cuenta_cxp_id FROM nomina_mapeo WHERE negocio_id = %s",
+            (nb,)).fetchall() or []
+        mmap = {r['rubro']: (r['cuenta_gasto_id'], r['cuenta_cxp_id']) for r in mrows}
+        falta = sorted({r['rubro'] for r in vrows if r['rubro'] != 'total_nomina'}
+                       - {k for k, (g, c) in mmap.items() if g and c})
+        if falta:
+            return jsonify({'ok': False, 'error': 'mapeo incompleto: %s' % ', '.join(falta)}), 400
+        doc, derr = _doc_nomina_asegurar(conn, nb, data.get('tipo_doc_id'))
+        if derr:
+            return jsonify({'ok': False, 'error': derr}), 400
+        _pid, perr = _mapeo_sync_param(conn, nb, doc['id'], mmap)
+        if perr:
+            conn.rollback()
+            return jsonify({'ok': False, 'error': perr}), 400
+        emp = {}
+        for r in vrows:
+            e = emp.setdefault(r['tercero_id'], {'nombre': r['nombre'], 'vars': {}})
+            if r['rubro'] != 'total_nomina':
+                e['vars'][r['rubro']] = float(r['valor'])
+        comp_ids, dev = [], 0.0
+        _DEV = ('sal_ordinario', 'hextras', 'rec_nocturno', 'dom_festivos', 'aux_transporte')
+        fhasta = liq['hasta'].date() if hasattr(liq['hasta'], 'date') else liq['hasta']
+        for tid, e in emp.items():
+            cid = _asiento_auto(conn, nb, doc['id'], e['vars'],
+                                registrado_por=session.get('usuario_id'),
+                                origen_tipo='nomina', origen_id=lid, tercero_id=tid,
+                                tipo_documento_fisico=doc['codigo'], fecha=fhasta,
+                                descripcion_override='Nomina liq #%d - %s' % (lid, e['nombre']))
+            if not cid:
+                conn.rollback()
+                return jsonify({'ok': False, 'error': 'motor no genero asiento (%s)' % e['nombre']}), 500
+            comp_ids.append(cid)
+            dev += sum(v for k, v in e['vars'].items() if k in _DEV)
+        conn.execute("UPDATE nomina_liquidaciones SET comprobantes = %s WHERE id = %s",
+                     (json.dumps(comp_ids), lid))
+        conn.commit()
+        return jsonify({'ok': True, 'liquidacion_id': lid, 'tipo_doc_id': doc['id'],
+                        'comprobantes': comp_ids, 'empleados': len(emp), 'devengado': round(dev, 2)})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+# ------------------------------------------------- PDFs + prestaciones
+def _liq_acceso(conn, lid):
+    """(liq, negocio_efectivo, err)."""
+    liq = conn.execute(
+        "SELECT id, desde, hasta, negocio_id, comprobantes FROM nomina_liquidaciones WHERE id = %s",
+        (lid,)).fetchone()
+    if not liq:
+        return None, None, (jsonify({'ok': False, 'error': 'liquidacion inexistente'}), 404)
+    neg, err = _resolver_negocio(conn, liq['negocio_id'])
+    if err:
+        return None, None, err
+    return liq, (neg if neg is not None else liq['negocio_id']), None
+
+
+def _datos_desprendible(conn, lid, tid):
+    """(cab, rubros) o None. cab: negocio, periodo, empleado, salario."""
+    liq = conn.execute(
+        "SELECT l.id, l.desde, l.hasta, l.negocio_id, t.nombre AS negocio"
+        " FROM nomina_liquidaciones l JOIN terceros t ON t.id = l.negocio_id WHERE l.id = %s",
+        (lid,)).fetchone()
+    if not liq:
+        return None
+    emp = conn.execute(
+        "SELECT t.nombre, e.salario_base FROM nomina_empleados e"
+        " JOIN terceros t ON t.id = e.tercero_id"
+        " WHERE e.tercero_id = %s AND e.negocio_id = %s", (tid, liq['negocio_id'])).fetchone()
+    if not emp:
+        return None
+    vals = conn.execute(
+        "SELECT rubro, valor FROM nomina_liquidacion_valores"
+        " WHERE liquidacion_id = %s AND tercero_id = %s", (lid, tid)).fetchall() or []
+    if not vals:
+        return None
+    rubros = {r['rubro']: float(r['valor']) for r in vals}
+    dev = sum(rubros.get(k, 0) for k in _DEVENGOS)
+    ded = sum(rubros.get(k, 0) for k in _DEDUC)
+    cab = {'negocio': liq['negocio'], 'desde': liq['desde'], 'hasta': liq['hasta'],
+           'empleado': emp['nombre'], 'tercero_id': tid,
+           'salario': float(emp['salario_base'] or 0),
+           'devengado': round(dev, 2), 'deducciones': round(ded, 2),
+           'neto': round(dev - ded, 2)}
+    return cab, rubros
+
+
+def _pdf_limpio(t):
+    return str(t if t is not None else '').encode('latin-1', 'replace').decode('latin-1')
+
+
+def _pdf_desprendible(cab, rubros):
+    pdf = FPDF(format='letter', unit='mm')
+    pdf.set_auto_page_break(True, 20)
+    pdf.add_page()
+    pdf.set_font('Helvetica', 'B', 14)
+    pdf.cell(0, 8, _pdf_limpio(cab['negocio']), ln=True, align='C')
+    pdf.set_font('Helvetica', '', 11)
+    pdf.cell(0, 6, 'Desprendible de pago', ln=True, align='C')
+    pdf.set_font('Helvetica', '', 9)
+    pdf.cell(0, 5, 'Periodo: %s -> %s' % (cab['desde'], cab['hasta']), ln=True)
+    pdf.cell(0, 5, 'Empleado: %s (T-%s)  Salario: $%s' % (
+        _pdf_limpio(cab['empleado']), cab['tercero_id'],
+        '{:,.0f}'.format(cab['salario'])), ln=True)
+    pdf.ln(3)
+    for titulo, claves in (('DEVENGOS', _DEVENGOS), ('DEDUCCIONES', _DEDUC)):
+        pdf.set_font('Helvetica', 'B', 10)
+        pdf.cell(0, 6, titulo, ln=True)
+        pdf.set_font('Helvetica', '', 9)
+        for k in claves:
+            pdf.cell(120, 5, '  ' + _pdf_limpio(RUBRO_NOMBRES.get(k, k)))
+            pdf.cell(0, 5, '$%s' % '{:,.2f}'.format(rubros.get(k, 0)), ln=True, align='R')
+        pdf.ln(1)
+    pdf.set_font('Helvetica', 'B', 11)
+    pdf.cell(120, 7, 'NETO A PAGAR')
+    pdf.cell(0, 7, '$%s' % '{:,.2f}'.format(cab['neto']), ln=True, align='R')
+    pdf.ln(12)
+    pdf.set_font('Helvetica', '', 9)
+    pdf.cell(90, 5, '__________________________', align='C')
+    pdf.cell(0, 5, '__________________________', ln=True, align='C')
+    pdf.cell(90, 5, 'Firma empleado', align='C')
+    pdf.cell(0, 5, 'Elaboro', ln=True, align='C')
+    return bytes(pdf.output())
+
+
+def _pdf_total(liq, empleados):
+    pdf = FPDF(format='letter', unit='mm')
+    pdf.set_auto_page_break(True, 20)
+    pdf.add_page()
+    pdf.set_font('Helvetica', 'B', 14)
+    pdf.cell(0, 8, _pdf_limpio(liq['negocio']), ln=True, align='C')
+    pdf.set_font('Helvetica', '', 11)
+    pdf.cell(0, 6, 'Nomina total liq #%s (%s -> %s)' % (liq['id'], liq['desde'], liq['hasta']),
+             ln=True, align='C')
+    pdf.ln(3)
+    pdf.set_font('Helvetica', 'B', 9)
+    pdf.cell(80, 6, 'Empleado')
+    pdf.cell(35, 6, 'Devengado', align='R')
+    pdf.cell(35, 6, 'Deducciones', align='R')
+    pdf.cell(0, 6, 'Neto', ln=True, align='R')
+    pdf.set_font('Helvetica', '', 9)
+    td = tm = tn = 0.0
+    for e in empleados:
+        pdf.cell(80, 5, '  ' + _pdf_limpio(e['nombre'])[:45])
+        pdf.cell(35, 5, '$%s' % '{:,.0f}'.format(e['devengado']), align='R')
+        pdf.cell(35, 5, '$%s' % '{:,.0f}'.format(e['deducciones']), align='R')
+        pdf.cell(0, 5, '$%s' % '{:,.0f}'.format(e['neto']), ln=True, align='R')
+        td += e['devengado']
+        tm += e['deducciones']
+        tn += e['neto']
+    pdf.set_font('Helvetica', 'B', 9)
+    pdf.cell(80, 6, 'TOTALES')
+    pdf.cell(35, 6, '$%s' % '{:,.0f}'.format(td), align='R')
+    pdf.cell(35, 6, '$%s' % '{:,.0f}'.format(tm), align='R')
+    pdf.cell(0, 6, '$%s' % '{:,.0f}'.format(tn), ln=True, align='R')
+    pdf.ln(12)
+    pdf.set_font('Helvetica', '', 9)
+    pdf.cell(90, 5, '__________________________', align='C')
+    pdf.cell(0, 5, '__________________________', ln=True, align='C')
+    pdf.cell(90, 5, 'Elaboro', align='C')
+    pdf.cell(0, 5, 'Reviso', ln=True, align='C')
+    return bytes(pdf.output())
+
+
+@bp.route('/nomina/liquidaciones/<int:lid>/pdf/empleado/<int:tid>')
+def pdf_nomina_empleado(lid, tid):
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    if FPDF is None:
+        return jsonify({'ok': False, 'error': 'fpdf no disponible'}), 500
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        liq, _nb, err = _liq_acceso(conn, lid)
+        if err:
+            return err
+        dat = _datos_desprendible(conn, lid, tid)
+        if dat is None:
+            return jsonify({'ok': False, 'error': 'sin valores para el empleado'}), 400
+        cab, rubros = dat
+        resp = Response(_pdf_desprendible(cab, rubros), mimetype='application/pdf')
+        resp.headers['Content-Disposition'] = 'inline; filename=desprendible-%d-%d.pdf' % (lid, tid)
+        return resp
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/nomina/liquidaciones/<int:lid>/pdf/total')
+def pdf_nomina_total(lid):
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    if FPDF is None:
+        return jsonify({'ok': False, 'error': 'fpdf no disponible'}), 500
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        liq, _nb, err = _liq_acceso(conn, lid)
+        if err:
+            return err
+        rows = conn.execute(
+            "SELECT v.tercero_id, t.nombre, v.rubro, v.valor FROM nomina_liquidacion_valores v"
+            " JOIN terceros t ON t.id = v.tercero_id WHERE v.liquidacion_id = %s", (lid,)).fetchall() or []
+        if not rows:
+            return jsonify({'ok': False, 'error': 'liquidacion sin valores'}), 400
+        neg = conn.execute("SELECT nombre FROM terceros WHERE id = %s",
+                           (liq['negocio_id'],)).fetchone()
+        emp = {}
+        for r in rows:
+            e = emp.setdefault(r['tercero_id'], {'nombre': r['nombre'], 'rubros': {}})
+            e['rubros'][r['rubro']] = float(r['valor'])
+        out = []
+        for e in emp.values():
+            dv = sum(e['rubros'].get(k, 0) for k in _DEVENGOS)
+            dd = sum(e['rubros'].get(k, 0) for k in _DEDUC)
+            out.append({'nombre': e['nombre'], 'devengado': round(dv, 2),
+                        'deducciones': round(dd, 2), 'neto': round(dv - dd, 2)})
+        out.sort(key=lambda x: x['nombre'])
+        cab = {'id': lid, 'negocio': neg['nombre'] if neg else '', 'desde': liq['desde'],
+               'hasta': liq['hasta']}
+        resp = Response(_pdf_total(cab, out), mimetype='application/pdf')
+        resp.headers['Content-Disposition'] = 'inline; filename=nomina-total-%d.pdf' % lid
+        return resp
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/nomina/prestaciones')
+def pagina_prestaciones():
+    if 'usuario_id' not in session and 'rol' not in session:
+        return redirect(url_for('auth.entrar'))
+    return render_template('nomina_prestaciones.html')
+
+
+@bp.route('/api/nomina/prestaciones', methods=['GET'])
+def api_nomina_prestaciones():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    desde, hasta = request.args.get('desde'), request.args.get('hasta')
+    if not desde or not hasta:
+        return jsonify({'ok': False, 'error': 'desde/hasta requeridos'}), 400
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
+        if neg is None:
+            return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
+        rows = conn.execute(
+            "SELECT v.tercero_id, t.nombre, v.rubro, SUM(v.valor) AS total"
+            " FROM nomina_liquidacion_valores v"
+            " JOIN nomina_liquidaciones l ON l.id = v.liquidacion_id"
+            " JOIN terceros t ON t.id = v.tercero_id"
+            " WHERE l.negocio_id = %s AND l.desde >= %s AND l.hasta <= %s"
+            " AND v.rubro IN ('pres_cesantias', 'pres_intereses', 'pres_prima', 'pres_vacaciones')"
+            " GROUP BY v.tercero_id, t.nombre, v.rubro ORDER BY t.nombre",
+            (neg, desde, hasta)).fetchall() or []
+        emp, tot = {}, {k: 0.0 for k in _PREST}
+        for r in rows:
+            e = emp.setdefault(r['tercero_id'], {'tercero_id': r['tercero_id'],
+                                                 'nombre': r['nombre'],
+                                                 'rubros': {k: 0.0 for k in _PREST},
+                                                 'total': 0.0})
+            e['rubros'][r['rubro']] = float(r['total'])
+        for e in emp.values():
+            e['total'] = round(sum(e['rubros'].values()), 2)
+            for k in _PREST:
+                tot[k] += e['rubros'][k]
+        return jsonify({'ok': True, 'empleados': list(emp.values()),
+                        'totales': {k: round(v, 2) for k, v in tot.items()}})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500

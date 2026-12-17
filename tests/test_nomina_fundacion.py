@@ -38,7 +38,7 @@ for tab in ('festivos', 'nomina_parametros', 'nomina_empleados',
     check('ddl: %s' % tab, 'CREATE TABLE IF NOT EXISTS %s' % tab in SRC)
 
 # 2) Seed parametros (15 claves)
-check('seed: 21 claves', len(N.PARAMS_SEED) == 21)
+check('seed: 30 claves', len(N.PARAMS_SEED) == 30)
 for k in ('salario_minimo', 'auxilio_transporte', 'cesantias_pct', 'prima_pct',
           'vacaciones_pct', 'salud_empleador_pct', 'salud_empleado_pct',
           'pension_empleador_pct', 'pension_empleado_pct'):
@@ -145,7 +145,7 @@ finally:
 
 # 10) Template
 check('tpl: marcador v1', 'nomina-params-v1' in TPL)
-check('tpl: 21 data-clave', TPL.count('data-clave=') == 21)
+check('tpl: 30 data-clave', TPL.count('data-clave=') == 30)
 check('tpl: festivos colapsable', '<details' in TPL and 'fest-lista' in TPL)
 check('tpl: endpoints', '/api/nomina/parametros' in TPL and '/api/parametros/festivos' in TPL)
 

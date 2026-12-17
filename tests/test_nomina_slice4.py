@@ -109,7 +109,7 @@ check('params: semana+42', 'semana_empieza_dia' in TP
       and 'horas_semana_ordinarias' in TP)
 check('emp: semana select', 'semana_empieza_dia' in TE)
 check('liq: auxilio', '/api/nomina/auxilio' in TL)
-check('seed: 21 claves', len(N.PARAMS_SEED) == 21)
+check('seed: 30 claves', len(N.PARAMS_SEED) == 30)
 
 print('---')
 print('TOTAL %d FAILS %d' % (total[0], len(fails)))

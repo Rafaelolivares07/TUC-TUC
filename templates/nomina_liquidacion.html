@@ -75,6 +75,7 @@ details.blk summary{cursor:pointer;padding:8px 12px;font-weight:700;font-size:13
 <div id="toasts"></div>
 <script>
 const TIPOS={{tipos_hora|tojson}};
+const NEG={{ negocio_activo.id if negocio_activo else 'null' }};
 let RANGO={desde:'',hasta:''};
 function toast(msg,cls){const t=document.createElement('div');t.className='toast '+(cls||'');t.textContent=msg;document.getElementById('toasts').appendChild(t);setTimeout(()=>t.remove(),3200);}
 async function api(url,opt){const r=await fetch(url,opt);const d=await r.json().catch(()=>({ok:false,error:'respuesta no JSON'}));if(!r.ok||!d.ok)throw new Error(d.error||('HTTP '+r.status));return d;}
@@ -199,7 +200,7 @@ async function cargarHistorial(){
   try{
     const d=await api('/api/nomina/liquidaciones');
     document.getElementById('liq-hist').innerHTML=d.liquidaciones.length?d.liquidaciones.map(l=>
-      '<div class="hist"><span class="font-black mono">#'+l.id+'</span><span class="flex-1">'+fh(l.desde)+' → '+fh(l.hasta)+'</span><span class="mono">'+l.lineas+' líneas · '+l.horas+' h</span><button onclick="valorizar('+l.id+')" class="text-xs bg-blue-700 text-white px-2 py-1 rounded-lg">Valorizar</button><button onclick="verValores('+l.id+')" class="text-xs bg-slate-600 text-white px-2 py-1 rounded-lg">Ver</button></div><div id="val-'+l.id+'"></div>').join('')
+      '<div class="hist"><span class="font-black mono">#'+l.id+(l.contabilizada?' ✓':'')+'</span><span class="flex-1">'+fh(l.desde)+' → '+fh(l.hasta)+'</span><span class="mono">'+l.lineas+' líneas · '+l.horas+' h</span><button onclick="valorizar('+l.id+')" class="text-xs bg-blue-700 text-white px-2 py-1 rounded-lg">Valorizar</button><button onclick="verValores('+l.id+')" class="text-xs bg-slate-600 text-white px-2 py-1 rounded-lg">Ver</button></div><div id="val-'+l.id+'"></div>').join('')
       :'<p class="text-gray-500 text-sm">Sin liquidaciones todavía.</p>';
   }catch(e){}
 }
@@ -212,9 +213,31 @@ async function verValores(lid){
     const d=await api('/api/nomina/liquidaciones/'+lid+'/valores');
     const c=document.getElementById('val-'+lid);
     if(!d.empleados.length){c.innerHTML='<p class="text-gray-500 text-sm">Sin valores: usa Valorizar.</p>';return;}
-    c.innerHTML=d.empleados.map(e=>'<div class="card mt-2"><b>'+e.nombre+'</b><span class="mono float-right">neto $'+fmt(e.neto)+'</span>'+
+    let est='';
+    if((d.comprobantes||[]).length){est='<p class="text-sm text-emerald-700 font-bold">Contabilizada: comps '+d.comprobantes.join(', ')+'</p>';}
+    else{est='<div class="flex gap-2 items-center mt-2"><select id="tdoc-'+lid+'" class="inp"></select><button onclick="contabilizar('+lid+')" class="text-xs bg-emerald-700 text-white px-3 py-2 rounded-lg">Contabilizar</button></div>';}
+    est+='<div class="mt-1"><a class="text-xs bg-slate-700 text-white px-2 py-1 rounded-lg" target="_blank" href="/nomina/liquidaciones/'+lid+'/pdf/total">PDF total</a></div>';
+    c.innerHTML=est+d.empleados.map(e=>'<div class="card mt-2"><b>'+e.nombre+'</b><span class="mono float-right">neto $'+fmt(e.neto)+'</span><a class="text-xs bg-slate-700 text-white px-2 py-1 rounded-lg ml-2" target="_blank" href="/nomina/liquidaciones/'+lid+'/pdf/empleado/'+e.tercero_id+'">PDF</a>'+
       '<div class="text-sm text-gray-600">dev $'+fmt(e.devengado)+' \u2212 ded $'+fmt(e.deducciones)+' \u00b7 costo $'+fmt(e.total)+'</div>'+
       Object.keys(e.rubros).filter(k=>k!=='total_nomina').map(k=>'<div class="text-sm text-gray-600">'+k+': <span class="mono">$'+fmt(e.rubros[k])+'</span></div>').join('')+'</div>').join('');
+    if(!(d.comprobantes||[]).length)cargarDocsNomina(lid);
+  }catch(e){toast('Error: '+e.message,'err');}
+}
+async function cargarDocsNomina(lid){
+  try{
+    const d=await api('/api/contabilidad/'+NEG+'/tipos-doc');
+    const docs=(d.tipos||[]).filter(t=>t.activo&&t.tipo_movimiento==='nomina');
+    const s=document.getElementById('tdoc-'+lid);if(!s)return;
+    s.innerHTML=docs.length?docs.map(t=>'<option value="'+t.id+'">'+t.nombre+' ('+t.codigo+')</option>').join(''):'<option value="">Se creará CAU_NOM</option>';
+    const pref=docs.find(t=>t.predeterminado);if(pref)s.value=pref.id;
+  }catch(e){}
+}
+async function contabilizar(lid){
+  try{
+    const s=document.getElementById('tdoc-'+lid);
+    const body={};if(s&&s.value)body.tipo_doc_id=+s.value;
+    const d=await api('/api/nomina/liquidaciones/'+lid+'/contabilizar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    toast('Contabilizada: '+d.comprobantes.length+' asientos','ok');verValores(lid);
   }catch(e){toast('Error: '+e.message,'err');}
 }
 function cambiarNegocio(id){fetch('/api/session/switch-negocio/'+id,{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok)location.reload();else toast('No se pudo cambiar','err');});}

@@ -104,7 +104,8 @@ class _Conn:
         self.sqls.append(sql)
         if 'FROM nomina_liquidaciones WHERE id' in sql:
             return _Cur({'id': 9, 'desde': datetime(2026, 12, 1, 0, 0),
-                         'hasta': datetime(2026, 12, 15, 23, 59), 'negocio_id': 5})
+                         'hasta': datetime(2026, 12, 15, 23, 59), 'negocio_id': 5,
+                         'comprobantes': []})
         if 'SELECT DISTINCT tercero_id FROM nomina_liquidacion_horas' in sql:
             return _Cur(None, [{'tercero_id': 21}, {'tercero_id': 22}])
         if 'FROM nomina_empleados' in sql:

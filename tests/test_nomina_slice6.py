@@ -40,6 +40,7 @@ check('ddl: upsert par', 'ON CONFLICT (negocio_id, tercero_id)' in SRC)
 # 2) resolver en endpoints
 check('resolver x13+', SRC.count('_resolver_negocio(conn') >= 13)
 check('resolver: import lazy', 'from .core import _tercero_de_sesion' in SRC)
+check('resolver: lee active_negocio_id', "session.get('active_negocio_id')" in SRC)
 
 app = Flask(__name__)
 app.register_blueprint(N.bp)
@@ -117,8 +118,8 @@ check('ajeno -> 403', neg is None and err[1] == 403)
 for tpl in ('nomina_parametros.html', 'nomina_empleados.html',
             'nomina_liquidacion.html'):
     T = io.open(os.path.join(BASE, 'templates', tpl), encoding='utf-8').read()
-    check('%s: badge+switch' % tpl[:12], 'negocio_activo' in T
-          and 'session_negocios' in T and 'switch-negocio' in T
+    check('%s: badge+switch' % tpl[:12], 'Negocio seleccionado' in T
+          and 'session_negocios' in T and 'cambiarNegocio' in T
           and 'cambiarNegocio' in T)
 
 print('---')

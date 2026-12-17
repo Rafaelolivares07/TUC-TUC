@@ -141,9 +141,9 @@ def _asegurar_nomina(conn):
         conn.execute("ALTER TABLE %s ADD COLUMN IF NOT EXISTS negocio_id INTEGER" % _tb)
     conn.execute("ALTER TABLE nomina_empleados DROP CONSTRAINT IF EXISTS"
                  " nomina_empleados_tercero_id_key")
-    conn.execute("ALTER TABLE nomina_empleados ADD CONSTRAINT"
-                 " nomina_empleados_negocio_tercero_key UNIQUE NULLS NOT DISTINCT"
-                 " (negocio_id, tercero_id)")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS"
+                 " nomina_empleados_negocio_tercero_key ON nomina_empleados"
+                 " (negocio_id, tercero_id) WHERE negocio_id IS NOT NULL")
     conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
                  " semana_empieza_dia TEXT")
     # 2026-12-17: seed slice1 iba redondeado (1751000/249000); corrige

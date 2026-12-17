@@ -31,8 +31,9 @@ SRC = io.open(os.path.join(BASE, 'app/blueprints/nomina.py'), encoding='utf-8').
 
 # 1) DDL negocio
 check('ddl: 4 negocio_id', SRC.count('negocio_id INTEGER') >= 4)
-check('ddl: unique par', 'UNIQUE NULLS NOT DISTINCT' in SRC
-      and '(negocio_id, tercero_id)' in SRC)
+check('ddl: unique par', 'CREATE UNIQUE INDEX IF NOT EXISTS' in SRC
+      and 'nomina_empleados_negocio_tercero_key' in SRC
+      and 'WHERE negocio_id IS NOT NULL' in SRC)
 check('ddl: drop viejo unique', 'nomina_empleados_tercero_id_key' in SRC)
 check('ddl: upsert par', 'ON CONFLICT (negocio_id, tercero_id)' in SRC)
 

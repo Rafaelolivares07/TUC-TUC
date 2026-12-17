@@ -83,6 +83,22 @@ _DDL = [
         cantidad NUMERIC(8,2) NOT NULL DEFAULT 0,
         created_at TIMESTAMPTZ DEFAULT NOW()
     )""",
+    """CREATE TABLE IF NOT EXISTS nomina_liquidaciones (
+        id SERIAL PRIMARY KEY,
+        desde TIMESTAMPTZ NOT NULL,
+        hasta TIMESTAMPTZ NOT NULL,
+        liquidador_usuario_id INTEGER,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    )""",
+    """CREATE TABLE IF NOT EXISTS nomina_liquidacion_horas (
+        id SERIAL PRIMARY KEY,
+        liquidacion_id INTEGER NOT NULL REFERENCES nomina_liquidaciones(id) ON DELETE CASCADE,
+        tercero_id INTEGER NOT NULL REFERENCES terceros(id),
+        tipologia TEXT NOT NULL,
+        cantidad NUMERIC(8,2) NOT NULL DEFAULT 0,
+        fecha_hora TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    )""",
 ]
 
 
@@ -341,9 +357,17 @@ def api_nomina_asistencia_listar():
     try:
         _asegurar_nomina(conn)
         tid = request.args.get('tercero_id')
-        cond, vals = '', []
+        conds, vals = [], []
         if tid:
-            cond, vals = 'WHERE tercero_id = %s', [int(tid)]
+            conds.append('tercero_id = %s')
+            vals.append(int(tid))
+        if request.args.get('desde'):
+            conds.append('entrada >= %s')
+            vals.append(request.args.get('desde'))
+        if request.args.get('hasta'):
+            conds.append('entrada <= %s')
+            vals.append(request.args.get('hasta'))
+        cond = ('WHERE ' + ' AND '.join(conds)) if conds else ''
         rows = conn.execute(
             "SELECT id, tercero_id, entrada, salida FROM nomina_asistencia "
             + cond + " ORDER BY entrada DESC NULLS LAST, id DESC LIMIT 500",
@@ -404,9 +428,17 @@ def api_nomina_horas_listar():
     try:
         _asegurar_nomina(conn)
         tid = request.args.get('tercero_id')
-        cond, vals = '', []
+        conds, vals = [], []
         if tid:
-            cond, vals = 'WHERE tercero_id = %s', [int(tid)]
+            conds.append('tercero_id = %s')
+            vals.append(int(tid))
+        if request.args.get('desde'):
+            conds.append('fecha_hora >= %s')
+            vals.append(request.args.get('desde'))
+        if request.args.get('hasta'):
+            conds.append('fecha_hora <= %s')
+            vals.append(request.args.get('hasta'))
+        cond = ('WHERE ' + ' AND '.join(conds)) if conds else ''
         rows = conn.execute(
             "SELECT id, tercero_id, fecha_hora, tipologia, cantidad"
             " FROM nomina_horas " + cond + " ORDER BY fecha_hora DESC, id DESC LIMIT 500",
@@ -484,10 +516,17 @@ def api_nomina_horas_totales():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        cond, vals = 'tercero_id = %s', [tid]
+        if request.args.get('desde'):
+            cond += ' AND fecha_hora >= %s'
+            vals.append(request.args.get('desde'))
+        if request.args.get('hasta'):
+            cond += ' AND fecha_hora <= %s'
+            vals.append(request.args.get('hasta'))
         rows = conn.execute(
             "SELECT tipologia, SUM(cantidad) AS horas FROM nomina_horas"
-            " WHERE tercero_id = %s GROUP BY tipologia ORDER BY tipologia",
-            (tid,)).fetchall() or []
+            " WHERE " + cond + " GROUP BY tipologia ORDER BY tipologia",
+            tuple(vals)).fetchall() or []
         return jsonify({'ok': True, 'tercero_id': tid, 'totales': [
             {'tipologia': r['tipologia'],
              'tipologia_texto': TIPOS_HORA.get(r['tipologia'], r['tipologia']),
@@ -505,3 +544,205 @@ def pagina_parametros():
     if 'usuario_id' not in session and 'rol' not in session:
         return redirect(url_for('auth.entrar'))
     return render_template('nomina_parametros.html', tipos_hora=TIPOS_HORA)
+
+
+@bp.route('/nomina/empleados')
+def pagina_empleados():
+    if 'usuario_id' not in session and 'rol' not in session:
+        return redirect(url_for('auth.entrar'))
+    return render_template('nomina_empleados.html')
+
+
+@bp.route('/nomina/liquidacion')
+def pagina_liquidacion():
+    if 'usuario_id' not in session and 'rol' not in session:
+        return redirect(url_for('auth.entrar'))
+    return render_template('nomina_liquidacion.html', tipos_hora=TIPOS_HORA)
+
+
+# --------------------------------------------- resumen + edicion asistencia
+@bp.route('/api/nomina/asistencia/resumen', methods=['GET'])
+def api_nomina_asistencia_resumen():
+    """Por tercero: registros E/S y horas marcadas en el rango."""
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    desde = request.args.get('desde')
+    hasta = request.args.get('hasta')
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        cond, vals = 'WHERE 1=1', []
+        if desde:
+            cond += ' AND a.entrada >= %s'
+            vals.append(desde)
+        if hasta:
+            cond += ' AND a.entrada <= %s'
+            vals.append(hasta)
+        rows = conn.execute(
+            "SELECT a.tercero_id, t.nombre, COUNT(*) AS registros,"
+            " COALESCE(SUM(EXTRACT(EPOCH FROM (a.salida - a.entrada)) / 3600.0)"
+            " FILTER (WHERE a.salida IS NOT NULL), 0) AS horas"
+            " FROM nomina_asistencia a JOIN terceros t ON t.id = a.tercero_id "
+            + cond + " GROUP BY a.tercero_id, t.nombre ORDER BY t.nombre",
+            tuple(vals)).fetchall() or []
+        return jsonify({'ok': True, 'resumen': [
+            {'tercero_id': r['tercero_id'], 'nombre': r['nombre'],
+             'registros': int(r['registros']),
+             'horas': round(float(r['horas'] or 0), 2)} for r in rows]})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/asistencia/<int:rid>', methods=['PUT'])
+def api_nomina_asistencia_editar(rid):
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    if 'entrada' not in data and 'salida' not in data:
+        return jsonify({'ok': False, 'error': 'nada que actualizar'}), 400
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        sets, vals = [], []
+        if 'entrada' in data:
+            sets.append('entrada = %s')
+            vals.append(data.get('entrada'))
+        if 'salida' in data:
+            sets.append('salida = %s')
+            vals.append(data.get('salida'))
+        vals.append(rid)
+        row = conn.execute(
+            "UPDATE nomina_asistencia SET " + ', '.join(sets) + " WHERE id = %s"
+            " RETURNING id, tercero_id, entrada, salida", tuple(vals)).fetchone()
+        if not row:
+            conn.rollback()
+            return jsonify({'ok': False, 'error': 'registro inexistente'}), 404
+        conn.commit()
+        return jsonify({'ok': True, 'registro': {
+            'id': row['id'], 'tercero_id': row['tercero_id'],
+            'entrada': row['entrada'].isoformat() if row['entrada'] else None,
+            'salida': row['salida'].isoformat() if row['salida'] else None}})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+# ------------------------------------------------------------- liquidacion
+@bp.route('/api/nomina/liquidaciones/ultimo-corte', methods=['GET'])
+def api_nomina_ultimo_corte():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        row = conn.execute(
+            "SELECT MAX(hasta) AS hasta FROM nomina_liquidaciones").fetchone()
+        return jsonify({'ok': True,
+                        'hasta': row['hasta'].isoformat() if row and row['hasta'] else None})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/liquidaciones', methods=['GET'])
+def api_nomina_liquidaciones_listar():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        rows = conn.execute(
+            "SELECT l.id, l.desde, l.hasta, l.liquidador_usuario_id,"
+            " COUNT(h.id) AS lineas, COALESCE(SUM(h.cantidad), 0) AS horas"
+            " FROM nomina_liquidaciones l"
+            " LEFT JOIN nomina_liquidacion_horas h ON h.liquidacion_id = l.id"
+            " GROUP BY l.id ORDER BY l.id DESC LIMIT 100").fetchall() or []
+        return jsonify({'ok': True, 'liquidaciones': [
+            {'id': r['id'], 'desde': r['desde'].isoformat(),
+             'hasta': r['hasta'].isoformat(),
+             'liquidador_usuario_id': r['liquidador_usuario_id'],
+             'lineas': int(r['lineas']), 'horas': float(r['horas'] or 0)}
+            for r in rows]})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/liquidaciones', methods=['POST'])
+def api_nomina_liquidaciones_crear():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    if not data.get('desde') or not data.get('hasta'):
+        return jsonify({'ok': False, 'error': 'desde/hasta requeridos'}), 400
+    lineas = data.get('lineas') or []
+    if not isinstance(lineas, list) or not lineas:
+        return jsonify({'ok': False, 'error': 'lineas requeridas'}), 400
+    for i, ln in enumerate(lineas):
+        if (ln.get('tipologia') or '').strip().upper() not in TIPOS_HORA:
+            return jsonify({'ok': False,
+                            'error': 'linea %d: tipologia invalida' % (i + 1)}), 400
+        if _num(ln.get('cantidad')) <= 0:
+            return jsonify({'ok': False,
+                            'error': 'linea %d: cantidad > 0' % (i + 1)}), 400
+        if not ln.get('fecha_hora') or not ln.get('tercero_id'):
+            return jsonify({'ok': False,
+                            'error': 'linea %d: tercero/fecha requeridos' % (i + 1)}), 400
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        for i, ln in enumerate(lineas):
+            if not _tercero_existe(conn, ln.get('tercero_id')):
+                return jsonify({'ok': False,
+                                'error': 'linea %d: tercero inexistente' % (i + 1)}), 400
+        liq = conn.execute(
+            "INSERT INTO nomina_liquidaciones (desde, hasta, liquidador_usuario_id)"
+            " VALUES (%s, %s, %s) RETURNING id, desde, hasta",
+            (data.get('desde'), data.get('hasta'),
+             session.get('usuario_id'))).fetchone()
+        for ln in lineas:
+            conn.execute(
+                "INSERT INTO nomina_liquidacion_horas"
+                " (liquidacion_id, tercero_id, tipologia, cantidad, fecha_hora)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (liq['id'], int(ln.get('tercero_id')),
+                 (ln.get('tipologia') or '').strip().upper(),
+                 _num(ln.get('cantidad')), ln.get('fecha_hora')))
+        conn.commit()
+        return jsonify({'ok': True, 'liquidacion': {
+            'id': liq['id'], 'desde': liq['desde'].isoformat(),
+            'hasta': liq['hasta'].isoformat(), 'lineas': len(lineas)}})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nómina — Liquidación</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
+.mono{font-family:'JetBrains Mono',monospace}
+.card{background:#fff;border-radius:14px;box-shadow:0 1px 4px rgba(0,0,0,.08);padding:18px}
+.lbl{font-size:12px;font-weight:700;color:#374151;text-transform:uppercase;margin-bottom:4px;display:block}
+.inp{width:100%;border:1px solid #d1d5db;border-radius:8px;padding:8px 10px;font-size:15px}
+.inp:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+select.inp{width:auto}
+#toasts{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{background:#111827;color:#fff;padding:10px 18px;border-radius:10px;font-size:14px}
+.toast.ok{background:#047857}.toast.err{background:#b91c1c}
+.terc{border:1px solid #e5e7eb;border-radius:10px;padding:12px;background:#f9fafb}
+.trow{display:flex;gap:8px;align-items:center;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:6px 10px;font-size:13px}
+.chip{display:inline-block;background:#dbeafe;color:#1e40af;font-weight:700;font-size:12px;border-radius:999px;padding:2px 10px;margin:2px}
+details.blk{border:1px solid #e5e7eb;border-radius:8px;background:#fff}
+details.blk summary{cursor:pointer;padding:8px 12px;font-weight:700;font-size:13px;color:#374151}
+.hist{display:flex;gap:10px;align-items:center;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px;font-size:13px}
+</style>
+</head>
+<body>
+<header class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between sticky top-0 z-50">
+<div class="flex items-center gap-3">
+<span class="font-black text-lg">TT</span>
+<span class="text-sm text-slate-300">Nómina — Liquidación</span>
+<span class="text-xs bg-emerald-600 px-2 py-0.5 rounded">desk</span>
+</div>
+<a href="/portal" class="text-sm bg-slate-700 px-3 py-1.5 rounded-lg hover:bg-slate-600">Inicio</a>
+</header>
+
+<main class="max-w-3xl mx-auto p-4 flex flex-col gap-4" data-marker="nomina-liq-v1">
+<h1 class="text-2xl font-black text-gray-900">Nómina — Liquidación</h1>
+<p class="text-sm text-gray-500 -mt-2">Rango, resumen de marcadas, digita o confirma, y queda en la tabla final.</p>
+
+<section class="card">
+<h2 class="font-extrabold text-gray-800 mb-3">📆 Rango a liquidar</h2>
+<div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+<div><label class="lbl">Desde (vacío = último corte)</label><input type="datetime-local" id="liq-desde" class="inp"></div>
+<div><label class="lbl">Hasta</label><input type="datetime-local" id="liq-hasta" class="inp"></div>
+<div><button onclick="cargarResumen()" class="w-full bg-blue-600 text-white font-extrabold py-2 rounded-xl hover:bg-blue-700">Cargar resumen</button></div>
+</div>
+</section>
+
+<section class="card">
+<h2 class="font-extrabold text-gray-800 mb-3">👥 Resumen por tercero</h2>
+<div id="liq-resumen" class="flex flex-col gap-3"><p class="text-gray-500 text-sm">Elige rango y carga.</p></div>
+</section>
+
+<section class="card">
+<h2 class="font-extrabold text-gray-800 mb-3">✅ Confirmar liquidación</h2>
+<p class="text-sm text-gray-500 mb-2">Guarda las horas digitadas del rango en la tabla final, con tu usuario como liquidador.</p>
+<button onclick="confirmarLiquidacion()" class="bg-emerald-600 text-white font-extrabold py-2.5 px-6 rounded-xl hover:bg-emerald-700">Confirmar este rango</button>
+</section>
+
+<section class="card">
+<h2 class="font-extrabold text-gray-800 mb-3">📜 Historial</h2>
+<div id="liq-hist" class="flex flex-col gap-2"></div>
+</section>
+</main>
+
+<div id="toasts"></div>
+<script>
+const TIPOS={{tipos_hora|tojson}};
+let RANGO={desde:'',hasta:''};
+function toast(msg,cls){const t=document.createElement('div');t.className='toast '+(cls||'');t.textContent=msg;document.getElementById('toasts').appendChild(t);setTimeout(()=>t.remove(),3200);}
+async function api(url,opt){const r=await fetch(url,opt);const d=await r.json().catch(()=>({ok:false,error:'respuesta no JSON'}));if(!r.ok||!d.ok)throw new Error(d.error||('HTTP '+r.status));return d;}
+const fh=v=>v?new Date(v).toLocaleString('es-CO',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
+const fdt=v=>{if(!v)return '';const d=new Date(v);const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes());};
+async function initRango(){
+  try{
+    const d=await api('/api/nomina/liquidaciones/ultimo-corte');
+    if(d.hasta)document.getElementById('liq-desde').value=fdt(d.hasta);
+    const n=new Date();const p=x=>String(x).padStart(2,'0');
+    document.getElementById('liq-hasta').value=n.getFullYear()+'-'+p(n.getMonth()+1)+'-'+p(n.getDate())+'T'+p(n.getHours())+':'+p(n.getMinutes());
+  }catch(e){}
+  cargarHistorial();
+}
+async function cargarResumen(){
+  RANGO={desde:document.getElementById('liq-desde').value,hasta:document.getElementById('liq-hasta').value};
+  const q=new URLSearchParams(RANGO).toString();
+  const c=document.getElementById('liq-resumen');
+  try{
+    const d=await api('/api/nomina/asistencia/resumen?'+q);
+    if(!d.resumen.length){c.innerHTML='<p class="text-gray-500 text-sm">Sin marcas en el rango. Abajo puedes digitar horas a mano.</p>';}
+    else c.innerHTML=d.resumen.map(t=>tercBloque(t)).join('');
+    c.querySelectorAll('[data-terc]').forEach(b=>{cargarDetalleTercero(+b.dataset.terc);});
+  }catch(e){toast('Error: '+e.message,'err');}
+}
+function tercBloque(t){
+  return '<div class="terc" data-terc="'+t.tercero_id+'">'
+  +'<div class="font-extrabold text-gray-800">'+t.nombre+' <span class="text-xs font-normal text-gray-500">'+t.registros+' marcas · '+t.horas+' h</span></div>'
+  +'<div class="mt-2" id="tot-'+t.tercero_id+'"></div>'
+  +'<details class="blk mt-2"><summary>Marcadas (ver/editar)</summary><div class="p-2 flex flex-col gap-2" id="es-'+t.tercero_id+'"></div></details>'
+  +'<details class="blk mt-2" open><summary>Horas digitadas + agregar</summary><div class="p-2 flex flex-col gap-2" id="hd-'+t.tercero_id+'"></div>'
+  +'<div class="p-2 grid grid-cols-2 md:grid-cols-4 gap-2 items-end"><div><label class="lbl">Tipología</label><select class="inp" id="nt-'+t.tercero_id+'">'
+  +Object.keys(TIPOS).map(k=>'<option value="'+k+'">'+TIPOS[k]+'</option>').join('')+'</select></div>'
+  +'<div><label class="lbl">Cantidad</label><input type="number" step="0.5" min="0.5" class="inp" id="nc-'+t.tercero_id+'"></div>'
+  +'<div><label class="lbl">Fecha/hora</label><input type="datetime-local" class="inp" id="nf-'+t.tercero_id+'"></div>'
+  +'<div><button onclick="agregarHora('+t.tercero_id+')" class="w-full bg-green-600 text-white font-bold py-2 rounded-lg">+ Hora</button></div></div></details>'
+  +'</div>';
+}
+async function cargarDetalleTercero(tid){
+  const q=new URLSearchParams(Object.assign({tercero_id:tid},RANGO)).toString();
+  try{
+    const a=await api('/api/nomina/asistencia?'+q);
+    document.getElementById('es-'+tid).innerHTML=a.registros.length?a.registros.map(r=>
+      '<div class="trow"><input type="datetime-local" class="inp" style="font-size:12px" value="'+fdt(r.entrada)+'" id="e-in-'+r.id+'">'
+      +'<input type="datetime-local" class="inp" style="font-size:12px" value="'+fdt(r.salida)+'" id="e-out-'+r.id+'">'
+      +'<button onclick="guardarMarca('+r.id+')" class="text-blue-600 font-bold px-2">✓</button></div>').join('')
+      :'<p class="text-gray-500 text-xs">Sin marcas.</p>';
+    const h=await api('/api/nomina/horas?'+q);
+    document.getElementById('hd-'+tid).innerHTML=h.horas.length?h.horas.map(x=>
+      '<div class="trow"><span class="font-bold">'+x.tipologia_texto+'</span><span class="mono">'+x.cantidad+' h</span><span class="text-gray-500 text-xs flex-1">'+fh(x.fecha_hora)+'</span></div>').join('')
+      :'<p class="text-gray-500 text-xs">Sin horas digitadas.</p>';
+    const t=await api('/api/nomina/horas/totales?'+q);
+    document.getElementById('tot-'+tid).innerHTML=t.totales.length?('Totales: '+t.totales.map(x=>'<span class="chip">'+x.tipologia_texto+': '+x.horas+' h</span>').join('')):'<span class="text-gray-500 text-xs">Sin totales.</span>';
+  }catch(e){toast('Error tercero '+tid+': '+e.message,'err');}
+}
+async function guardarMarca(rid){
+  const body={entrada:document.getElementById('e-in-'+rid).value||null,salida:document.getElementById('e-out-'+rid).value||null};
+  try{await api('/api/nomina/asistencia/'+rid,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});toast('Marca guardada','ok');cargarResumen();}
+  catch(e){toast('Error: '+e.message,'err');}
+}
+async function agregarHora(tid){
+  const body={tercero_id:tid,tipologia:document.getElementById('nt-'+tid).value,cantidad:+document.getElementById('nc-'+tid).value,fecha_hora:document.getElementById('nf-'+tid).value};
+  if(!body.cantidad||!body.fecha_hora){toast('Cantidad y fecha requeridas','err');return;}
+  try{await api('/api/nomina/horas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    document.getElementById('nc-'+tid).value='';document.getElementById('nf-'+tid).value='';
+    cargarDetalleTercero(tid);toast('Hora agregada','ok');
+  }catch(e){toast('Error: '+e.message,'err');}
+}
+async function confirmarLiquidacion(){
+  if(!RANGO.desde||!RANGO.hasta){toast('Carga un rango primero','err');return;}
+  if(!confirm('¿Confirmar liquidación '+RANGO.desde+' → '+RANGO.hasta+'?'))return;
+  try{
+    const all=[];
+    for(const b of document.querySelectorAll('[data-terc]')){
+      const tid=+b.dataset.terc;
+      const h=await api('/api/nomina/horas?'+new URLSearchParams({tercero_id:tid,desde:RANGO.desde,hasta:RANGO.hasta}));
+      h.horas.forEach(x=>all.push({tercero_id:tid,tipologia:x.tipologia,cantidad:x.cantidad,fecha_hora:x.fecha_hora}));
+    }
+    if(!all.length){toast('No hay horas digitadas en el rango','err');return;}
+    const d=await api('/api/nomina/liquidaciones',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({desde:RANGO.desde,hasta:RANGO.hasta,lineas:all})});
+    toast('Liquidación #'+d.liquidacion.id+' guardada ('+d.liquidacion.lineas+' líneas)','ok');
+    cargarHistorial();cargarResumen();
+  }catch(e){toast('Error: '+e.message,'err');}
+}
+async function cargarHistorial(){
+  try{
+    const d=await api('/api/nomina/liquidaciones');
+    document.getElementById('liq-hist').innerHTML=d.liquidaciones.length?d.liquidaciones.map(l=>
+      '<div class="hist"><span class="font-black mono">#'+l.id+'</span><span class="flex-1">'+fh(l.desde)+' → '+fh(l.hasta)+'</span><span class="mono">'+l.lineas+' líneas · '+l.horas+' h</span></div>').join('')
+      :'<p class="text-gray-500 text-sm">Sin liquidaciones todavía.</p>';
+  }catch(e){}
+}
+initRango();
+</script>
+</body>
+</html>

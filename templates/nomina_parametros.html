@@ -35,6 +35,11 @@ details.fest summary{cursor:pointer;font-weight:800;color:#1f2937}
 <main class="max-w-3xl mx-auto p-4 flex flex-col gap-4" data-marker="nomina-params-v1">
 <h1 class="text-2xl font-black text-gray-900">Nómina — Parámetros generales</h1>
 <p class="text-sm text-gray-500 -mt-2">Piso legal y fórmulas base. Al grabar un empleado, salario y auxilio arrancan en estos valores.</p>
+<div class="card flex flex-wrap gap-3 items-end">
+<div><label class="lbl">Año</label><select id="np-anio" class="inp" onchange="cargarParams()"></select></div>
+<div><button onclick="copiarAnio()" class="bg-slate-600 text-white font-bold px-4 py-2 rounded-lg">📋 Copiar año anterior</button></div>
+<p class="text-xs text-gray-500 w-full">Programa el próximo año desde diciembre; los cálculos usan el año que corresponde.</p>
+</div>
 
 <section class="card">
 <h2 class="font-extrabold text-gray-800 mb-3">💰 Salario y auxilio</h2>
@@ -137,16 +142,18 @@ async function api(url, opt){
   if(!r.ok||!d.ok) throw new Error(d.error||('HTTP '+r.status));
   return d;
 }
+let NP_ANIO=new Date().getFullYear();
 async function cargarParams(){
+  NP_ANIO=+document.getElementById('np-anio').value||new Date().getFullYear();
   try{
-    const d=await api('/api/nomina/parametros');
+    const d=await api('/api/nomina/parametros?anio='+NP_ANIO);
     document.querySelectorAll('[data-clave]').forEach(el=>{el.value=d.parametros[el.dataset.clave]??'';});
   }catch(e){toast('No cargaron parámetros: '+e.message,'err');}
 }
 async function guardarParams(){
   const p={};
   document.querySelectorAll('[data-clave]').forEach(el=>{p[el.dataset.clave]=el.value.trim();});
-  try{await api('/api/nomina/parametros',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({parametros:p})});toast('Parámetros guardados','ok');}
+  try{await api('/api/nomina/parametros',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({parametros:p,anio:NP_ANIO})});toast('Parámetros '+NP_ANIO+' guardados','ok');}
   catch(e){toast('Error: '+e.message,'err');}
 }
 async function cargarFestivos(){
@@ -172,6 +179,14 @@ async function eliminarFestivo(id){
   try{await api('/api/parametros/festivos/'+id,{method:'DELETE'});cargarFestivos();}
   catch(e){toast('Error: '+e.message,'err');}
 }
+async function copiarAnio(){
+  try{const d=await api('/api/nomina/parametros/copiar-anio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({desde:NP_ANIO-1,hasta:NP_ANIO})});toast('Copiadas '+d.copiadas+' de '+d.desde,'ok');cargarParams();}
+  catch(e){toast('Error: '+e.message,'err');}
+}
+(function initAnio(){
+  const y=new Date().getFullYear(),s=document.getElementById('np-anio');
+  for(let a=y-1;a<=y+2;a++){const o=document.createElement('option');o.value=a;o.textContent=a;if(a===y)o.selected=true;s.appendChild(o);}
+})();
 cargarParams();cargarFestivos();
 </script>
 </body>

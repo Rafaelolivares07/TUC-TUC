@@ -97,6 +97,13 @@ _DDL = [
         liquidador_usuario_id INTEGER,
         created_at TIMESTAMPTZ DEFAULT NOW()
     )""",
+    """CREATE TABLE IF NOT EXISTS nomina_parametros_anuales (
+        anio INTEGER NOT NULL,
+        clave TEXT NOT NULL,
+        valor TEXT NOT NULL,
+        updated_at TIMESTAMPTZ DEFAULT NOW(),
+        PRIMARY KEY (anio, clave)
+    )""",
     """CREATE TABLE IF NOT EXISTS nomina_liquidacion_horas (
         id SERIAL PRIMARY KEY,
         liquidacion_id INTEGER NOT NULL REFERENCES nomina_liquidaciones(id) ON DELETE CASCADE,
@@ -118,6 +125,12 @@ def _asegurar_nomina(conn):
             " ON CONFLICT (clave) DO NOTHING",
             (clave, valor),
         )
+    anio_actual = datetime.now(BOGOTA).year
+    conn.execute(
+        "INSERT INTO nomina_parametros_anuales (anio, clave, valor)"
+        " SELECT %s, clave, valor FROM nomina_parametros"
+        " ON CONFLICT (anio, clave) DO NOTHING",
+        (anio_actual,))
     conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
                  " semana_empieza_dia TEXT")
     # 2026-12-17: seed slice1 iba redondeado (1751000/249000); corrige
@@ -142,9 +155,35 @@ def _num(v, default=0.0):
         return default
 
 
-def _params_dict(conn):
-    rows = conn.execute("SELECT clave, valor FROM nomina_parametros").fetchall() or []
-    return {r['clave']: r['valor'] for r in rows}
+def _params_dict(conn, anio=None):
+    """anio None = vigentes + programado del anio actual encima (gana lo
+    programado: rollover automatico). anio explicito = anuales + seed."""
+    out = dict(PARAMS_SEED)
+    if anio is None:
+        rows = conn.execute("SELECT clave, valor FROM nomina_parametros").fetchall() or []
+        for r in rows:
+            out[r['clave']] = r['valor']
+        hoy = datetime.now(BOGOTA).year
+        rows = conn.execute(
+            "SELECT clave, valor FROM nomina_parametros_anuales WHERE anio = %s",
+            (hoy,)).fetchall() or []
+        for r in rows:
+            out[r['clave']] = r['valor']
+        return out
+    rows = conn.execute(
+        "SELECT clave, valor FROM nomina_parametros_anuales WHERE anio = %s",
+        (anio,)).fetchall() or []
+    for r in rows:
+        out[r['clave']] = r['valor']
+    return out
+
+
+def _anio_param(v):
+    try:
+        a = int(v)
+    except (TypeError, ValueError):
+        return None
+    return a if 2000 <= a <= 2100 else None
 
 
 def _tercero_existe(conn, tercero_id):
@@ -242,13 +281,19 @@ def api_nomina_params_get():
     fallo = _sin_login()
     if fallo:
         return fallo
+    anio = None
+    if request.args.get('anio'):
+        anio = _anio_param(request.args.get('anio'))
+        if anio is None:
+            return jsonify({'ok': False, 'error': 'anio invalido'}), 400
     try:
         conn = get_db_connection()
     except Exception as e:
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
-        return jsonify({'ok': True, 'parametros': _params_dict(conn)})
+        return jsonify({'ok': True, 'anio': anio or 'vigentes',
+                        'parametros': _params_dict(conn, anio)})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -268,21 +313,35 @@ def api_nomina_params_set():
     for clave in cambios:
         if clave not in PARAMS_SEED:
             return jsonify({'ok': False, 'error': 'parametro desconocido: %s' % clave}), 400
+    anio = None
+    if data.get('anio'):
+        anio = _anio_param(data.get('anio'))
+        if anio is None:
+            return jsonify({'ok': False, 'error': 'anio invalido'}), 400
     try:
         conn = get_db_connection()
     except Exception as e:
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        hoy = datetime.now(BOGOTA).year
         for clave, valor in cambios.items():
+            if anio is None:
+                conn.execute(
+                    "INSERT INTO nomina_parametros (clave, valor, updated_at)"
+                    " VALUES (%s, %s, NOW())"
+                    " ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor,"
+                    " updated_at = NOW()",
+                    (clave, str(valor)))
             conn.execute(
-                "INSERT INTO nomina_parametros (clave, valor, updated_at)"
-                " VALUES (%s, %s, NOW())"
-                " ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor,"
+                "INSERT INTO nomina_parametros_anuales (anio, clave, valor, updated_at)"
+                " VALUES (%s, %s, %s, NOW())"
+                " ON CONFLICT (anio, clave) DO UPDATE SET valor = EXCLUDED.valor,"
                 " updated_at = NOW()",
-                (clave, str(valor)))
+                (anio or hoy, clave, str(valor)))
         conn.commit()
-        return jsonify({'ok': True, 'parametros': _params_dict(conn)})
+        return jsonify({'ok': True, 'anio': anio or 'vigentes',
+                        'parametros': _params_dict(conn, anio)})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -290,7 +349,40 @@ def api_nomina_params_set():
         conn.close()
 
 
-# ---------------------------------------------------------------- empleados
+@bp.route('/api/nomina/parametros/copiar-anio', methods=['POST'])
+def api_nomina_params_copiar():
+    """Programa un anio copiando otro (solo llena faltantes)."""
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    src = _anio_param(data.get('desde'))
+    dst = _anio_param(data.get('hasta'))
+    if src is None or dst is None or src == dst:
+        return jsonify({'ok': False, 'error': 'desde/hasta invalidos'}), 400
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        base = _params_dict(conn, src)
+        n = 0
+        for clave, valor in base.items():
+            cur = conn.execute(
+                "INSERT INTO nomina_parametros_anuales (anio, clave, valor)"
+                " VALUES (%s, %s, %s) ON CONFLICT (anio, clave) DO NOTHING",
+                (dst, clave, valor))
+            n += cur.rowcount if cur.rowcount else 0
+        conn.commit()
+        return jsonify({'ok': True, 'desde': src, 'hasta': dst, 'copiadas': n})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
 @bp.route('/api/nomina/empleados', methods=['GET'])
 def api_nomina_empleados_listar():
     fallo = _sin_login()
@@ -839,7 +931,11 @@ def api_nomina_clasificacion():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
-        params = _params_dict(conn)
+        try:
+            anio_c = datetime.fromisoformat(hasta).year if hasta else datetime.now(BOGOTA).year
+        except ValueError:
+            anio_c = datetime.now(BOGOTA).year
+        params = _params_dict(conn, anio_c)
         ini_n, fin_n = _cortes_noche(params)
         emp = conn.execute(
             "SELECT semana_empieza_dia FROM nomina_empleados WHERE tercero_id = %s",
@@ -977,7 +1073,7 @@ def api_nomina_auxilio():
     try:
         _asegurar_nomina(conn)
         import calendar
-        params = _params_dict(conn)
+        params = _params_dict(conn, mes.year)
         emp = conn.execute(
             "SELECT salario_base, semana_empieza_dia FROM nomina_empleados"
             " WHERE tercero_id = %s", (tid,)).fetchone()

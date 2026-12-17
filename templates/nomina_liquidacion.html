@@ -99,6 +99,7 @@ function tercBloque(t){
   +'<div class="font-extrabold text-gray-800">'+t.nombre+' <span class="text-xs font-normal text-gray-500">'+t.registros+' marcas · '+t.horas+' h</span></div>'
   +'<div class="mt-2" id="tot-'+t.tercero_id+'"></div>'
   +'<div class="mt-2 text-sm" id="sug-'+t.tercero_id+'"></div>'
+  +'<div class="mt-1 text-sm" id="aux-'+t.tercero_id+'"></div>'
   +'<details class="blk mt-2"><summary>Marcadas (ver/editar)</summary><div class="p-2 flex flex-col gap-2" id="es-'+t.tercero_id+'"></div></details>'
   +'<details class="blk mt-2" open><summary>Horas digitadas + agregar</summary><div class="p-2 flex flex-col gap-2" id="hd-'+t.tercero_id+'"></div>'
   +'<div class="p-2 grid grid-cols-2 md:grid-cols-4 gap-2 items-end"><div><label class="lbl">Tipología</label><select class="inp" id="nt-'+t.tercero_id+'">'
@@ -125,6 +126,16 @@ async function cargarDetalleTercero(tid){
     document.getElementById('tot-'+tid).innerHTML=t.totales.length?('Totales: '+t.totales.map(x=>'<span class="chip">'+x.tipologia_texto+': '+x.horas+' h</span>').join('')):'<span class="text-gray-500 text-xs">Sin totales.</span>';
   }catch(e){toast('Error tercero '+tid+': '+e.message,'err');}
     cargarSugerencia(tid);
+    cargarAuxilio(tid);
+}
+async function cargarAuxilio(tid){
+  const hasta=RANGO.hasta||new Date().toISOString();
+  try{
+    const d=await api('/api/nomina/auxilio?tercero_id='+tid+'&mes='+hasta.slice(0,7));
+    document.getElementById('aux-'+tid).innerHTML=d.aplica
+      ?'<span class="text-gray-600 text-xs">🚌 Auxilio '+hasta.slice(0,7)+': <b>$'+Number(d.auxilio).toLocaleString('es-CO')+'</b> ('+d.modo+')</span>'
+      :'<span class="text-gray-500 text-xs">🚌 Auxilio: no aplica ('+(d.motivo||'')+')</span>';
+  }catch(e){document.getElementById('aux-'+tid).innerHTML='';}
 }
 async function cargarSugerencia(tid){
   const q=new URLSearchParams(Object.assign({tercero_id:tid},RANGO)).toString();

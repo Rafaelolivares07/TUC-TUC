@@ -33,6 +33,9 @@ PARAMS_SEED = {
     'salario_minimo': '1750905',
     'auxilio_transporte': '249095',
     'modo_auxilio': 'completo_42',
+    'tope_auxilio': '3501810',
+    'semana_empieza_dia': 'LUN',
+    'horas_semana_ordinarias': '42',
     'cesantias_pct': '8.33',
     'intereses_cesantias_pct': '12.0',
     'prima_pct': '8.33',
@@ -69,6 +72,7 @@ _DDL = [
         salario_base NUMERIC(14,2) DEFAULT 0,
         auxilio_transporte NUMERIC(14,2) DEFAULT 0,
         activo BOOLEAN DEFAULT TRUE,
+        semana_empieza_dia TEXT,
         created_at TIMESTAMPTZ DEFAULT NOW()
     )""",
     """CREATE TABLE IF NOT EXISTS nomina_asistencia (
@@ -114,6 +118,8 @@ def _asegurar_nomina(conn):
             " ON CONFLICT (clave) DO NOTHING",
             (clave, valor),
         )
+    conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
+                 " semana_empieza_dia TEXT")
     # 2026-12-17: seed slice1 iba redondeado (1751000/249000); corrige
     # solo si conserva esos valores (respeta edicion del usuario).
     conn.execute("UPDATE nomina_parametros SET valor = '1750905'"
@@ -298,14 +304,15 @@ def api_nomina_empleados_listar():
         _asegurar_nomina(conn)
         rows = conn.execute(
             "SELECT e.id, e.tercero_id, t.nombre, e.salario_base,"
-            " e.auxilio_transporte, e.activo"
+            " e.auxilio_transporte, e.activo, e.semana_empieza_dia"
             " FROM nomina_empleados e JOIN terceros t ON t.id = e.tercero_id"
             " ORDER BY t.nombre").fetchall() or []
         return jsonify({'ok': True, 'empleados': [
             {'id': r['id'], 'tercero_id': r['tercero_id'], 'nombre': r['nombre'],
              'salario_base': float(r['salario_base'] or 0),
              'auxilio_transporte': float(r['auxilio_transporte'] or 0),
-             'activo': bool(r['activo'])} for r in rows]})
+             'activo': bool(r['activo']),
+             'semana_empieza_dia': r['semana_empieza_dia']} for r in rows]})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -319,6 +326,10 @@ def api_nomina_empleados_crear():
     if fallo:
         return fallo
     data = request.get_json(silent=True) or {}
+    dia = (data.get('semana_empieza_dia') or '').strip().upper() or None
+    if dia is not None and dia not in DIAS_SEMANA:
+        return jsonify({'ok': False,
+                        'error': 'semana_empieza_dia invalida (LUN..DOM)'}), 400
     try:
         conn = get_db_connection()
     except Exception as e:
@@ -334,18 +345,22 @@ def api_nomina_empleados_crear():
         sal = _num(params.get('salario_minimo')) if sal in (None, '') else _num(sal)
         aux = _num(params.get('auxilio_transporte')) if aux in (None, '') else _num(aux)
         row = conn.execute(
-            "INSERT INTO nomina_empleados (tercero_id, salario_base, auxilio_transporte)"
-            " VALUES (%s, %s, %s)"
+            "INSERT INTO nomina_empleados (tercero_id, salario_base, auxilio_transporte,"
+            " semana_empieza_dia)"
+            " VALUES (%s, %s, %s, %s)"
             " ON CONFLICT (tercero_id) DO UPDATE SET salario_base = EXCLUDED.salario_base,"
-            " auxilio_transporte = EXCLUDED.auxilio_transporte, activo = TRUE"
-            " RETURNING id, tercero_id, salario_base, auxilio_transporte, activo",
-            (tid, sal, aux)).fetchone()
+            " auxilio_transporte = EXCLUDED.auxilio_transporte,"
+            " semana_empieza_dia = EXCLUDED.semana_empieza_dia, activo = TRUE"
+            " RETURNING id, tercero_id, salario_base, auxilio_transporte, activo,"
+            " semana_empieza_dia",
+            (tid, sal, aux, dia)).fetchone()
         conn.commit()
         return jsonify({'ok': True, 'empleado': {
             'id': row['id'], 'tercero_id': row['tercero_id'],
             'salario_base': float(row['salario_base'] or 0),
             'auxilio_transporte': float(row['auxilio_transporte'] or 0),
-            'activo': bool(row['activo'])}})
+            'activo': bool(row['activo']),
+            'semana_empieza_dia': row['semana_empieza_dia']}})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -824,6 +839,18 @@ def api_nomina_clasificacion():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        params = _params_dict(conn)
+        ini_n, fin_n = _cortes_noche(params)
+        emp = conn.execute(
+            "SELECT semana_empieza_dia FROM nomina_empleados WHERE tercero_id = %s",
+            (tid,)).fetchone()
+        dia = ((emp and emp['semana_empieza_dia'])
+               or params.get('semana_empieza_dia') or 'LUN').strip().upper()
+        empieza = DIAS_SEMANA.get(dia, 0)
+        try:
+            tope = float(params.get('horas_semana_ordinarias', 42))
+        except (TypeError, ValueError):
+            tope = 42.0
         cond, vals = 'tercero_id = %s', [tid]
         if desde:
             cond += ' AND entrada >= %s'
@@ -842,16 +869,10 @@ def api_nomina_clasificacion():
                 str(f), '%Y-%m-%d').date())
         regs = [(r['entrada'], r['salida']) for r in rows]
         cerrados = sum(1 for i, f in regs if i and f)
-        params = _params_dict(conn)
-        try:
-            ini_n = int(float(params.get('hora_nocturna_desde', 19)))
-            fin_n = int(float(params.get('hora_nocturna_hasta', 6)))
-        except (TypeError, ValueError):
-            ini_n, fin_n = 19, 6
-        if not 0 <= ini_n <= 23 or not 0 <= fin_n <= 23:
-            ini_n, fin_n = 19, 6
+        tot, sem = clasificar_semanal(regs, fest, ini_n, fin_n, empieza, tope)
         return jsonify({'ok': True, 'tercero_id': tid,
-                        'clasificacion': clasificar_marcas(regs, fest, ini_n, fin_n),
+                        'clasificacion': tot, 'semanas': sem,
+                        'semana_empieza': dia,
                         'hora_nocturna_desde': ini_n, 'hora_nocturna_hasta': fin_n,
                         'registros': len(regs), 'cerrados': cerrados})
     except Exception as e:
@@ -859,3 +880,173 @@ def api_nomina_clasificacion():
         return jsonify({'ok': False, 'error': str(e)}), 500
     finally:
         conn.close()
+
+
+DIAS_SEMANA = {'LUN': 0, 'MAR': 1, 'MIE': 2, 'JUE': 3, 'VIE': 4, 'SAB': 5,
+               'DOM': 6}
+
+
+def _cortes_noche(params):
+    try:
+        ini_n = int(float(params.get('hora_nocturna_desde', 19)))
+        fin_n = int(float(params.get('hora_nocturna_hasta', 6)))
+    except (TypeError, ValueError):
+        return 19, 6
+    if not 0 <= ini_n <= 23 or not 0 <= fin_n <= 23:
+        return 19, 6
+    return ini_n, fin_n
+
+
+def inicio_semana(fecha, empieza=0):
+    from datetime import timedelta
+    return fecha - timedelta(days=(fecha.weekday() - empieza) % 7)
+
+
+def _fragmentos_clasificados(registros, festivos, ini_noche, fin_noche):
+    frags = []
+    for ini, fin in registros:
+        if not ini or not fin:
+            continue
+        for a, b in _fragmentar_jornada(ini, fin, ini_noche, fin_noche):
+            h = (b - a).total_seconds() / 3600.0
+            if h <= 0:
+                continue
+            f = a.date()
+            fes = f in festivos or f.weekday() == 6
+            if _es_nocturno(a, ini_noche, fin_noche):
+                bucket = 'NOCT'
+            elif fes:
+                bucket = 'FEST'
+            else:
+                bucket = 'ORD'
+            frags.append((a, h, bucket))
+    frags.sort(key=lambda x: x[0])
+    return frags
+
+
+def clasificar_semanal(registros, festivos, ini_noche=19, fin_noche=6,
+                       empieza=0, tope=42.0):
+    """Suma semanal por empleado; sobre el tope va a REC (extras)."""
+    tot = {'ORD': 0.0, 'NOCT': 0.0, 'FEST': 0.0, 'REC': 0.0}
+    sem = {}
+    for a, h, bucket in _fragmentos_clasificados(registros, festivos,
+                                                 ini_noche, fin_noche):
+        key = inicio_semana(a.date(), empieza)
+        acc = sem.get(key, 0.0)
+        en_bucket = min(h, max(0.0, tope - acc))
+        tot[bucket] += en_bucket
+        tot['REC'] += h - en_bucket
+        sem[key] = acc + h
+    return {k: round(v, 2) for k, v in tot.items()}, \
+        {k.isoformat(): round(v, 2) for k, v in sorted(sem.items())}
+
+
+def liquidar_auxilio(modo, auxilio, semanas_horas, dias_asistidos, tope=42.0):
+    """Puro. semanas_horas: {sem_iso: horas}; dias: int. -> (valor, detalle).
+    proporcional_descanso recibe dias = union(asistidos, descansos)."""
+    auxilio = float(auxilio or 0)
+    if modo in ('proporcional_30', 'proporcional_descanso'):
+        dias = int(dias_asistidos or 0)
+        vd = round(auxilio / 30.0, 2)
+        return min(round(vd * dias, 2), round(auxilio, 2)), {'dias': dias,
+                                                             'valor_dia': vd}
+    n = len(semanas_horas) or 1
+    share = auxilio / n
+    ok = sum(1 for h in semanas_horas.values() if h >= tope)
+    return round(share * ok, 2), {'semanas': n, 'completas': ok,
+                                  'valor_semana': round(share, 2)}
+
+
+@bp.route('/api/nomina/auxilio', methods=['GET'])
+def api_nomina_auxilio():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        tid = int(request.args.get('tercero_id'))
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'tercero_id requerido'}), 400
+    try:
+        mes = datetime.strptime((request.args.get('mes') or ''), '%Y-%m')
+    except ValueError:
+        return jsonify({'ok': False, 'error': 'mes invalido (YYYY-MM)'}), 400
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        import calendar
+        params = _params_dict(conn)
+        emp = conn.execute(
+            "SELECT salario_base, semana_empieza_dia FROM nomina_empleados"
+            " WHERE tercero_id = %s", (tid,)).fetchone()
+        if not emp:
+            return jsonify({'ok': False, 'error': 'tercero no es empleado'}), 400
+        auxilio = _num(params.get('auxilio_transporte'))
+        minimo = _num(params.get('salario_minimo'))
+        tope_apl = _num(params.get('tope_auxilio')) or 2 * minimo
+        if float(emp['salario_base'] or 0) > tope_apl:
+            return jsonify({'ok': True, 'tercero_id': tid,
+                            'mes': request.args.get('mes'), 'auxilio': 0.0,
+                            'aplica': False, 'motivo': 'supera tope'})
+        dia = ((emp['semana_empieza_dia'])
+               or params.get('semana_empieza_dia') or 'LUN').strip().upper()
+        empieza = DIAS_SEMANA.get(dia, 0)
+        try:
+            tope = float(params.get('horas_semana_ordinarias', 42))
+        except (TypeError, ValueError):
+            tope = 42.0
+        ultimo = calendar.monthrange(mes.year, mes.month)[1]
+        d1 = '%04d-%02d-01T00:00' % (mes.year, mes.month)
+        d2 = '%04d-%02d-%02dT23:59' % (mes.year, mes.month, ultimo)
+        rows = conn.execute(
+            "SELECT entrada, salida FROM nomina_asistencia"
+            " WHERE tercero_id = %s AND entrada >= %s AND entrada <= %s",
+            (tid, d1, d2)).fetchall() or []
+        hrows = conn.execute(
+            "SELECT fecha_hora FROM nomina_horas"
+            " WHERE tercero_id = %s AND fecha_hora >= %s AND fecha_hora <= %s",
+            (tid, d1, d2)).fetchall() or []
+        sem = {}
+        dias = set()
+        for r in rows:
+            ini, fin = r['entrada'], r['salida']
+            if not ini:
+                continue
+            dias.add(ini.date() if hasattr(ini, 'date') else ini)
+            if fin and fin > ini:
+                h = (fin - ini).total_seconds() / 3600.0
+                key = inicio_semana(ini.date(), empieza)
+                sem[key] = sem.get(key, 0.0) + h
+        for r in hrows:
+            f = r['fecha_hora']
+            if f:
+                dias.add(f.date() if hasattr(f, 'date') else f)
+        modo = params.get('modo_auxilio') or 'completo_42'
+        descanso = set(dias_descanso_mes(mes.year, mes.month, empieza))
+        union = dias | descanso
+        ndias = len(union) if modo == 'proporcional_descanso' else len(dias)
+        valor, det = liquidar_auxilio(modo, auxilio,
+                                      {k.isoformat(): v for k, v in sem.items()},
+                                      ndias, tope)
+        det['semana_empieza'] = dia
+        det['dias_descanso_mes'] = len(descanso)
+        return jsonify({'ok': True, 'tercero_id': tid,
+                        'mes': request.args.get('mes'), 'modo': modo,
+                        'auxilio': valor, 'aplica': True, 'detalle': det})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+def dias_descanso_mes(anio, mes, empieza=0):
+    """Fechas del dia de descanso en el mes (el anterior al inicio)."""
+    import calendar
+    from datetime import date
+    rest = (empieza - 1) % 7
+    n = calendar.monthrange(anio, mes)[1]
+    return [date(anio, mes, d) for d in range(1, n + 1)
+            if date(anio, mes, d).weekday() == rest]

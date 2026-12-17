@@ -81,12 +81,25 @@ details.fest summary{cursor:pointer;font-weight:800;color:#1f2937}
 </section>
 
 <section class="card">
+<h2 class="font-extrabold text-gray-800 mb-3">📅 Semana y tope extras</h2>
+<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+<div><label class="lbl">Semana empieza</label>
+<select class="inp" data-clave="semana_empieza_dia">
+<option value="LUN">Lunes</option><option value="MAR">Martes</option>
+<option value="MIE">Miércoles</option><option value="JUE">Jueves</option>
+<option value="VIE">Viernes</option><option value="SAB">Sábado</option>
+<option value="DOM">Domingo</option>
+</select></div>
+<div><label class="lbl">Horas semanales ordinarias</label><input class="inp mono" data-clave="horas_semana_ordinarias" inputmode="numeric"></div>
+</div>
 <h2 class="font-extrabold text-gray-800 mb-3">🚌 Modo auxilio transporte</h2>
 <div><label class="lbl">Forma de liquidar</label>
 <select class="inp" data-clave="modo_auxilio">
 <option value="completo_42">Completo si 42h en todas las semanas</option>
 <option value="proporcional_30">Proporcional días / 30</option>
+<option value="proporcional_descanso">Proporcional + descanso pago</option>
 </select></div>
+<div><label class="lbl">Tope aplica hasta ($)</label><input class="inp mono" data-clave="tope_auxilio" inputmode="numeric"></div>
 </section>
 
 <section class="card">
@@ -102,6 +115,15 @@ details.fest summary{cursor:pointer;font-weight:800;color:#1f2937}
 </section>
 
 <button onclick="guardarParams()" class="bg-blue-600 text-white font-extrabold py-3 rounded-xl hover:bg-blue-700 text-lg">💾 Guardar parámetros</button>
+<section class="card">
+<h2 class="font-extrabold text-gray-800 mb-2">⚖️ Bases legales</h2>
+<ul class="text-sm text-gray-600 list-disc pl-5 flex flex-col gap-1">
+<li>Salario mínimo 2026 $1.750.905 — Decreto 1469/2025.</li>
+<li>Auxilio transporte 2026 $249.095 — Decreto 1470/2025.</li>
+<li>Jornada nocturna 19:00–06:00 — Ley 2466/2025 art. 10 (rige CST art. 160).</li>
+<li>Auxilio solo días efectivamente trabajados — Decreto 1258/1959 art. 5; aplica hasta 2 mínimos.</li>
+</ul>
+</section>
 </main>
 
 <div id="toasts"></div>

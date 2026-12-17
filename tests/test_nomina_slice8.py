@@ -44,9 +44,10 @@ for v in ('sal_ordinario', 'hextras', 'rec_nocturno', 'dom_festivos',
 # 2) modelo + endpoints sin documentos
 check('tabla nomina_mapeo', 'CREATE TABLE IF NOT EXISTS nomina_mapeo' in SRC
       and 'UNIQUE(negocio_id, rubro)' in SRC)
-check('rubros const 15', len(N.RUBROS_NOMINA) == 15)
+check('rubros const 18', len(N.RUBROS_NOMINA) == 18)
 check('rubros grupos', sorted(set(g for _c, _n, g in N.RUBROS_NOMINA)) == [
-      'Pago directo', 'Parafiscales', 'Prestaciones', 'Seguridad social'])
+      'Deducciones', 'Pago directo', 'Parafiscales', 'Prestaciones',
+      'Seguridad social'])
 check('ruta GET+POST mapeo', "'/api/nomina/mapeo', methods=['GET']" in SRC
       and "'/api/nomina/mapeo', methods=['POST']" in SRC)
 check('sin docs en mapeo', 'tipo_doc_causa_id' not in SRC and 'tipo_doc_pago_id' not in SRC)
@@ -145,8 +146,8 @@ def post(body):
 
 out, conn = post(BODY)
 d = out.get_json()
-check('POST ok', d.get('ok') is True and d.get('rubros') == 15)
-check('POST 15 upserts', sum('INSERT INTO nomina_mapeo' in s for s in conn.sqls) == 15)
+check('POST ok', d.get('ok') is True and d.get('rubros') == 18)
+check('POST 18 upserts', sum('INSERT INTO nomina_mapeo' in s for s in conn.sqls) == 18)
 
 b2 = {'por_pagar_id': 800, 'rubros': dict(BODY['rubros'])}
 b2['rubros']['ss_salud'] = {'cxp_id': 801}
@@ -170,7 +171,7 @@ def get():
 
 
 g = get().get_json()
-check('GET ok', g.get('ok') is True and len(g.get('rubros')) == 15)
+check('GET ok', g.get('ok') is True and len(g.get('rubros')) == 18)
 check('GET tercero merge', g['mapeo']['ss_salud']['tercero']['nombre'] == 'EPS'
       and 'tercero' not in g['mapeo']['sal_ordinario'])
 check('GET grupo', g['rubros'][5]['grupo'] == 'Seguridad social')

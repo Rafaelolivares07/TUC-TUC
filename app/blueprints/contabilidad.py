@@ -452,6 +452,9 @@ def _seed_variables(conn):
         ('nomina',            'paraf_caja',             'Caja compensacion 4%',                     14),
         ('nomina',            'paraf_sena',             'SENA 2%',                                  15),
         ('nomina',            'paraf_icbf',             'ICBF 3%',                                  16),
+        ('nomina',            'ded_salud',              'Descuento salud trabajador',               17),
+        ('nomina',            'ded_pension',            'Descuento pension trabajador',             18),
+        ('nomina',            'ded_fsp',                'Fondo solidaridad pensional',              19),
     ]
     for modulo, codigo, descripcion, orden in variables:
         conn.execute("""

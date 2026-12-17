@@ -36,7 +36,8 @@ SRC = io.open(os.path.join(BASE, 'app/blueprints/nomina.py'), encoding='utf-8').
 for k, v in (('modo_valor_hora', 'semanal_433'), ('horas_dia_valor', '5'),
              ('rec_nocturno_pct', '35'), ('rec_ext_diurna_pct', '25'),
              ('rec_ext_nocturna_pct', '75'), ('rec_dominical_pct', '75'),
-             ('arl_nivel_default', '1')):
+             ('arl_nivel_default', '1'), ('fsp_pct', '1'),
+             ('fsp_base_smlmv', '4')):
     check('seed %s=%s' % (k, v), N.PARAMS_SEED.get(k) == v)
 check('tabla valores', 'CREATE TABLE IF NOT EXISTS nomina_liquidacion_valores' in SRC
       and 'UNIQUE(liquidacion_id, tercero_id, rubro)' in SRC)
@@ -77,6 +78,8 @@ check('hd 1 -> 400', post_params({'horas_dia_valor': '1'})[1] == 400)
 check('hd 8 -> 400', post_params({'horas_dia_valor': '8'})[1] == 400)
 check('arl 6 -> 400', post_params({'arl_nivel_default': '6'})[1] == 400)
 check('rec -1 -> 400', post_params({'rec_nocturno_pct': '-1'})[1] == 400)
+check('fsp 99 -> 400', post_params({'fsp_pct': '99'})[1] == 400)
+check('fsp base 0 -> 400', post_params({'fsp_base_smlmv': '0'})[1] == 400)
 
 
 # 5) valorizacion con fake
@@ -154,6 +157,13 @@ check('motor aux', vals['aux_transporte'] == 100000.0)
 ibc = vals['sal_ordinario'] + vals['hextras'] + vals['rec_nocturno'] + vals['dom_festivos']
 check('motor ss', vals['ss_salud'] == round(ibc * 0.085, 2)
       and vals['ss_pension'] == round(ibc * 0.12, 2))
+check('motor ded', vals['ded_salud'] == round(ibc * 0.04, 2)
+      and vals['ded_pension'] == round(ibc * 0.04, 2)
+      and vals['ded_fsp'] == 0.0)
+P2 = dict(P, fsp_base_smlmv='0')
+vals2 = N._valorizar_empleado(_Conn(), 5, 21, 9, datetime(2026, 12, 1),
+                              datetime(2026, 12, 15), P2)
+check('motor fsp on', vals2['ded_fsp'] == round(ibc * 0.01, 2))
 check('motor no-empleado', N._valorizar_empleado(_Conn(), 5, 22, 9,
       datetime(2026, 12, 1), datetime(2026, 12, 15), P) is None)
 
@@ -172,7 +182,7 @@ out, conn = pval()
 d = out.get_json()
 check('POST ok', d.get('ok') is True and d.get('empleados') == 1
       and d.get('omitidos') == [22])
-check('POST 16 inserts', sum('INSERT INTO nomina_liquidacion_valores' in s for s in conn.sqls) == 16)
+check('POST 19 inserts', sum('INSERT INTO nomina_liquidacion_valores' in s for s in conn.sqls) == 19)
 
 
 def gval():
@@ -185,6 +195,9 @@ def gval():
 
 g = gval().get_json()
 check('GET agrupa', g.get('ok') is True and g['empleados'][0]['total'] == 100.0)
+check('GET neto', g['empleados'][0]['devengado'] == 100.0
+      and g['empleados'][0]['deducciones'] == 0.0
+      and g['empleados'][0]['neto'] == 100.0)
 
 N._asegurar_nomina = N._asegurar_nomina_real
 N.get_db_connection = N.get_db_connection_real
@@ -203,9 +216,13 @@ check('params UI bases', 'vh-desc' in TP and '52 semanas' in TP
       and 'title="Sobre horas NOCT' in TP)
 check('params UI recargos', all('data-clave="%s"' % k in TP for k in (
       'horas_dia_valor', 'rec_nocturno_pct', 'rec_ext_diurna_pct',
-      'rec_ext_nocturna_pct', 'rec_dominical_pct', 'arl_nivel_default')))
+      'rec_ext_nocturna_pct', 'rec_dominical_pct', 'arl_nivel_default',
+      'fsp_pct', 'fsp_base_smlmv')))
+TM = io.open(os.path.join(BASE, 'templates/nomina_mapeo.html'), encoding='utf-8').read()
+check('mapeo UI ded', 'GDESC' in TM and 'Deducciones' in TM and "lG=ded" in TM)
 TL = io.open(os.path.join(BASE, 'templates/nomina_liquidacion.html'), encoding='utf-8').read()
-check('liq UI valorizar', 'valorizar(' in TL and 'verValores(' in TL and 'const fmt=' in TL)
+check('liq UI valorizar', 'valorizar(' in TL and 'verValores(' in TL and 'const fmt=' in TL
+      and 'neto $' in TL)
 
 print('---')
 print('TOTAL %d FAILS %d' % (total[0], len(fails)))

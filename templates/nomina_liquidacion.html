@@ -212,7 +212,8 @@ async function verValores(lid){
     const d=await api('/api/nomina/liquidaciones/'+lid+'/valores');
     const c=document.getElementById('val-'+lid);
     if(!d.empleados.length){c.innerHTML='<p class="text-gray-500 text-sm">Sin valores: usa Valorizar.</p>';return;}
-    c.innerHTML=d.empleados.map(e=>'<div class="card mt-2"><b>'+e.nombre+'</b><span class="mono float-right">$'+fmt(e.total)+'</span>'+
+    c.innerHTML=d.empleados.map(e=>'<div class="card mt-2"><b>'+e.nombre+'</b><span class="mono float-right">neto $'+fmt(e.neto)+'</span>'+
+      '<div class="text-sm text-gray-600">dev $'+fmt(e.devengado)+' \u2212 ded $'+fmt(e.deducciones)+' \u00b7 costo $'+fmt(e.total)+'</div>'+
       Object.keys(e.rubros).filter(k=>k!=='total_nomina').map(k=>'<div class="text-sm text-gray-600">'+k+': <span class="mono">$'+fmt(e.rubros[k])+'</span></div>').join('')+'</div>').join('');
   }catch(e){toast('Error: '+e.message,'err');}
 }

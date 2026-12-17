@@ -101,17 +101,20 @@ function acField(qId,gridId,hidId,buscar){
 }
 const acPP=acField('pp-q','pp-grid','pp-id',buscarPUC);
 const AC={};
+const GDESC={'Pago directo':'Se pagan al trabajador','Seguridad social':'Aportes del empleador a cada entidad','Prestaciones':'Provisiones mensuales del empleador','Parafiscales':'Aportes sobre IBC (la caja recibe caja+SENA+ICBF)','Deducciones':'D\u00e9bito a la por pagar del trabajador, cr\u00e9dito al aporte por pagar del fondo'};
 function construirFilas(){
   const box=document.getElementById('rubros');box.innerHTML='';let grp='';
   CATALOGO.forEach(r=>{
-    if(r.grupo!==grp){grp=r.grupo;const h=document.createElement('div');h.className='grp';h.textContent=grp;box.appendChild(h);}
+    if(r.grupo!==grp){grp=r.grupo;const h=document.createElement('div');h.className='grp';h.textContent=grp+(GDESC[grp]?' \u2014 '+GDESC[grp]:'');box.appendChild(h);}
     const w=document.createElement('div');w.className='rubro';
     w.innerHTML='<div class="font-bold text-sm text-gray-800 mb-2">'+r.nombre+'</div>'+
       '<div class="grid grid-cols-1 md:grid-cols-3 gap-2">'+
-      '<div class="ac-wrap"><label class="lbl">Gasto</label><input id="gq-'+r.codigo+'" class="inp mono" autocomplete="off" placeholder="Cuenta..."><input type="hidden" id="gh-'+r.codigo+'"><div id="gg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
-      '<div class="ac-wrap"><label class="lbl">Por pagar</label><input id="cq-'+r.codigo+'" class="inp mono" autocomplete="off" placeholder="Vacío = defecto"><input type="hidden" id="ch-'+r.codigo+'"><div id="cg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
+      '<div class="ac-wrap"><label class="lbl">' + lG + '</label><input id="gq-'+r.codigo+'" class="inp mono" autocomplete="off" placeholder="Cuenta..."><input type="hidden" id="gh-'+r.codigo+'"><div id="gg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
+      '<div class="ac-wrap"><label class="lbl">' + lC + '</label><input id="cq-'+r.codigo+'" class="inp mono" autocomplete="off" placeholder="Vacío = defecto"><input type="hidden" id="ch-'+r.codigo+'"><div id="cg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
       '<div class="ac-wrap"><label class="lbl">Tercero</label><input id="tq-'+r.codigo+'" class="inp" autocomplete="off" placeholder="Vacío = trabajador"><input type="hidden" id="th-'+r.codigo+'"><div id="tg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
       '</div>';
+    const ded=r.grupo==='Deducciones';
+    const lG=ded?'D\u00e9bito (por pagar)':'Gasto',lC=ded?'Cr\u00e9dito (aporte)':'Por pagar';
     box.appendChild(w);
     AC[r.codigo]={g:acField('gq-'+r.codigo,'gg-'+r.codigo,'gh-'+r.codigo,buscarPUC),
       c:acField('cq-'+r.codigo,'cg-'+r.codigo,'ch-'+r.codigo,buscarPUC),

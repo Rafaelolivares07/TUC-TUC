@@ -46,6 +46,9 @@ RUBROS_NOMINA = (
     ('paraf_caja', 'Caja compensacion', 'Parafiscales'),
     ('paraf_sena', 'SENA', 'Parafiscales'),
     ('paraf_icbf', 'ICBF', 'Parafiscales'),
+    ('ded_salud', 'Descuento salud', 'Deducciones'),
+    ('ded_pension', 'Descuento pension', 'Deducciones'),
+    ('ded_fsp', 'Fondo solidaridad', 'Deducciones'),
 )
 VAR_TOTAL_NOMINA = 'total_nomina'
 
@@ -79,6 +82,8 @@ PARAMS_SEED = {
     'rec_ext_nocturna_pct': '75',
     'rec_dominical_pct': '75',
     'arl_nivel_default': '1',
+    'fsp_pct': '1',
+    'fsp_base_smlmv': '4',
 }
 
 _DDL = [
@@ -417,6 +422,14 @@ def api_nomina_params_set():
             return jsonify({'ok': False, 'error': 'horas_dia_valor 2..7'}), 400
     if 'arl_nivel_default' in cambios and str(cambios['arl_nivel_default']) not in ('1', '2', '3', '4', '5'):
         return jsonify({'ok': False, 'error': 'arl_nivel_default 1..5'}), 400
+    for _fc, _lo, _hi in (('fsp_pct', 0, 10), ('fsp_base_smlmv', 1, 25)):
+        if _fc in cambios:
+            try:
+                _fv = float(cambios[_fc])
+            except (TypeError, ValueError):
+                _fv = -1
+            if _fv < _lo or _fv > _hi:
+                return jsonify({'ok': False, 'error': '%s %s..%s' % (_fc, _lo, _hi)}), 400
     for _rc in ('rec_nocturno_pct', 'rec_ext_diurna_pct', 'rec_ext_nocturna_pct', 'rec_dominical_pct'):
         if _rc in cambios:
             try:
@@ -1639,6 +1652,10 @@ def _valorizar_empleado(conn, neg, tid, liq_id, d1, d2, params):
     v['paraf_caja'] = ibc * 0.04
     v['paraf_sena'] = ibc * 0.02
     v['paraf_icbf'] = ibc * 0.03
+    v['ded_salud'] = ibc * _num(params.get('salud_empleado_pct'), 4.0) / 100.0
+    v['ded_pension'] = ibc * _num(params.get('pension_empleado_pct'), 4.0) / 100.0
+    _fsp_on = ibc > _num(params.get('fsp_base_smlmv'), 4) * _num(params.get('salario_minimo'))
+    v['ded_fsp'] = ibc * _num(params.get('fsp_pct'), 1.0) / 100.0 if _fsp_on else 0.0
     v['total_nomina'] = v_ord + v_ext + v_rec + v_dom + v_aux
     out = {k: round(x, 2) for k, x in v.items()}
     out['_detalle'] = {'valor_hora': round(vh, 2), 'ibc': round(ibc, 2),
@@ -1728,8 +1745,14 @@ def api_nomina_valores(lid):
             e = emp.setdefault(r['tercero_id'], {'tercero_id': r['tercero_id'],
                                                  'nombre': r['nombre'], 'rubros': {}, 'total': 0.0})
             e['rubros'][r['rubro']] = float(r['valor'])
+        _DEV = ('sal_ordinario', 'hextras', 'rec_nocturno', 'dom_festivos', 'aux_transporte')
+        _DED = ('ded_salud', 'ded_pension', 'ded_fsp')
         for e in emp.values():
-            e['total'] = round(sum(v for k, v in e['rubros'].items() if k != 'total_nomina'), 2)
+            rb = e['rubros']
+            e['devengado'] = round(sum(rb.get(k, 0) for k in _DEV), 2)
+            e['deducciones'] = round(sum(rb.get(k, 0) for k in _DED), 2)
+            e['neto'] = round(e['devengado'] - e['deducciones'], 2)
+            e['total'] = round(sum(v for k, v in rb.items() if k != 'total_nomina'), 2)
         return jsonify({'ok': True, 'liquidacion_id': lid, 'empleados': list(emp.values())})
     except Exception as e:
         conn.rollback()

@@ -117,22 +117,23 @@ details.fest summary{cursor:pointer;font-weight:800;color:#1f2937}
 <h2 class="font-extrabold text-gray-800 mb-3">⏱️ Valor hora y recargos</h2>
 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
 <div><label class="lbl">Modo valor hora</label>
-<select class="inp" data-clave="modo_valor_hora" onchange="actualizarVhHint()">
-<option value="semanal_433">Semanal: salario / (4.33 × hs sem)</option>
-<option value="diaria_30">Diaria: salario / 30 / horas día</option>
+<select class="inp" data-clave="modo_valor_hora" onchange="actualizarVhHint()" title="Cómo se calcula la hora: semanal (182 h/mes) o diaria (30 días)">
+<option value="semanal_433">Semanal: salario ÷ (4.33 × horas semanales) = 182 h/mes</option>
+<option value="diaria_30">Diaria: salario ÷ 30 días ÷ horas del día</option>
 </select></div>
-<div><label class="lbl">Horas día (2–7)</label><input class="inp mono" data-clave="horas_dia_valor" inputmode="numeric" oninput="actualizarVhHint()"></div>
+<div><label class="lbl">Horas día (2–7)</label><input class="inp mono" data-clave="horas_dia_valor" inputmode="numeric" oninput="actualizarVhHint()" title="Solo modo diaria. La ley no fija días (2–7); 42/6 ≈ 7 si van 6 días/sem"></div>
 </div>
 <p id="vh-hint" class="text-xs text-blue-700 mt-2 mono"></p>
+<p id="vh-desc" class="text-xs text-gray-600 mt-1"></p>
 <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
-<div><label class="lbl">Rec. nocturno %</label><input class="inp mono" data-clave="rec_nocturno_pct" inputmode="decimal"></div>
-<div><label class="lbl">Rec. extra diurna %</label><input class="inp mono" data-clave="rec_ext_diurna_pct" inputmode="decimal"></div>
-<div><label class="lbl">Rec. extra nocturna %</label><input class="inp mono" data-clave="rec_ext_nocturna_pct" inputmode="decimal"></div>
-<div><label class="lbl">Rec. dominical %</label><input class="inp mono" data-clave="rec_dominical_pct" inputmode="decimal"></div>
+<div><label class="lbl">Rec. nocturno %</label><input class="inp mono" data-clave="rec_nocturno_pct" inputmode="decimal" title="Sobre horas NOCT (19–6): recargo además de la base"></div>
+<div><label class="lbl">Rec. extra diurna %</label><input class="inp mono" data-clave="rec_ext_diurna_pct" inputmode="decimal" title="Horas REC de día: se pagan al 125%"></div>
+<div><label class="lbl">Rec. extra nocturna %</label><input class="inp mono" data-clave="rec_ext_nocturna_pct" inputmode="decimal" title="Horas REC de noche (19–6): se pagan al 175%"></div>
+<div><label class="lbl">Rec. dominical %</label><input class="inp mono" data-clave="rec_dominical_pct" inputmode="decimal" title="Sobre horas FEST: recargo además de la base"></div>
 </div>
 <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
 <div><label class="lbl">ARL nivel por defecto</label>
-<select class="inp" data-clave="arl_nivel_default">
+<select class="inp" data-clave="arl_nivel_default" title="Nivel usado al valorizar (aún no hay nivel por empleado)">
 <option value="1">Nivel 1</option><option value="2">Nivel 2</option><option value="3">Nivel 3</option><option value="4">Nivel 4</option><option value="5">Nivel 5</option>
 </select></div>
 </div>
@@ -189,6 +190,10 @@ function actualizarVhHint(){
   el.textContent=(valClave('modo_valor_hora')==='diaria_30')
     ?('Diaria: salario / 30 / '+hd)
     :('Semanal: salario / (4.33 × '+hs+') = salario / '+(4.33*hs).toFixed(2)+' h/mes');
+  const ds=document.getElementById('vh-desc');
+  if(ds)ds.textContent=(valClave('modo_valor_hora')==='diaria_30')
+    ?('Base: mes comercial de 30 días; el día se divide entre las horas que escribas (2–7).')
+    :('Base: el año tiene 52 semanas → 4.33 semanas/mes × '+hs+' h = '+(4.33*hs).toFixed(0)+' h ordinarias/mes; las demás son extras.');
 }
 async function guardarParams(){
   const p={};

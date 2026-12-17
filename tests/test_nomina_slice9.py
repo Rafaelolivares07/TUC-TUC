@@ -199,6 +199,8 @@ check('aux no-empleado', N._auxilio_periodo(c, 5, 22, datetime(2026, 12, 1),
 TP = io.open(os.path.join(BASE, 'templates/nomina_parametros.html'), encoding='utf-8').read()
 check('params UI modo', 'data-clave="modo_valor_hora"' in TP and 'vh-hint' in TP
       and 'actualizarVhHint' in TP)
+check('params UI bases', 'vh-desc' in TP and '52 semanas' in TP
+      and 'title="Sobre horas NOCT' in TP)
 check('params UI recargos', all('data-clave="%s"' % k in TP for k in (
       'horas_dia_valor', 'rec_nocturno_pct', 'rec_ext_diurna_pct',
       'rec_ext_nocturna_pct', 'rec_dominical_pct', 'arl_nivel_default')))

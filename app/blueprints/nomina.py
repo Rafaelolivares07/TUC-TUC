@@ -68,16 +68,19 @@ _DDL = [
     )""",
     """CREATE TABLE IF NOT EXISTS nomina_empleados (
         id SERIAL PRIMARY KEY,
-        tercero_id INTEGER UNIQUE NOT NULL REFERENCES terceros(id),
+        tercero_id INTEGER NOT NULL REFERENCES terceros(id),
+        negocio_id INTEGER,
         salario_base NUMERIC(14,2) DEFAULT 0,
         auxilio_transporte NUMERIC(14,2) DEFAULT 0,
         activo BOOLEAN DEFAULT TRUE,
         semana_empieza_dia TEXT,
-        created_at TIMESTAMPTZ DEFAULT NOW()
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        UNIQUE (negocio_id, tercero_id)
     )""",
     """CREATE TABLE IF NOT EXISTS nomina_asistencia (
         id SERIAL PRIMARY KEY,
         tercero_id INTEGER NOT NULL REFERENCES terceros(id),
+        negocio_id INTEGER,
         entrada TIMESTAMPTZ,
         salida TIMESTAMPTZ,
         created_at TIMESTAMPTZ DEFAULT NOW()
@@ -85,6 +88,7 @@ _DDL = [
     """CREATE TABLE IF NOT EXISTS nomina_horas (
         id SERIAL PRIMARY KEY,
         tercero_id INTEGER NOT NULL REFERENCES terceros(id),
+        negocio_id INTEGER,
         fecha_hora TIMESTAMPTZ NOT NULL,
         tipologia TEXT NOT NULL,
         cantidad NUMERIC(8,2) NOT NULL DEFAULT 0,
@@ -95,6 +99,7 @@ _DDL = [
         desde TIMESTAMPTZ NOT NULL,
         hasta TIMESTAMPTZ NOT NULL,
         liquidador_usuario_id INTEGER,
+        negocio_id INTEGER,
         created_at TIMESTAMPTZ DEFAULT NOW()
     )""",
     """CREATE TABLE IF NOT EXISTS nomina_parametros_anuales (
@@ -131,6 +136,14 @@ def _asegurar_nomina(conn):
         " SELECT %s, clave, valor FROM nomina_parametros"
         " ON CONFLICT (anio, clave) DO NOTHING",
         (anio_actual,))
+    for _tb in ('nomina_empleados', 'nomina_asistencia', 'nomina_horas',
+                'nomina_liquidaciones'):
+        conn.execute("ALTER TABLE %s ADD COLUMN IF NOT EXISTS negocio_id INTEGER" % _tb)
+    conn.execute("ALTER TABLE nomina_empleados DROP CONSTRAINT IF EXISTS"
+                 " nomina_empleados_tercero_id_key")
+    conn.execute("ALTER TABLE nomina_empleados ADD CONSTRAINT"
+                 " nomina_empleados_negocio_tercero_key UNIQUE NULLS NOT DISTINCT"
+                 " (negocio_id, tercero_id)")
     conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
                  " semana_empieza_dia TEXT")
     # 2026-12-17: seed slice1 iba redondeado (1751000/249000); corrige
@@ -193,6 +206,41 @@ def _tercero_existe(conn, tercero_id):
         return None
     row = conn.execute("SELECT id FROM terceros WHERE id = %s", (tid,)).fetchone()
     return row['id'] if row else None
+
+
+def _resolver_negocio(conn, explicit=None):
+    """(negocio_id|None, err|None). Admin sin activo -> None (sin filtro);
+    resto sin activo -> 400. Explicito siempre se valida acceso."""
+    from .core import _tercero_de_sesion
+    cand = None
+    if explicit not in (None, ''):
+        try:
+            cand = int(explicit)
+        except (TypeError, ValueError):
+            return None, (jsonify({'ok': False, 'error': 'negocio invalido'}), 400)
+    if cand is None and session.get('active_negocio_id'):
+        try:
+            cand = int(session.get('active_negocio_id'))
+        except (TypeError, ValueError):
+            cand = None
+    if session.get('rol') == 'Administrador':
+        if cand is None:
+            return None, None
+        row = conn.execute(
+            "SELECT 1 FROM terceros WHERE id = %s AND tipo_tercero = 'negocio'",
+            (cand,)).fetchone()
+        if not row:
+            return None, (jsonify({'ok': False, 'error': 'negocio inexistente'}), 400)
+        return cand, None
+    if cand is None:
+        return None, (jsonify({'ok': False, 'error': 'elige negocio'}), 400)
+    tid = _tercero_de_sesion(conn, session)
+    row = conn.execute(
+        "SELECT 1 FROM terceros_negocios WHERE tercero_id = %s AND negocio_id = %s"
+        " AND activo = TRUE", (tid, cand)).fetchone() if tid else None
+    if not row:
+        return None, (jsonify({'ok': False, 'error': 'sin acceso al negocio'}), 403)
+    return cand, None
 
 
 # ---------------------------------------------------------------- festivos
@@ -394,11 +442,17 @@ def api_nomina_empleados_listar():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
+        cond, vals = '', []
+        if neg is not None:
+            cond, vals = 'WHERE e.negocio_id = %s', [neg]
         rows = conn.execute(
             "SELECT e.id, e.tercero_id, t.nombre, e.salario_base,"
             " e.auxilio_transporte, e.activo, e.semana_empieza_dia"
-            " FROM nomina_empleados e JOIN terceros t ON t.id = e.tercero_id"
-            " ORDER BY t.nombre").fetchall() or []
+            " FROM nomina_empleados e JOIN terceros t ON t.id = e.tercero_id "
+            + cond + " ORDER BY t.nombre", tuple(vals)).fetchall() or []
         return jsonify({'ok': True, 'empleados': [
             {'id': r['id'], 'tercero_id': r['tercero_id'], 'nombre': r['nombre'],
              'salario_base': float(r['salario_base'] or 0),
@@ -431,21 +485,26 @@ def api_nomina_empleados_crear():
         tid = _tercero_existe(conn, data.get('tercero_id'))
         if not tid:
             return jsonify({'ok': False, 'error': 'tercero inexistente'}), 400
+        neg, err = _resolver_negocio(conn, data.get('negocio_id'))
+        if err:
+            return err
+        if neg is None:
+            return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
         params = _params_dict(conn)
         sal = data.get('salario_base')
         aux = data.get('auxilio_transporte')
         sal = _num(params.get('salario_minimo')) if sal in (None, '') else _num(sal)
         aux = _num(params.get('auxilio_transporte')) if aux in (None, '') else _num(aux)
         row = conn.execute(
-            "INSERT INTO nomina_empleados (tercero_id, salario_base, auxilio_transporte,"
-            " semana_empieza_dia)"
-            " VALUES (%s, %s, %s, %s)"
-            " ON CONFLICT (tercero_id) DO UPDATE SET salario_base = EXCLUDED.salario_base,"
+            "INSERT INTO nomina_empleados (tercero_id, negocio_id, salario_base,"
+            " auxilio_transporte, semana_empieza_dia)"
+            " VALUES (%s, %s, %s, %s, %s)"
+            " ON CONFLICT (negocio_id, tercero_id) DO UPDATE SET salario_base = EXCLUDED.salario_base,"
             " auxilio_transporte = EXCLUDED.auxilio_transporte,"
             " semana_empieza_dia = EXCLUDED.semana_empieza_dia, activo = TRUE"
             " RETURNING id, tercero_id, salario_base, auxilio_transporte, activo,"
             " semana_empieza_dia",
-            (tid, sal, aux, dia)).fetchone()
+            (tid, neg, sal, aux, dia)).fetchone()
         conn.commit()
         return jsonify({'ok': True, 'empleado': {
             'id': row['id'], 'tercero_id': row['tercero_id'],
@@ -472,8 +531,14 @@ def api_nomina_asistencia_listar():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
         tid = request.args.get('tercero_id')
         conds, vals = [], []
+        if neg is not None:
+            conds.append('negocio_id = %s')
+            vals.append(neg)
         if tid:
             conds.append('tercero_id = %s')
             vals.append(int(tid))
@@ -515,10 +580,15 @@ def api_nomina_asistencia_crear():
         tid = _tercero_existe(conn, data.get('tercero_id'))
         if not tid:
             return jsonify({'ok': False, 'error': 'tercero inexistente'}), 400
+        neg, err = _resolver_negocio(conn, data.get('negocio_id'))
+        if err:
+            return err
+        if neg is None:
+            return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
         row = conn.execute(
-            "INSERT INTO nomina_asistencia (tercero_id, entrada, salida)"
-            " VALUES (%s, %s, %s) RETURNING id, tercero_id, entrada, salida",
-            (tid, data.get('entrada'), data.get('salida'))).fetchone()
+            "INSERT INTO nomina_asistencia (tercero_id, negocio_id, entrada, salida)"
+            " VALUES (%s, %s, %s, %s) RETURNING id, tercero_id, entrada, salida",
+            (tid, neg, data.get('entrada'), data.get('salida'))).fetchone()
         conn.commit()
         return jsonify({'ok': True, 'registro': {
             'id': row['id'], 'tercero_id': row['tercero_id'],
@@ -543,8 +613,14 @@ def api_nomina_horas_listar():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
         tid = request.args.get('tercero_id')
         conds, vals = [], []
+        if neg is not None:
+            conds.append('negocio_id = %s')
+            vals.append(neg)
         if tid:
             conds.append('tercero_id = %s')
             vals.append(int(tid))
@@ -596,11 +672,16 @@ def api_nomina_horas_crear():
         tid = _tercero_existe(conn, data.get('tercero_id'))
         if not tid:
             return jsonify({'ok': False, 'error': 'tercero inexistente'}), 400
+        neg, err = _resolver_negocio(conn, data.get('negocio_id'))
+        if err:
+            return err
+        if neg is None:
+            return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
         row = conn.execute(
-            "INSERT INTO nomina_horas (tercero_id, fecha_hora, tipologia, cantidad)"
-            " VALUES (%s, %s, %s, %s)"
+            "INSERT INTO nomina_horas (tercero_id, negocio_id, fecha_hora, tipologia, cantidad)"
+            " VALUES (%s, %s, %s, %s, %s)"
             " RETURNING id, tercero_id, fecha_hora, tipologia, cantidad",
-            (tid, data.get('fecha_hora'), tipo, cant)).fetchone()
+            (tid, neg, data.get('fecha_hora'), tipo, cant)).fetchone()
         conn.commit()
         return jsonify({'ok': True, 'hora': {
             'id': row['id'], 'tercero_id': row['tercero_id'],
@@ -632,7 +713,13 @@ def api_nomina_horas_totales():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
         cond, vals = 'tercero_id = %s', [tid]
+        if neg is not None:
+            cond += ' AND negocio_id = %s'
+            vals.append(neg)
         if request.args.get('desde'):
             cond += ' AND fecha_hora >= %s'
             vals.append(request.args.get('desde'))
@@ -691,7 +778,13 @@ def api_nomina_asistencia_resumen():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
         cond, vals = 'WHERE 1=1', []
+        if neg is not None:
+            cond += ' AND a.negocio_id = %s'
+            vals.append(neg)
         if desde:
             cond += ' AND a.entrada >= %s'
             vals.append(desde)
@@ -730,6 +823,9 @@ def api_nomina_asistencia_editar(rid):
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, data.get('negocio_id'))
+        if err:
+            return err
         sets, vals = [], []
         if 'entrada' in data:
             sets.append('entrada = %s')
@@ -738,9 +834,11 @@ def api_nomina_asistencia_editar(rid):
             sets.append('salida = %s')
             vals.append(data.get('salida'))
         vals.append(rid)
+        if neg is not None:
+            vals.append(neg)
         row = conn.execute(
-            "UPDATE nomina_asistencia SET " + ', '.join(sets) + " WHERE id = %s"
-            " RETURNING id, tercero_id, entrada, salida", tuple(vals)).fetchone()
+            "UPDATE nomina_asistencia SET " + ', '.join(sets) + " WHERE id = %s" + (" AND negocio_id = %s" if neg is not None else "")
+            + " RETURNING id, tercero_id, entrada, salida", tuple(vals)).fetchone()
         if not row:
             conn.rollback()
             return jsonify({'ok': False, 'error': 'registro inexistente'}), 404
@@ -790,12 +888,18 @@ def api_nomina_liquidaciones_listar():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
+        cond, vals = '', []
+        if neg is not None:
+            cond, vals = 'WHERE l.negocio_id = %s', [neg]
         rows = conn.execute(
             "SELECT l.id, l.desde, l.hasta, l.liquidador_usuario_id,"
             " COUNT(h.id) AS lineas, COALESCE(SUM(h.cantidad), 0) AS horas"
             " FROM nomina_liquidaciones l"
-            " LEFT JOIN nomina_liquidacion_horas h ON h.liquidacion_id = l.id"
-            " GROUP BY l.id ORDER BY l.id DESC LIMIT 100").fetchall() or []
+            " LEFT JOIN nomina_liquidacion_horas h ON h.liquidacion_id = l.id "
+            + cond + " GROUP BY l.id ORDER BY l.id DESC LIMIT 100", tuple(vals)).fetchall() or []
         return jsonify({'ok': True, 'liquidaciones': [
             {'id': r['id'], 'desde': r['desde'].isoformat(),
              'hasta': r['hasta'].isoformat(),
@@ -836,15 +940,20 @@ def api_nomina_liquidaciones_crear():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, data.get('negocio_id'))
+        if err:
+            return err
+        if neg is None:
+            return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
         for i, ln in enumerate(lineas):
             if not _tercero_existe(conn, ln.get('tercero_id')):
                 return jsonify({'ok': False,
                                 'error': 'linea %d: tercero inexistente' % (i + 1)}), 400
         liq = conn.execute(
-            "INSERT INTO nomina_liquidaciones (desde, hasta, liquidador_usuario_id)"
-            " VALUES (%s, %s, %s) RETURNING id, desde, hasta",
+            "INSERT INTO nomina_liquidaciones (desde, hasta, liquidador_usuario_id, negocio_id)"
+            " VALUES (%s, %s, %s, %s) RETURNING id, desde, hasta",
             (data.get('desde'), data.get('hasta'),
-             session.get('usuario_id'))).fetchone()
+             session.get('usuario_id'), neg)).fetchone()
         for ln in lineas:
             conn.execute(
                 "INSERT INTO nomina_liquidacion_horas"
@@ -947,7 +1056,13 @@ def api_nomina_clasificacion():
             tope = float(params.get('horas_semana_ordinarias', 42))
         except (TypeError, ValueError):
             tope = 42.0
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
         cond, vals = 'tercero_id = %s', [tid]
+        if neg is not None:
+            cond += ' AND negocio_id = %s'
+            vals.append(neg)
         if desde:
             cond += ' AND entrada >= %s'
             vals.append(desde)
@@ -1072,6 +1187,9 @@ def api_nomina_auxilio():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
         import calendar
         params = _params_dict(conn, mes.year)
         emp = conn.execute(
@@ -1098,12 +1216,12 @@ def api_nomina_auxilio():
         d2 = '%04d-%02d-%02dT23:59' % (mes.year, mes.month, ultimo)
         rows = conn.execute(
             "SELECT entrada, salida FROM nomina_asistencia"
-            " WHERE tercero_id = %s AND entrada >= %s AND entrada <= %s",
-            (tid, d1, d2)).fetchall() or []
+            " WHERE tercero_id = %s AND entrada >= %s AND entrada <= %s" + (" AND negocio_id = %s" if neg is not None else ""),
+            ((tid, d1, d2) + ((neg,) if neg is not None else ()))).fetchall() or []
         hrows = conn.execute(
             "SELECT fecha_hora FROM nomina_horas"
-            " WHERE tercero_id = %s AND fecha_hora >= %s AND fecha_hora <= %s",
-            (tid, d1, d2)).fetchall() or []
+            " WHERE tercero_id = %s AND fecha_hora >= %s AND fecha_hora <= %s" + (" AND negocio_id = %s" if neg is not None else ""),
+            ((tid, d1, d2) + ((neg,) if neg is not None else ()))).fetchall() or []
         sem = {}
         dias = set()
         for r in rows:

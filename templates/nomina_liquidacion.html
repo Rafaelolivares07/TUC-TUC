@@ -32,6 +32,12 @@ details.blk summary{cursor:pointer;padding:8px 12px;font-weight:700;font-size:13
 <span class="font-black text-lg">TT</span>
 <span class="text-sm text-slate-300">Nómina — Liquidación</span>
 <span class="text-xs bg-emerald-600 px-2 py-0.5 rounded">desk</span>
+<span class="text-xs bg-indigo-600 px-2 py-0.5 rounded" title="Negocio seleccionado">🏢 {{ negocio_activo.nombre if negocio_activo else 'Sin negocio' }}</span>
+{% if session_negocios|length > 1 %}
+<select onchange="cambiarNegocio(this.value)" class="text-xs bg-slate-700 px-2 py-1 rounded-lg" title="Cambiar negocio">
+{% for neg in session_negocios %}<option value="{{ neg.id }}" {% if negocio_activo and neg.id == negocio_activo.id %}selected{% endif %}>{{ neg.nombre }}</option>{% endfor %}
+</select>
+{% endif %}
 </div>
 <a href="/portal" class="text-sm bg-slate-700 px-3 py-1.5 rounded-lg hover:bg-slate-600">Inicio</a>
 </header>
@@ -196,6 +202,7 @@ async function cargarHistorial(){
       :'<p class="text-gray-500 text-sm">Sin liquidaciones todavía.</p>';
   }catch(e){}
 }
+function cambiarNegocio(id){fetch('/api/session/switch-negocio/'+id,{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok)location.reload();else toast('No se pudo cambiar','err');});}
 initRango();
 </script>
 </body>

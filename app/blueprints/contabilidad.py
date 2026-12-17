@@ -1303,6 +1303,21 @@ def _verificar_periodo_cerrado(conn, negocio_id, fecha):
 
 # ── Motor contable ────────────────────────────────────────────
 
+def _tercero_linea(variables, var_codigo, tipo_mov, defecto):
+    """Tercero por linea: variables["tercero_D_<var>"|"tercero_C_<var>"],
+    respaldo variables["tercero_<var>"], defecto el tercero del llamado."""
+    if var_codigo and isinstance(variables, dict):
+        for k in ('tercero_%s_%s' % (tipo_mov, var_codigo),
+                  'tercero_%s' % var_codigo):
+            v = variables.get(k)
+            if v not in (None, ''):
+                try:
+                    return int(v)
+                except (TypeError, ValueError):
+                    return defecto
+    return defecto
+
+
 def _ejecutar_asiento_automatico(conn, negocio_id, tipo_doc_identificador, variables,
                                   registrado_por=None, fecha=None, descripcion_override=None,
                                   origen_tipo=None, origen_id=None,
@@ -1449,6 +1464,9 @@ def _ejecutar_asiento_automatico(conn, negocio_id, tipo_doc_identificador, varia
                 'concepto':      linea['cuenta_nombre'],
                 'tipo_mov':      linea['tipo_mov'],
                 'monto':         abs(monto),
+                'var_codigo':    linea.get('var_codigo'),
+                'tercero_id':    _tercero_linea(variables, linea.get('var_codigo'),
+                                               linea['tipo_mov'], tercero_id),
             })
 
     # Agregar líneas de ingresos categorizados (si existen)
@@ -1852,7 +1870,7 @@ def _ejecutar_asiento_automatico(conn, negocio_id, tipo_doc_identificador, varia
         # Validación y control de saldos por documento
         c_doc = conn.execute("SELECT maneja_documentos, naturaleza FROM cuentas_puc WHERE id = %s", (m['cuenta_puc_id'],)).fetchone()
         if c_doc and c_doc['maneja_documentos']:
-            t_id = tercero_id
+            t_id = m.get('tercero_id') or tercero_id
             t_doc = tipo_documento_fisico or tipo_doc_codigo
             d_num = documento_numero_fisico or str(num_doc)
             
@@ -1925,7 +1943,7 @@ def _ejecutar_asiento_automatico(conn, negocio_id, tipo_doc_identificador, varia
             RETURNING id
         """, (negocio_id, comp_id, m['cuenta_puc_id'], m['cuenta_codigo'],
               m['concepto'], 'debito' if m['tipo_mov'] == 'D' else 'credito',
-              m['monto'], registrado_por, tercero_id,
+              m['monto'], registrado_por, m.get('tercero_id') or tercero_id,
               tipo_doc['id'], (documento_numero_fisico or (str(num_doc) if num_doc is not None else '')), fecha_uso, tipo_doc_codigo, origen_tipo, origen_id, desc,
               m.get('producto_id'), m.get('producto_padre_id'), centro_utilidad_id or 1)).fetchone()
 

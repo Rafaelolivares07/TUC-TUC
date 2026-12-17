@@ -67,6 +67,14 @@ RUBRO_NOMBRES['total_nomina'] = 'Total'
 _DEVENGOS = ('sal_ordinario', 'hextras', 'rec_nocturno', 'dom_festivos', 'aux_transporte')
 _DEDUC = ('ded_salud', 'ded_pension', 'ded_fsp')
 _PREST = ('pres_cesantias', 'pres_intereses', 'pres_prima', 'pres_vacaciones')
+RUBRO_ENTIDAD = {
+    'ded_salud': 'eps_id', 'ss_salud': 'eps_id',
+    'ded_pension': 'afp_id', 'ss_pension': 'afp_id',
+    'ss_arl': 'arl_id',
+    'paraf_caja': 'caja_id', 'paraf_sena': 'caja_id', 'paraf_icbf': 'caja_id',
+    'pres_cesantias': 'fondo_cesantias_id',
+}
+_RUBROS_FONDO = set(RUBRO_ENTIDAD) | {'ded_fsp'}
 
 # Parametros generales iniciales (editables en UI; piso legal 2026).
 PARAMS_SEED = {
@@ -214,6 +222,16 @@ def _asegurar_nomina(conn):
                  " semana_empieza_dia TEXT")
     conn.execute("ALTER TABLE nomina_liquidaciones ADD COLUMN IF NOT EXISTS"
                  " comprobantes JSONB DEFAULT '[]'")
+    conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
+                 " eps_id INTEGER REFERENCES terceros(id)")
+    conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
+                 " afp_id INTEGER REFERENCES terceros(id)")
+    conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
+                 " arl_id INTEGER REFERENCES terceros(id)")
+    conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
+                 " caja_id INTEGER REFERENCES terceros(id)")
+    conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
+                 " fondo_cesantias_id INTEGER REFERENCES terceros(id)")
     # 2026-12-17: seed slice1 iba redondeado (1751000/249000); corrige
     # solo si conserva esos valores (respeta edicion del usuario).
     conn.execute("UPDATE nomina_parametros SET valor = '1750905'"
@@ -545,15 +563,27 @@ def api_nomina_empleados_listar():
             cond, vals = 'WHERE e.negocio_id = %s', [neg]
         rows = conn.execute(
             "SELECT e.id, e.tercero_id, t.nombre, e.salario_base,"
-            " e.auxilio_transporte, e.activo, e.semana_empieza_dia"
+            " e.auxilio_transporte, e.activo, e.semana_empieza_dia,"
+            " e.eps_id, e.afp_id, e.arl_id, e.caja_id, e.fondo_cesantias_id,"
+            " t1.nombre AS eps_nom, t2.nombre AS afp_nom, t3.nombre AS arl_nom,"
+            " t4.nombre AS caja_nom, t5.nombre AS fondo_nom"
             " FROM nomina_empleados e JOIN terceros t ON t.id = e.tercero_id "
+            " LEFT JOIN terceros t1 ON t1.id = e.eps_id"
+            " LEFT JOIN terceros t2 ON t2.id = e.afp_id"
+            " LEFT JOIN terceros t3 ON t3.id = e.arl_id"
+            " LEFT JOIN terceros t4 ON t4.id = e.caja_id"
+            " LEFT JOIN terceros t5 ON t5.id = e.fondo_cesantias_id "
             + cond + " ORDER BY t.nombre", tuple(vals)).fetchall() or []
         return jsonify({'ok': True, 'empleados': [
             {'id': r['id'], 'tercero_id': r['tercero_id'], 'nombre': r['nombre'],
              'salario_base': float(r['salario_base'] or 0),
              'auxilio_transporte': float(r['auxilio_transporte'] or 0),
              'activo': bool(r['activo']),
-             'semana_empieza_dia': r['semana_empieza_dia']} for r in rows]})
+             'semana_empieza_dia': r['semana_empieza_dia'],
+             'entidades': {k: ({'id': r[c], 'nombre': r[n]} if r[c] else None)
+                          for k, c, n in (('eps', 'eps_id', 'eps_nom'), ('afp', 'afp_id', 'afp_nom'),
+                                          ('arl', 'arl_id', 'arl_nom'), ('caja', 'caja_id', 'caja_nom'),
+                                          ('fondo', 'fondo_cesantias_id', 'fondo_nom'))}} for r in rows]})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -590,23 +620,37 @@ def api_nomina_empleados_crear():
         aux = data.get('auxilio_transporte')
         sal = _num(params.get('salario_minimo')) if sal in (None, '') else _num(sal)
         aux = _num(params.get('auxilio_transporte')) if aux in (None, '') else _num(aux)
+        ent = {}
+        for _col in ('eps_id', 'afp_id', 'arl_id', 'caja_id', 'fondo_cesantias_id'):
+            _v = data.get(_col)
+            if _v in (None, ''):
+                ent[_col] = None
+            else:
+                ent[_col] = _tercero_existe(conn, _v)
+                if not ent[_col]:
+                    return jsonify({'ok': False, 'error': 'entidad invalida: %s' % _col}), 400
         row = conn.execute(
             "INSERT INTO nomina_empleados (tercero_id, negocio_id, salario_base,"
-            " auxilio_transporte, semana_empieza_dia)"
-            " VALUES (%s, %s, %s, %s, %s)"
+            " auxilio_transporte, semana_empieza_dia, eps_id, afp_id, arl_id, caja_id, fondo_cesantias_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (negocio_id, tercero_id) DO UPDATE SET salario_base = EXCLUDED.salario_base,"
             " auxilio_transporte = EXCLUDED.auxilio_transporte,"
-            " semana_empieza_dia = EXCLUDED.semana_empieza_dia, activo = TRUE"
+            " semana_empieza_dia = EXCLUDED.semana_empieza_dia, activo = TRUE,"
+            " eps_id = EXCLUDED.eps_id, afp_id = EXCLUDED.afp_id, arl_id = EXCLUDED.arl_id,"
+            " caja_id = EXCLUDED.caja_id, fondo_cesantias_id = EXCLUDED.fondo_cesantias_id"
             " RETURNING id, tercero_id, salario_base, auxilio_transporte, activo,"
-            " semana_empieza_dia",
-            (tid, neg, sal, aux, dia)).fetchone()
+            " semana_empieza_dia, eps_id, afp_id, arl_id, caja_id, fondo_cesantias_id",
+            (tid, neg, sal, aux, dia, ent['eps_id'], ent['afp_id'], ent['arl_id'],
+             ent['caja_id'], ent['fondo_cesantias_id'])).fetchone()
         conn.commit()
         return jsonify({'ok': True, 'empleado': {
             'id': row['id'], 'tercero_id': row['tercero_id'],
             'salario_base': float(row['salario_base'] or 0),
             'auxilio_transporte': float(row['auxilio_transporte'] or 0),
             'activo': bool(row['activo']),
-            'semana_empieza_dia': row['semana_empieza_dia']}})
+            'semana_empieza_dia': row['semana_empieza_dia'],
+            'entidades': {k: row[c] for k, c in (('eps', 'eps_id'), ('afp', 'afp_id'),
+                          ('arl', 'arl_id'), ('caja', 'caja_id'), ('fondo', 'fondo_cesantias_id'))}}})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -1808,6 +1852,21 @@ def _doc_nomina_asegurar(conn, neg, tid=None):
         " RETURNING id, codigo, nombre, tipo_movimiento", (neg,)).fetchone(), None
 
 
+def _tercero_rubro(conn, nb, tid, rubro, map_tercero):
+    """Entidad del rubro: empleado > mapeo > trabajador (solo rubros worker)."""
+    col = RUBRO_ENTIDAD.get(rubro)
+    if col:
+        emp = conn.execute(
+            "SELECT %s AS ent FROM nomina_empleados WHERE tercero_id = %%s AND negocio_id = %%s" % col,
+            (tid, nb)).fetchone()
+        if emp and emp['ent']:
+            return emp['ent']
+        return map_tercero or None
+    if rubro == 'ded_fsp':
+        return map_tercero or None
+    return tid
+
+
 def _mapeo_sync_param(conn, neg, tipo_doc_id, mmap):
     """(pid, None) volcado mapeo -> param del doc (reemplazo quirurgico nomina)."""
     pid = _param_upsert(conn, neg, tipo_doc_id, 'Mapeo nomina - causacion')
@@ -1867,30 +1926,40 @@ def api_nomina_contabilizar(lid):
         if not vrows:
             return jsonify({'ok': False, 'error': 'valoriza primero'}), 400
         mrows = conn.execute(
-            "SELECT rubro, cuenta_gasto_id, cuenta_cxp_id FROM nomina_mapeo WHERE negocio_id = %s",
+            "SELECT rubro, cuenta_gasto_id, cuenta_cxp_id, tercero_id FROM nomina_mapeo WHERE negocio_id = %s",
             (nb,)).fetchall() or []
-        mmap = {r['rubro']: (r['cuenta_gasto_id'], r['cuenta_cxp_id']) for r in mrows}
+        mmap = {r['rubro']: (r['cuenta_gasto_id'], r['cuenta_cxp_id'], r['tercero_id']) for r in mrows}
         falta = sorted({r['rubro'] for r in vrows if r['rubro'] != 'total_nomina'}
-                       - {k for k, (g, c) in mmap.items() if g and c})
+                       - {k for k, (g, c, _t) in mmap.items() if g and c})
         if falta:
             return jsonify({'ok': False, 'error': 'mapeo incompleto: %s' % ', '.join(falta)}), 400
         doc, derr = _doc_nomina_asegurar(conn, nb, data.get('tipo_doc_id'))
         if derr:
             return jsonify({'ok': False, 'error': derr}), 400
-        _pid, perr = _mapeo_sync_param(conn, nb, doc['id'], mmap)
+        _pid, perr = _mapeo_sync_param(conn, nb, doc['id'],
+                                           {k: v[:2] for k, v in mmap.items()})
         if perr:
             conn.rollback()
             return jsonify({'ok': False, 'error': perr}), 400
         emp = {}
         for r in vrows:
-            e = emp.setdefault(r['tercero_id'], {'nombre': r['nombre'], 'vars': {}})
+            e = emp.setdefault(r['tercero_id'], {'nombre': r['nombre'], 'vars': {}, 'over': {}})
             if r['rubro'] != 'total_nomina':
                 e['vars'][r['rubro']] = float(r['valor'])
+        for tid, e in emp.items():
+            for rub in e['vars']:
+                if rub in _RUBROS_FONDO:
+                    mt = mmap.get(rub, (None, None, None))[2]
+                    t = _tercero_rubro(conn, nb, tid, rub, mt)
+                    if not t:
+                        conn.rollback()
+                        return jsonify({'ok': False, 'error': 'falta entidad: %s / %s' % (e['nombre'], rub)}), 400
+                    e['over']['tercero_C_' + rub] = t
         comp_ids, dev = [], 0.0
         _DEV = ('sal_ordinario', 'hextras', 'rec_nocturno', 'dom_festivos', 'aux_transporte')
         fhasta = liq['hasta'].date() if hasattr(liq['hasta'], 'date') else liq['hasta']
         for tid, e in emp.items():
-            cid = _asiento_auto(conn, nb, doc['id'], e['vars'],
+            cid = _asiento_auto(conn, nb, doc['id'], dict(e['vars'], **e['over']),
                                 registrado_por=session.get('usuario_id'),
                                 origen_tipo='nomina', origen_id=lid, tercero_id=tid,
                                 tipo_documento_fisico=doc['codigo'], fecha=fhasta,

@@ -90,12 +90,16 @@ class _Conn:
                 {'tercero_id': 21, 'nombre': 'Ana', 'rubro': 'ded_salud', 'valor': 36000.0},
                 {'tercero_id': 22, 'nombre': 'Beto', 'rubro': 'sal_ordinario', 'valor': 800000.0},
                 {'tercero_id': 22, 'nombre': 'Beto', 'rubro': 'total_nomina', 'valor': 800000.0}])
+        if 'AS ent FROM nomina_empleados' in sql:
+            return _Cur({'ent': 44})
         if 'FROM nomina_mapeo WHERE negocio_id' in sql:
             if self.mode == 'sinmap':
                 return _Cur(None, [])
             return _Cur(None, [
-                {'rubro': 'sal_ordinario', 'cuenta_gasto_id': 701, 'cuenta_cxp_id': 800},
-                {'rubro': 'ded_salud', 'cuenta_gasto_id': 800, 'cuenta_cxp_id': 801}])
+                {'rubro': 'sal_ordinario', 'cuenta_gasto_id': 701, 'cuenta_cxp_id': 800,
+                 'tercero_id': None},
+                {'rubro': 'ded_salud', 'cuenta_gasto_id': 800, 'cuenta_cxp_id': 801,
+                 'tercero_id': 45}])
         if 'INSERT INTO parametros_contables_negocio' in sql:
             return _Cur({'id': 101})
         if 'v.modulo !=' in sql:

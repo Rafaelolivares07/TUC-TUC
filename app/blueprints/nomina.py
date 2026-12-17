@@ -45,6 +45,8 @@ PARAMS_SEED = {
     'arl_nivel_3_pct': '2.436',
     'arl_nivel_4_pct': '4.350',
     'arl_nivel_5_pct': '6.960',
+    'hora_nocturna_desde': '19',
+    'hora_nocturna_hasta': '6',
 }
 
 _DDL = [
@@ -749,8 +751,8 @@ def api_nomina_liquidaciones_crear():
 
 
 # --------------------------------------- clasificacion automatica (slice3)
-def _fragmentar_jornada(ini, fin):
-    """Fragmentos (inicio, fin) cortados en 00/06/21 de cada dia (Bogota)."""
+def _fragmentar_jornada(ini, fin, ini_noche=19, fin_noche=6):
+    """Fragmentos (inicio, fin) cortados en 00/inicio/fin noche (Bogota)."""
     from datetime import timedelta
     frags = []
     cur = ini.astimezone(BOGOTA)
@@ -760,8 +762,8 @@ def _fragmentar_jornada(ini, fin):
     while cur < fin:
         d = cur.date()
         base = datetime(d.year, d.month, d.day, tzinfo=BOGOTA)
-        cortes = [base, base + timedelta(hours=6), base + timedelta(hours=21),
-                  base + timedelta(days=1)]
+        cortes = [base, base + timedelta(hours=fin_noche),
+                  base + timedelta(hours=ini_noche), base + timedelta(days=1)]
         siguientes = [c for c in cortes if c > cur]
         nxt = min(siguientes) if siguientes else fin
         nxt = min(nxt, fin)
@@ -772,24 +774,24 @@ def _fragmentar_jornada(ini, fin):
     return frags
 
 
-def _es_nocturno(dt):
-    return dt.hour >= 21 or dt.hour < 6
+def _es_nocturno(dt, ini_noche=19, fin_noche=6):
+    return dt.hour >= ini_noche or dt.hour < fin_noche
 
 
-def clasificar_marcas(registros, festivos):
+def clasificar_marcas(registros, festivos, ini_noche=19, fin_noche=6):
     """registros: [(entrada, salida)] aware; festivos: set[date].
     Nocturna manda sobre festivo; domingo/festivo diurno -> FEST."""
     tot = {'ORD': 0.0, 'NOCT': 0.0, 'FEST': 0.0}
     for ini, fin in registros:
         if not ini or not fin:
             continue
-        for a, b in _fragmentar_jornada(ini, fin):
+        for a, b in _fragmentar_jornada(ini, fin, ini_noche, fin_noche):
             h = (b - a).total_seconds() / 3600.0
             if h <= 0:
                 continue
             f = a.date()
             fes = f in festivos or f.weekday() == 6
-            if _es_nocturno(a):
+            if _es_nocturno(a, ini_noche, fin_noche):
                 tot['NOCT'] += h
             elif fes:
                 tot['FEST'] += h
@@ -833,8 +835,17 @@ def api_nomina_clasificacion():
                 str(f), '%Y-%m-%d').date())
         regs = [(r['entrada'], r['salida']) for r in rows]
         cerrados = sum(1 for i, f in regs if i and f)
+        params = _params_dict(conn)
+        try:
+            ini_n = int(float(params.get('hora_nocturna_desde', 19)))
+            fin_n = int(float(params.get('hora_nocturna_hasta', 6)))
+        except (TypeError, ValueError):
+            ini_n, fin_n = 19, 6
+        if not 0 <= ini_n <= 23 or not 0 <= fin_n <= 23:
+            ini_n, fin_n = 19, 6
         return jsonify({'ok': True, 'tercero_id': tid,
-                        'clasificacion': clasificar_marcas(regs, fest),
+                        'clasificacion': clasificar_marcas(regs, fest, ini_n, fin_n),
+                        'hora_nocturna_desde': ini_n, 'hora_nocturna_hasta': fin_n,
                         'registros': len(regs), 'cerrados': cerrados})
     except Exception as e:
         conn.rollback()

@@ -2261,6 +2261,7 @@ _ICONOS_MENU = {
     'farmacia': 'bi-cash-coin',
     'core': 'bi-grid',
     'auth': 'bi-key',
+    'nomina': 'bi-wallet2',
     'admin_agent': 'bi-hdd-network',
     'rockola': 'bi-music-note-beamed',
     'domotica': 'bi-lightbulb',

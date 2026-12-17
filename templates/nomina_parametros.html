@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nómina — Parámetros</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
+.mono{font-family:'JetBrains Mono',monospace}
+.card{background:#fff;border-radius:14px;box-shadow:0 1px 4px rgba(0,0,0,.08);padding:18px}
+.lbl{font-size:12px;font-weight:700;color:#374151;text-transform:uppercase;margin-bottom:4px;display:block}
+.inp{width:100%;border:1px solid #d1d5db;border-radius:8px;padding:8px 10px;font-size:15px}
+.inp:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+#toasts{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{background:#111827;color:#fff;padding:10px 18px;border-radius:10px;font-size:14px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.toast.ok{background:#047857}.toast.err{background:#b91c1c}
+details.fest{border:1px solid #e5e7eb;border-radius:10px;padding:12px;background:#f9fafb}
+details.fest summary{cursor:pointer;font-weight:800;color:#1f2937}
+.fest-row{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px}
+</style>
+</head>
+<body>
+<header class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between sticky top-0 z-50">
+<div class="flex items-center gap-3">
+<span class="font-black text-lg">TT</span>
+<span class="text-sm text-slate-300">Nómina — Parámetros</span>
+<span class="text-xs bg-emerald-600 px-2 py-0.5 rounded">desk</span>
+</div>
+<a href="/portal" class="text-sm bg-slate-700 px-3 py-1.5 rounded-lg hover:bg-slate-600">Inicio</a>
+</header>
+
+<main class="max-w-3xl mx-auto p-4 flex flex-col gap-4" data-marker="nomina-params-v1">
+<h1 class="text-2xl font-black text-gray-900">Nómina — Parámetros generales</h1>
+<p class="text-sm text-gray-500 -mt-2">Piso legal y fórmulas base. Al grabar un empleado, salario y auxilio arrancan en estos valores.</p>
+
+<section class="card">
+<h2 class="font-extrabold text-gray-800 mb-3">💰 Salario y auxilio</h2>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+<div><label class="lbl">Salario mínimo ($)</label><input class="inp mono" data-clave="salario_minimo" inputmode="numeric"></div>
+<div><label class="lbl">Auxilio transporte ($)</label><input class="inp mono" data-clave="auxilio_transporte" inputmode="numeric"></div>
+</div>
+</section>
+
+<section class="card">
+<h2 class="font-extrabold text-gray-800 mb-3">📊 Prestaciones (%)</h2>
+<div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+<div><label class="lbl">Cesantías</label><input class="inp mono" data-clave="cesantias_pct" inputmode="decimal"></div>
+<div><label class="lbl">Int. cesantías</label><input class="inp mono" data-clave="intereses_cesantias_pct" inputmode="decimal"></div>
+<div><label class="lbl">Prima</label><input class="inp mono" data-clave="prima_pct" inputmode="decimal"></div>
+<div><label class="lbl">Vacaciones</label><input class="inp mono" data-clave="vacaciones_pct" inputmode="decimal"></div>
+</div>
+</section>
+
+<section class="card">
+<h2 class="font-extrabold text-gray-800 mb-3">🏥 Seguridad social (%)</h2>
+<div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+<div><label class="lbl">Salud empleador</label><input class="inp mono" data-clave="salud_empleador_pct" inputmode="decimal"></div>
+<div><label class="lbl">Salud empleado</label><input class="inp mono" data-clave="salud_empleado_pct" inputmode="decimal"></div>
+<div><label class="lbl">Pensión empleador</label><input class="inp mono" data-clave="pension_empleador_pct" inputmode="decimal"></div>
+<div><label class="lbl">Pensión empleado</label><input class="inp mono" data-clave="pension_empleado_pct" inputmode="decimal"></div>
+</div>
+<h3 class="font-bold text-gray-700 mt-4 mb-2 text-sm">Riesgos laborales ARL por nivel (%)</h3>
+<div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+<div><label class="lbl">Nivel 1</label><input class="inp mono" data-clave="arl_nivel_1_pct" inputmode="decimal"></div>
+<div><label class="lbl">Nivel 2</label><input class="inp mono" data-clave="arl_nivel_2_pct" inputmode="decimal"></div>
+<div><label class="lbl">Nivel 3</label><input class="inp mono" data-clave="arl_nivel_3_pct" inputmode="decimal"></div>
+<div><label class="lbl">Nivel 4</label><input class="inp mono" data-clave="arl_nivel_4_pct" inputmode="decimal"></div>
+<div><label class="lbl">Nivel 5</label><input class="inp mono" data-clave="arl_nivel_5_pct" inputmode="decimal"></div>
+</div>
+</section>
+
+<section class="card">
+<details class="fest" id="festBox">
+<summary>📅 Festivos Colombia (colapsable, editables aquí y en Parámetros)</summary>
+<div class="mt-3 mb-3 grid grid-cols-1 md:grid-cols-3 gap-2">
+<input type="date" id="fest-fecha" class="inp">
+<input type="text" id="fest-nombre" placeholder="Nombre del festivo" class="inp">
+<button onclick="agregarFestivo()" class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 font-bold">+ Agregar</button>
+</div>
+<div id="fest-lista" class="flex flex-col gap-2"></div>
+</details>
+</section>
+
+<button onclick="guardarParams()" class="bg-blue-600 text-white font-extrabold py-3 rounded-xl hover:bg-blue-700 text-lg">💾 Guardar parámetros</button>
+</main>
+
+<div id="toasts"></div>
+<script>
+function toast(msg, cls){
+  const t=document.createElement('div');t.className='toast '+(cls||'');t.textContent=msg;
+  document.getElementById('toasts').appendChild(t);setTimeout(()=>t.remove(),3200);
+}
+async function api(url, opt){
+  const r=await fetch(url, opt);const d=await r.json().catch(()=>({ok:false,error:'respuesta no JSON'}));
+  if(!r.ok||!d.ok) throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
+async function cargarParams(){
+  try{
+    const d=await api('/api/nomina/parametros');
+    document.querySelectorAll('[data-clave]').forEach(el=>{el.value=d.parametros[el.dataset.clave]??'';});
+  }catch(e){toast('No cargaron parámetros: '+e.message,'err');}
+}
+async function guardarParams(){
+  const p={};
+  document.querySelectorAll('[data-clave]').forEach(el=>{p[el.dataset.clave]=el.value.trim();});
+  try{await api('/api/nomina/parametros',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({parametros:p})});toast('Parámetros guardados','ok');}
+  catch(e){toast('Error: '+e.message,'err');}
+}
+async function cargarFestivos(){
+  try{
+    const d=await api('/api/parametros/festivos');
+    const c=document.getElementById('fest-lista');
+    if(!d.festivos.length){c.innerHTML='<p class="text-center text-gray-500 py-4">No hay festivos registrados</p>';return;}
+    c.innerHTML=d.festivos.map(f=>{
+      const fh=new Date(f.fecha+'T00:00:00').toLocaleDateString('es-CO',{day:'numeric',month:'short',year:'numeric'});
+      return '<div class="fest-row"><span class="font-bold text-gray-800">'+fh+'</span><span class="text-gray-600 flex-1">- '+f.nombre+'</span><button onclick="eliminarFestivo('+f.id+')" class="text-red-600 font-bold px-2">✕</button></div>';
+    }).join('');
+  }catch(e){toast('No cargaron festivos: '+e.message,'err');}
+}
+async function agregarFestivo(){
+  const fecha=document.getElementById('fest-fecha').value,nombre=document.getElementById('fest-nombre').value.trim();
+  if(!fecha||!nombre){toast('Completa fecha y nombre','err');return;}
+  try{await api('/api/parametros/festivos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fecha,nombre})});
+    document.getElementById('fest-fecha').value='';document.getElementById('fest-nombre').value='';cargarFestivos();toast('Festivo guardado','ok');}
+  catch(e){toast('Error: '+e.message,'err');}
+}
+async function eliminarFestivo(id){
+  if(!confirm('¿Eliminar este festivo?'))return;
+  try{await api('/api/parametros/festivos/'+id,{method:'DELETE'});cargarFestivos();}
+  catch(e){toast('Error: '+e.message,'err');}
+}
+cargarParams();cargarFestivos();
+</script>
+</body>
+</html>

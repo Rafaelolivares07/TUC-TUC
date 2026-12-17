@@ -67,25 +67,25 @@ class _Conn:
         self.commits += 1
 
 
-# 1. semilla inserta 75 filas nuevas (74 HEAD + 1 Gastos fijos Tesoreria 2026-12-05)
+# 1. semilla inserta 77 filas nuevas (76 HEAD + 1 Nomina-Parametros 2026-12-17; HEAD venia rojo: Ventas por Mes 12-12 entro sin bump)
 c = _Conn(existe=False)
 _asegurar_pantallas_catalogo(c)
 stmts = ' '.join(c.stmts)
 check('seed crea tabla', 'CREATE TABLE IF NOT EXISTS pantallas' in stmts)
 check('seed 8 columnas', stmts.count('ADD COLUMN IF NOT EXISTS') == 8)
 check('seed indice unico', 'ux_pantallas_clave' in stmts)
-check('seed 75 inserts', sum('INSERT INTO pantallas' in s for s in c.stmts) == 75)
+check('seed 77 inserts', sum('INSERT INTO pantallas' in s for s in c.stmts) == 77)
 _dels = [s for s in c.stmts if s.strip().startswith('DELETE')]
-check('seed delete solo huerfanos', len(_dels) == 75 and all('NOT EXISTS (SELECT 1 FROM permisos_terceros' in s for s in _dels))
+check('seed delete solo huerfanos', len(_dels) == 77 and all('NOT EXISTS (SELECT 1 FROM permisos_terceros' in s for s in _dels))
 check('seed commit', c.commits == 1)
-check('datos 75', len(_CATALOGO_PANTALLAS) == 75)
-check('datos 46+28', sum(1 for f in _CATALOGO_PANTALLAS if f[9]) == 46)
+check('datos 77', len(_CATALOGO_PANTALLAS) == 77)
+check('datos 48+29', sum(1 for f in _CATALOGO_PANTALLAS if f[9]) == 48)
 
 # 2. semilla con todo existente rellena huecos sin insertar
 c = _Conn(existe=True)
 _asegurar_pantallas_catalogo(c)
 check('backfill sin inserts', not any('INSERT INTO pantallas' in s for s in c.stmts))
-check('backfill 75 por-ID', sum('UPDATE pantallas SET clave =' in s for s in c.stmts) == 75)
+check('backfill 77 por-ID', sum('UPDATE pantallas SET clave =' in s for s in c.stmts) == 77)
 
 # 3. constructor de URL
 check('tpl pagina', _url_pantalla({'url_tpl': '/contabilidad/{nid}', 'endpoint': 'x', 'query': None}, 59, None) == '/contabilidad/59')

@@ -1,0 +1,507 @@
+# -*- coding: utf-8 -*-
+"""Nomina (tema 17, 2026-12-17): parametros generales, festivos CO,
+empleados, asistencia y horas por tipologia. Un solo desarrollo para
+todos los negocios; acceso solo desde el desk.
+
+Tablas (nuevas, _asegurar): festivos, nomina_parametros,
+nomina_empleados, nomina_asistencia, nomina_horas. Empleado = tercero
++ datos laborales (doctrina: todos somos terceros; jamas nombres
+copiados, solo codigo de tercero).
+"""
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from flask import Blueprint, jsonify, redirect, render_template, request, session, url_for
+
+from ..db import get_db_connection
+
+bp = Blueprint('nomina', __name__)
+
+BOGOTA = ZoneInfo('America/Bogota')
+
+# Tipologias de hora: CODIGO corto en BD, texto hardcodeado aqui
+# (orden Rafa: no vale tablita de 6-10 filas intocable; jamas slugs).
+TIPOS_HORA = {
+    'ORD': 'Ordinaria',
+    'NOCT': 'Nocturna',
+    'FEST': 'Festiva',
+    'REC': 'Con recargo',
+}
+
+# Parametros generales iniciales (editables en UI; piso legal 2026).
+PARAMS_SEED = {
+    'salario_minimo': '1751000',
+    'auxilio_transporte': '249000',
+    'cesantias_pct': '8.33',
+    'intereses_cesantias_pct': '12.0',
+    'prima_pct': '8.33',
+    'vacaciones_pct': '4.17',
+    'salud_empleador_pct': '8.5',
+    'salud_empleado_pct': '4.0',
+    'pension_empleador_pct': '12.0',
+    'pension_empleado_pct': '4.0',
+    'arl_nivel_1_pct': '0.522',
+    'arl_nivel_2_pct': '1.044',
+    'arl_nivel_3_pct': '2.436',
+    'arl_nivel_4_pct': '4.350',
+    'arl_nivel_5_pct': '6.960',
+}
+
+_DDL = [
+    """CREATE TABLE IF NOT EXISTS festivos (
+        id SERIAL PRIMARY KEY,
+        fecha DATE UNIQUE NOT NULL,
+        nombre TEXT NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    )""",
+    """CREATE TABLE IF NOT EXISTS nomina_parametros (
+        clave TEXT PRIMARY KEY,
+        valor TEXT NOT NULL,
+        tipo TEXT DEFAULT 'numero',
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+    )""",
+    """CREATE TABLE IF NOT EXISTS nomina_empleados (
+        id SERIAL PRIMARY KEY,
+        tercero_id INTEGER UNIQUE NOT NULL REFERENCES terceros(id),
+        salario_base NUMERIC(14,2) DEFAULT 0,
+        auxilio_transporte NUMERIC(14,2) DEFAULT 0,
+        activo BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    )""",
+    """CREATE TABLE IF NOT EXISTS nomina_asistencia (
+        id SERIAL PRIMARY KEY,
+        tercero_id INTEGER NOT NULL REFERENCES terceros(id),
+        entrada TIMESTAMPTZ,
+        salida TIMESTAMPTZ,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    )""",
+    """CREATE TABLE IF NOT EXISTS nomina_horas (
+        id SERIAL PRIMARY KEY,
+        tercero_id INTEGER NOT NULL REFERENCES terceros(id),
+        fecha_hora TIMESTAMPTZ NOT NULL,
+        tipologia TEXT NOT NULL,
+        cantidad NUMERIC(8,2) NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    )""",
+]
+
+
+def _asegurar_nomina(conn):
+    for ddl in _DDL:
+        conn.execute(ddl)
+    for clave, valor in PARAMS_SEED.items():
+        conn.execute(
+            "INSERT INTO nomina_parametros (clave, valor) VALUES (%s, %s)"
+            " ON CONFLICT (clave) DO NOTHING",
+            (clave, valor),
+        )
+    conn.commit()
+
+
+def _sin_login():
+    if 'usuario_id' not in session and 'rol' not in session:
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    return None
+
+
+def _num(v, default=0.0):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _params_dict(conn):
+    rows = conn.execute("SELECT clave, valor FROM nomina_parametros").fetchall() or []
+    return {r['clave']: r['valor'] for r in rows}
+
+
+def _tercero_existe(conn, tercero_id):
+    try:
+        tid = int(tercero_id)
+    except (TypeError, ValueError):
+        return None
+    row = conn.execute("SELECT id FROM terceros WHERE id = %s", (tid,)).fetchone()
+    return row['id'] if row else None
+
+
+# ---------------------------------------------------------------- festivos
+@bp.route('/api/parametros/festivos', methods=['GET'])
+def api_festivos_listar():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        rows = conn.execute(
+            "SELECT id, fecha, nombre FROM festivos ORDER BY fecha").fetchall() or []
+        return jsonify({'ok': True, 'festivos': [
+            {'id': r['id'], 'fecha': str(r['fecha']), 'nombre': r['nombre']}
+            for r in rows]})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/parametros/festivos', methods=['POST'])
+def api_festivos_crear():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    fecha = (data.get('fecha') or '').strip()
+    nombre = (data.get('nombre') or '').strip()
+    try:
+        datetime.strptime(fecha, '%Y-%m-%d')
+    except ValueError:
+        return jsonify({'ok': False, 'error': 'fecha invalida (YYYY-MM-DD)'}), 400
+    if not nombre:
+        return jsonify({'ok': False, 'error': 'nombre requerido'}), 400
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        row = conn.execute(
+            "INSERT INTO festivos (fecha, nombre) VALUES (%s, %s)"
+            " ON CONFLICT (fecha) DO UPDATE SET nombre = EXCLUDED.nombre"
+            " RETURNING id, fecha, nombre",
+            (fecha, nombre)).fetchone()
+        conn.commit()
+        return jsonify({'ok': True, 'festivo': {
+            'id': row['id'], 'fecha': str(row['fecha']), 'nombre': row['nombre']}})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/parametros/festivos/<int:fid>', methods=['DELETE'])
+def api_festivos_eliminar(fid):
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        conn.execute("DELETE FROM festivos WHERE id = %s", (fid,))
+        conn.commit()
+        return jsonify({'ok': True})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+# ------------------------------------------------------- parametros generales
+@bp.route('/api/nomina/parametros', methods=['GET'])
+def api_nomina_params_get():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        return jsonify({'ok': True, 'parametros': _params_dict(conn)})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/parametros', methods=['POST'])
+def api_nomina_params_set():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    cambios = data.get('parametros') or {}
+    if not isinstance(cambios, dict) or not cambios:
+        return jsonify({'ok': False, 'error': 'parametros requeridos'}), 400
+    for clave in cambios:
+        if clave not in PARAMS_SEED:
+            return jsonify({'ok': False, 'error': 'parametro desconocido: %s' % clave}), 400
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        for clave, valor in cambios.items():
+            conn.execute(
+                "INSERT INTO nomina_parametros (clave, valor, updated_at)"
+                " VALUES (%s, %s, NOW())"
+                " ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor,"
+                " updated_at = NOW()",
+                (clave, str(valor)))
+        conn.commit()
+        return jsonify({'ok': True, 'parametros': _params_dict(conn)})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- empleados
+@bp.route('/api/nomina/empleados', methods=['GET'])
+def api_nomina_empleados_listar():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        rows = conn.execute(
+            "SELECT e.id, e.tercero_id, t.nombre, e.salario_base,"
+            " e.auxilio_transporte, e.activo"
+            " FROM nomina_empleados e JOIN terceros t ON t.id = e.tercero_id"
+            " ORDER BY t.nombre").fetchall() or []
+        return jsonify({'ok': True, 'empleados': [
+            {'id': r['id'], 'tercero_id': r['tercero_id'], 'nombre': r['nombre'],
+             'salario_base': float(r['salario_base'] or 0),
+             'auxilio_transporte': float(r['auxilio_transporte'] or 0),
+             'activo': bool(r['activo'])} for r in rows]})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/empleados', methods=['POST'])
+def api_nomina_empleados_crear():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        tid = _tercero_existe(conn, data.get('tercero_id'))
+        if not tid:
+            return jsonify({'ok': False, 'error': 'tercero inexistente'}), 400
+        params = _params_dict(conn)
+        sal = data.get('salario_base')
+        aux = data.get('auxilio_transporte')
+        sal = _num(params.get('salario_minimo')) if sal in (None, '') else _num(sal)
+        aux = _num(params.get('auxilio_transporte')) if aux in (None, '') else _num(aux)
+        row = conn.execute(
+            "INSERT INTO nomina_empleados (tercero_id, salario_base, auxilio_transporte)"
+            " VALUES (%s, %s, %s)"
+            " ON CONFLICT (tercero_id) DO UPDATE SET salario_base = EXCLUDED.salario_base,"
+            " auxilio_transporte = EXCLUDED.auxilio_transporte, activo = TRUE"
+            " RETURNING id, tercero_id, salario_base, auxilio_transporte, activo",
+            (tid, sal, aux)).fetchone()
+        conn.commit()
+        return jsonify({'ok': True, 'empleado': {
+            'id': row['id'], 'tercero_id': row['tercero_id'],
+            'salario_base': float(row['salario_base'] or 0),
+            'auxilio_transporte': float(row['auxilio_transporte'] or 0),
+            'activo': bool(row['activo'])}})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- asistencia
+@bp.route('/api/nomina/asistencia', methods=['GET'])
+def api_nomina_asistencia_listar():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        tid = request.args.get('tercero_id')
+        cond, vals = '', []
+        if tid:
+            cond, vals = 'WHERE tercero_id = %s', [int(tid)]
+        rows = conn.execute(
+            "SELECT id, tercero_id, entrada, salida FROM nomina_asistencia "
+            + cond + " ORDER BY entrada DESC NULLS LAST, id DESC LIMIT 500",
+            tuple(vals)).fetchall() or []
+        return jsonify({'ok': True, 'registros': [
+            {'id': r['id'], 'tercero_id': r['tercero_id'],
+             'entrada': r['entrada'].isoformat() if r['entrada'] else None,
+             'salida': r['salida'].isoformat() if r['salida'] else None}
+            for r in rows]})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/asistencia', methods=['POST'])
+def api_nomina_asistencia_crear():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        tid = _tercero_existe(conn, data.get('tercero_id'))
+        if not tid:
+            return jsonify({'ok': False, 'error': 'tercero inexistente'}), 400
+        row = conn.execute(
+            "INSERT INTO nomina_asistencia (tercero_id, entrada, salida)"
+            " VALUES (%s, %s, %s) RETURNING id, tercero_id, entrada, salida",
+            (tid, data.get('entrada'), data.get('salida'))).fetchone()
+        conn.commit()
+        return jsonify({'ok': True, 'registro': {
+            'id': row['id'], 'tercero_id': row['tercero_id'],
+            'entrada': row['entrada'].isoformat() if row['entrada'] else None,
+            'salida': row['salida'].isoformat() if row['salida'] else None}})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+# -------------------------------------------------------------------- horas
+@bp.route('/api/nomina/horas', methods=['GET'])
+def api_nomina_horas_listar():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        tid = request.args.get('tercero_id')
+        cond, vals = '', []
+        if tid:
+            cond, vals = 'WHERE tercero_id = %s', [int(tid)]
+        rows = conn.execute(
+            "SELECT id, tercero_id, fecha_hora, tipologia, cantidad"
+            " FROM nomina_horas " + cond + " ORDER BY fecha_hora DESC, id DESC LIMIT 500",
+            tuple(vals)).fetchall() or []
+        return jsonify({'ok': True, 'horas': [
+            {'id': r['id'], 'tercero_id': r['tercero_id'],
+             'fecha_hora': r['fecha_hora'].isoformat(),
+             'tipologia': r['tipologia'],
+             'tipologia_texto': TIPOS_HORA.get(r['tipologia'], r['tipologia']),
+             'cantidad': float(r['cantidad'] or 0)} for r in rows]})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/horas', methods=['POST'])
+def api_nomina_horas_crear():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    tipo = (data.get('tipologia') or '').strip().upper()
+    if tipo not in TIPOS_HORA:
+        return jsonify({'ok': False,
+                        'error': 'tipologia invalida (ORD/NOCT/FEST/REC)'}), 400
+    cant = _num(data.get('cantidad'))
+    if cant <= 0:
+        return jsonify({'ok': False, 'error': 'cantidad debe ser > 0'}), 400
+    if not data.get('fecha_hora'):
+        return jsonify({'ok': False, 'error': 'fecha_hora requerida'}), 400
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        tid = _tercero_existe(conn, data.get('tercero_id'))
+        if not tid:
+            return jsonify({'ok': False, 'error': 'tercero inexistente'}), 400
+        row = conn.execute(
+            "INSERT INTO nomina_horas (tercero_id, fecha_hora, tipologia, cantidad)"
+            " VALUES (%s, %s, %s, %s)"
+            " RETURNING id, tercero_id, fecha_hora, tipologia, cantidad",
+            (tid, data.get('fecha_hora'), tipo, cant)).fetchone()
+        conn.commit()
+        return jsonify({'ok': True, 'hora': {
+            'id': row['id'], 'tercero_id': row['tercero_id'],
+            'fecha_hora': row['fecha_hora'].isoformat(),
+            'tipologia': row['tipologia'],
+            'tipologia_texto': TIPOS_HORA.get(row['tipologia'], row['tipologia']),
+            'cantidad': float(row['cantidad'] or 0)}})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/horas/totales', methods=['GET'])
+def api_nomina_horas_totales():
+    """Totales por tipologia para un tercero (captura muestra corridos)."""
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    tid = request.args.get('tercero_id')
+    try:
+        tid = int(tid)
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'tercero_id requerido'}), 400
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        rows = conn.execute(
+            "SELECT tipologia, SUM(cantidad) AS horas FROM nomina_horas"
+            " WHERE tercero_id = %s GROUP BY tipologia ORDER BY tipologia",
+            (tid,)).fetchall() or []
+        return jsonify({'ok': True, 'tercero_id': tid, 'totales': [
+            {'tipologia': r['tipologia'],
+             'tipologia_texto': TIPOS_HORA.get(r['tipologia'], r['tipologia']),
+             'horas': float(r['horas'] or 0)} for r in rows]})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+# ------------------------------------------------------------------- pagina
+@bp.route('/nomina/parametros')
+def pagina_parametros():
+    if 'usuario_id' not in session and 'rol' not in session:
+        return redirect(url_for('auth.entrar'))
+    return render_template('nomina_parametros.html', tipos_hora=TIPOS_HORA)

@@ -72,6 +72,13 @@ PARAMS_SEED = {
     'arl_nivel_5_pct': '6.960',
     'hora_nocturna_desde': '19',
     'hora_nocturna_hasta': '6',
+    'modo_valor_hora': 'semanal_433',
+    'horas_dia_valor': '5',
+    'rec_nocturno_pct': '35',
+    'rec_ext_diurna_pct': '25',
+    'rec_ext_nocturna_pct': '75',
+    'rec_dominical_pct': '75',
+    'arl_nivel_default': '1',
 }
 
 _DDL = [
@@ -147,6 +154,14 @@ _DDL = [
         cuenta_cxp_id INTEGER REFERENCES cuentas_puc(id),
         tercero_id INTEGER REFERENCES terceros(id),
         UNIQUE(negocio_id, rubro)
+    )""",
+    """CREATE TABLE IF NOT EXISTS nomina_liquidacion_valores (
+        id SERIAL PRIMARY KEY,
+        liquidacion_id INTEGER NOT NULL REFERENCES nomina_liquidaciones(id) ON DELETE CASCADE,
+        tercero_id INTEGER NOT NULL REFERENCES terceros(id),
+        rubro VARCHAR(30) NOT NULL,
+        valor NUMERIC(14,2) NOT NULL DEFAULT 0,
+        UNIQUE(liquidacion_id, tercero_id, rubro)
     )""",
 ]
 
@@ -391,6 +406,25 @@ def api_nomina_params_set():
     for clave in cambios:
         if clave not in PARAMS_SEED:
             return jsonify({'ok': False, 'error': 'parametro desconocido: %s' % clave}), 400
+    if 'modo_valor_hora' in cambios and cambios['modo_valor_hora'] not in ('semanal_433', 'diaria_30'):
+        return jsonify({'ok': False, 'error': 'modo_valor_hora invalido'}), 400
+    if 'horas_dia_valor' in cambios:
+        try:
+            _hd = float(cambios['horas_dia_valor'])
+        except (TypeError, ValueError):
+            _hd = -1
+        if _hd < 2 or _hd > 7:
+            return jsonify({'ok': False, 'error': 'horas_dia_valor 2..7'}), 400
+    if 'arl_nivel_default' in cambios and str(cambios['arl_nivel_default']) not in ('1', '2', '3', '4', '5'):
+        return jsonify({'ok': False, 'error': 'arl_nivel_default 1..5'}), 400
+    for _rc in ('rec_nocturno_pct', 'rec_ext_diurna_pct', 'rec_ext_nocturna_pct', 'rec_dominical_pct'):
+        if _rc in cambios:
+            try:
+                _rv = float(cambios[_rc])
+            except (TypeError, ValueError):
+                _rv = -1
+            if _rv < 0 or _rv > 500:
+                return jsonify({'ok': False, 'error': '%s 0..500' % _rc}), 400
     anio = None
     if data.get('anio'):
         anio = _anio_param(data.get('anio'))
@@ -1453,3 +1487,252 @@ def api_nomina_mapeo_post():
 # Reservados slice contabilizar: sync mapeo -> params/lineas del doc elegido
 # en liquidacion (_param_upsert, _param_modulo_conflicto, _lineas_nomina_limpiar
 # se usan alla; el documento NO se elige en esta pantalla).
+# ------------------------------------------------- valorizacion (slice9)
+def _valor_hora(salario, params):
+    """(vh, detalle). semanal_433: salario/(4.33*hsem); diaria_30: salario/30/hdia."""
+    modo = params.get('modo_valor_hora') or 'semanal_433'
+    if modo == 'diaria_30':
+        hd = _num(params.get('horas_dia_valor'), 5) or 5
+        hd = min(7.0, max(2.0, hd))
+        return salario / 30.0 / hd, {'modo': modo, 'horas_dia': hd}
+    hs = _num(params.get('horas_semana_ordinarias'), 42) or 42
+    hm = 4.33 * hs
+    return salario / hm, {'modo': modo, 'horas_mes': round(hm, 2)}
+
+
+def _es_nocturna(fh, h_desde=19, h_hasta=6):
+    try:
+        h = fh.hour if hasattr(fh, 'hour') else int(str(fh)[11:13])
+    except (TypeError, ValueError):
+        return False
+    if h_desde <= h_hasta:
+        return h_desde <= h < h_hasta
+    return h >= h_desde or h < h_hasta
+
+
+def _descanso_rango(d1, d2, empieza=0):
+    from datetime import timedelta
+    rest = (empieza - 1) % 7
+    a = d1.date() if hasattr(d1, 'date') else d1
+    b = d2.date() if hasattr(d2, 'date') else d2
+    out, cur = [], a
+    while cur <= b:
+        if cur.weekday() == rest:
+            out.append(cur)
+        cur += timedelta(days=1)
+    return out
+
+
+def _auxilio_periodo(conn, neg, tid, d1, d2, params):
+    """Auxilio del rango [d1,d2] (mismo nucleo que /api/nomina/auxilio)."""
+    emp = conn.execute(
+        "SELECT salario_base, auxilio_transporte, semana_empieza_dia FROM nomina_empleados"
+        " WHERE tercero_id = %s" + (" AND negocio_id = %s" if neg is not None else ""),
+        ((tid,) + ((neg,) if neg is not None else ()))).fetchone()
+    if not emp:
+        return 0.0
+    auxilio = _num(emp['auxilio_transporte']) or _num(params.get('auxilio_transporte'))
+    minimo = _num(params.get('salario_minimo'))
+    tope_apl = _num(params.get('tope_auxilio')) or 2 * minimo
+    if float(emp['salario_base'] or 0) > tope_apl:
+        return 0.0
+    dia = ((emp['semana_empieza_dia']) or params.get('semana_empieza_dia') or 'LUN').strip().upper()
+    empieza = DIAS_SEMANA.get(dia, 0)
+    try:
+        tope = float(params.get('horas_semana_ordinarias', 42))
+    except (TypeError, ValueError):
+        tope = 42.0
+    s1 = d1.isoformat() if hasattr(d1, 'isoformat') else str(d1)
+    s2 = d2.isoformat() if hasattr(d2, 'isoformat') else str(d2)
+    cond = " AND negocio_id = %s" if neg is not None else ""
+    par = (tid, s1, s2) + ((neg,) if neg is not None else ())
+    rows = conn.execute(
+        "SELECT entrada, salida FROM nomina_asistencia"
+        " WHERE tercero_id = %s AND entrada >= %s AND entrada <= %s" + cond, par).fetchall() or []
+    hrows = conn.execute(
+        "SELECT fecha_hora FROM nomina_horas"
+        " WHERE tercero_id = %s AND fecha_hora >= %s AND fecha_hora <= %s" + cond, par).fetchall() or []
+    sem, dias = {}, set()
+    for r in rows:
+        ini, fin = r['entrada'], r['salida']
+        if not ini:
+            continue
+        dias.add(ini.date() if hasattr(ini, 'date') else ini)
+        if fin and fin > ini:
+            key = inicio_semana(ini.date(), empieza)
+            sem[key] = sem.get(key, 0.0) + (fin - ini).total_seconds() / 3600.0
+    for r in hrows:
+        f = r['fecha_hora']
+        if f:
+            dias.add(f.date() if hasattr(f, 'date') else f)
+    modo = params.get('modo_auxilio') or 'completo_42'
+    a = d1 if hasattr(d1, 'date') else datetime.fromisoformat(str(d1))
+    b = d2 if hasattr(d2, 'date') else datetime.fromisoformat(str(d2))
+    descanso = set(_descanso_rango(a, b, empieza))
+    union = dias | descanso
+    ndias = len(union) if modo == 'proporcional_descanso' else len(dias)
+    valor, _det = liquidar_auxilio(modo, auxilio, {k.isoformat(): v for k, v in sem.items()}, ndias, tope)
+    return valor
+
+
+def _valorizar_empleado(conn, neg, tid, liq_id, d1, d2, params):
+    """Devengado + cargas por rubro. None si no es empleado del negocio."""
+    emp = conn.execute(
+        "SELECT salario_base FROM nomina_empleados WHERE tercero_id = %s"
+        + (" AND negocio_id = %s" if neg is not None else ""),
+        ((tid,) + ((neg,) if neg is not None else ()))).fetchone()
+    if not emp:
+        return None
+    salario = float(emp['salario_base'] or 0)
+    vh, vhdet = _valor_hora(salario, params)
+    rows = conn.execute(
+        "SELECT tipologia, cantidad, fecha_hora FROM nomina_liquidacion_horas"
+        " WHERE liquidacion_id = %s AND tercero_id = %s", (liq_id, tid)).fetchall() or []
+    try:
+        hd = int(params.get('hora_nocturna_desde', 19))
+        hh = int(params.get('hora_nocturna_hasta', 6))
+    except (TypeError, ValueError):
+        hd, hh = 19, 6
+    h_ord = h_noct = h_fest = ext_d = ext_n = 0.0
+    for r in rows:
+        c = float(r['cantidad'] or 0)
+        tip = (r['tipologia'] or '').strip().upper()
+        if tip == 'ORD':
+            h_ord += c
+        elif tip == 'NOCT':
+            h_noct += c
+        elif tip == 'FEST':
+            h_fest += c
+        elif tip == 'REC':
+            if _es_nocturna(r['fecha_hora'], hd, hh):
+                ext_n += c
+            else:
+                ext_d += c
+    rn = _num(params.get('rec_nocturno_pct'), 35)
+    ed = _num(params.get('rec_ext_diurna_pct'), 25)
+    en = _num(params.get('rec_ext_nocturna_pct'), 75)
+    dg = _num(params.get('rec_dominical_pct'), 75)
+    v_ord = vh * (h_ord + h_noct + h_fest)
+    v_rec = vh * (rn / 100.0) * h_noct
+    v_dom = vh * (dg / 100.0) * h_fest
+    v_ext = vh * (1 + ed / 100.0) * ext_d + vh * (1 + en / 100.0) * ext_n
+    v_aux = _auxilio_periodo(conn, neg, tid, d1, d2, params)
+    ibc = v_ord + v_ext + v_rec + v_dom
+    base_prest = ibc + v_aux
+    niv = str(params.get('arl_nivel_default') or '1').strip()
+    if niv not in ('1', '2', '3', '4', '5'):
+        niv = '1'
+    v = {
+        'sal_ordinario': v_ord,
+        'hextras': v_ext,
+        'rec_nocturno': v_rec,
+        'dom_festivos': v_dom,
+        'aux_transporte': v_aux,
+        'ss_salud': ibc * _num(params.get('salud_empleador_pct'), 8.5) / 100.0,
+        'ss_pension': ibc * _num(params.get('pension_empleador_pct'), 12.0) / 100.0,
+        'ss_arl': ibc * _num(params.get('arl_nivel_%s_pct' % niv), 0.522) / 100.0,
+        'pres_cesantias': base_prest * _num(params.get('cesantias_pct'), 8.33) / 100.0,
+        'pres_prima': base_prest * _num(params.get('prima_pct'), 8.33) / 100.0,
+        'pres_vacaciones': salario * _num(params.get('vacaciones_pct'), 4.17) / 100.0,
+    }
+    v['pres_intereses'] = v['pres_cesantias'] * 0.01
+    v['paraf_caja'] = ibc * 0.04
+    v['paraf_sena'] = ibc * 0.02
+    v['paraf_icbf'] = ibc * 0.03
+    v['total_nomina'] = v_ord + v_ext + v_rec + v_dom + v_aux
+    out = {k: round(x, 2) for k, x in v.items()}
+    out['_detalle'] = {'valor_hora': round(vh, 2), 'ibc': round(ibc, 2),
+                       'horas': {'ORD': h_ord, 'NOCT': h_noct, 'FEST': h_fest,
+                                 'EXT_D': ext_d, 'EXT_N': ext_n},
+                       'modo_vh': vhdet}
+    return out
+
+
+@bp.route('/api/nomina/liquidaciones/<int:lid>/valorizar', methods=['POST'])
+def api_nomina_valorizar(lid):
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        liq = conn.execute(
+            "SELECT id, desde, hasta, negocio_id FROM nomina_liquidaciones WHERE id = %s",
+            (lid,)).fetchone()
+        if not liq:
+            return jsonify({'ok': False, 'error': 'liquidacion inexistente'}), 404
+        neg, err = _resolver_negocio(conn, liq['negocio_id'])
+        if err:
+            return err
+        anio = liq['desde'].year if hasattr(liq['desde'], 'year') else None
+        params = _params_dict(conn, anio) if anio else _params_dict(conn)
+        tids = conn.execute(
+            "SELECT DISTINCT tercero_id FROM nomina_liquidacion_horas WHERE liquidacion_id = %s",
+            (lid,)).fetchall() or []
+        if not tids:
+            return jsonify({'ok': False, 'error': 'liquidacion sin lineas'}), 400
+        conn.execute("DELETE FROM nomina_liquidacion_valores WHERE liquidacion_id = %s", (lid,))
+        n, omit, tot = 0, [], 0.0
+        for t in tids:
+            tid = t['tercero_id']
+            vals = _valorizar_empleado(conn, neg if neg is not None else liq['negocio_id'],
+                                       tid, lid, liq['desde'], liq['hasta'], params)
+            if vals is None:
+                omit.append(tid)
+                continue
+            for rub, val in vals.items():
+                if rub.startswith('_'):
+                    continue
+                conn.execute(
+                    "INSERT INTO nomina_liquidacion_valores (liquidacion_id, tercero_id, rubro, valor)"
+                    " VALUES (%s, %s, %s, %s)", (lid, tid, rub, val))
+            n += 1
+            tot += vals.get('total_nomina', 0)
+        conn.commit()
+        return jsonify({'ok': True, 'liquidacion_id': lid, 'empleados': n,
+                        'omitidos': omit, 'total': round(tot, 2)})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/liquidaciones/<int:lid>/valores', methods=['GET'])
+def api_nomina_valores(lid):
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        liq = conn.execute(
+            "SELECT id, negocio_id FROM nomina_liquidaciones WHERE id = %s", (lid,)).fetchone()
+        if not liq:
+            return jsonify({'ok': False, 'error': 'liquidacion inexistente'}), 404
+        _neg, err = _resolver_negocio(conn, liq['negocio_id'])
+        if err:
+            return err
+        rows = conn.execute(
+            "SELECT v.tercero_id, t.nombre, v.rubro, v.valor FROM nomina_liquidacion_valores v"
+            " JOIN terceros t ON t.id = v.tercero_id WHERE v.liquidacion_id = %s"
+            " ORDER BY t.nombre, v.rubro", (lid,)).fetchall() or []
+        emp = {}
+        for r in rows:
+            e = emp.setdefault(r['tercero_id'], {'tercero_id': r['tercero_id'],
+                                                 'nombre': r['nombre'], 'rubros': {}, 'total': 0.0})
+            e['rubros'][r['rubro']] = float(r['valor'])
+        for e in emp.values():
+            e['total'] = round(sum(v for k, v in e['rubros'].items() if k != 'total_nomina'), 2)
+        return jsonify({'ok': True, 'liquidacion_id': lid, 'empleados': list(emp.values())})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()

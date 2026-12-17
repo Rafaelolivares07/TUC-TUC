@@ -98,6 +98,7 @@ function tercBloque(t){
   return '<div class="terc" data-terc="'+t.tercero_id+'">'
   +'<div class="font-extrabold text-gray-800">'+t.nombre+' <span class="text-xs font-normal text-gray-500">'+t.registros+' marcas · '+t.horas+' h</span></div>'
   +'<div class="mt-2" id="tot-'+t.tercero_id+'"></div>'
+  +'<div class="mt-2 text-sm" id="sug-'+t.tercero_id+'"></div>'
   +'<details class="blk mt-2"><summary>Marcadas (ver/editar)</summary><div class="p-2 flex flex-col gap-2" id="es-'+t.tercero_id+'"></div></details>'
   +'<details class="blk mt-2" open><summary>Horas digitadas + agregar</summary><div class="p-2 flex flex-col gap-2" id="hd-'+t.tercero_id+'"></div>'
   +'<div class="p-2 grid grid-cols-2 md:grid-cols-4 gap-2 items-end"><div><label class="lbl">Tipología</label><select class="inp" id="nt-'+t.tercero_id+'">'
@@ -123,6 +124,29 @@ async function cargarDetalleTercero(tid){
     const t=await api('/api/nomina/horas/totales?'+q);
     document.getElementById('tot-'+tid).innerHTML=t.totales.length?('Totales: '+t.totales.map(x=>'<span class="chip">'+x.tipologia_texto+': '+x.horas+' h</span>').join('')):'<span class="text-gray-500 text-xs">Sin totales.</span>';
   }catch(e){toast('Error tercero '+tid+': '+e.message,'err');}
+    cargarSugerencia(tid);
+}
+async function cargarSugerencia(tid){
+  const q=new URLSearchParams(Object.assign({tercero_id:tid},RANGO)).toString();
+  try{
+    const d=await api('/api/nomina/asistencia/clasificacion?'+q);
+    const c=d.clasificacion,parts=Object.keys(c).filter(k=>c[k]>0);
+    document.getElementById('sug-'+tid).innerHTML=parts.length
+      ?('Auto: '+parts.map(k=>'<span class="chip" style="background:#d1fae5;color:#065f46">'+TIPOS[k]+': '+c[k]+' h</span>').join('')
+        +' <button onclick="aplicarSugerencia('+tid+')" class="text-xs bg-emerald-600 text-white font-bold px-3 py-1 rounded-lg">Aplicar</button>')
+      :'<span class="text-gray-500 text-xs">Auto: sin horas.</span>';
+  }catch(e){document.getElementById('sug-'+tid).innerHTML='';}
+}
+async function aplicarSugerencia(tid){
+  const q=new URLSearchParams(Object.assign({tercero_id:tid},RANGO)).toString();
+  try{
+    const d=await api('/api/nomina/asistencia/clasificacion?'+q);
+    const fh=RANGO.hasta||new Date().toISOString();
+    for(const k of Object.keys(d.clasificacion)){
+      if(d.clasificacion[k]>0) await api('/api/nomina/horas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tercero_id:tid,tipologia:k,cantidad:d.clasificacion[k],fecha_hora:fh})});
+    }
+    cargarDetalleTercero(tid);toast('Sugerencia aplicada','ok');
+  }catch(e){toast('Error: '+e.message,'err');}
 }
 async function guardarMarca(rid){
   const body={entrada:document.getElementById('e-in-'+rid).value||null,salida:document.getElementById('e-out-'+rid).value||null};

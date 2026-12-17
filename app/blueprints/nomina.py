@@ -746,3 +746,98 @@ def api_nomina_liquidaciones_crear():
         return jsonify({'ok': False, 'error': str(e)}), 500
     finally:
         conn.close()
+
+
+# --------------------------------------- clasificacion automatica (slice3)
+def _fragmentar_jornada(ini, fin):
+    """Fragmentos (inicio, fin) cortados en 00/06/21 de cada dia (Bogota)."""
+    from datetime import timedelta
+    frags = []
+    cur = ini.astimezone(BOGOTA)
+    fin = fin.astimezone(BOGOTA)
+    if fin <= cur:
+        return frags
+    while cur < fin:
+        d = cur.date()
+        base = datetime(d.year, d.month, d.day, tzinfo=BOGOTA)
+        cortes = [base, base + timedelta(hours=6), base + timedelta(hours=21),
+                  base + timedelta(days=1)]
+        siguientes = [c for c in cortes if c > cur]
+        nxt = min(siguientes) if siguientes else fin
+        nxt = min(nxt, fin)
+        if nxt <= cur:
+            break
+        frags.append((cur, nxt))
+        cur = nxt
+    return frags
+
+
+def _es_nocturno(dt):
+    return dt.hour >= 21 or dt.hour < 6
+
+
+def clasificar_marcas(registros, festivos):
+    """registros: [(entrada, salida)] aware; festivos: set[date].
+    Nocturna manda sobre festivo; domingo/festivo diurno -> FEST."""
+    tot = {'ORD': 0.0, 'NOCT': 0.0, 'FEST': 0.0}
+    for ini, fin in registros:
+        if not ini or not fin:
+            continue
+        for a, b in _fragmentar_jornada(ini, fin):
+            h = (b - a).total_seconds() / 3600.0
+            if h <= 0:
+                continue
+            f = a.date()
+            fes = f in festivos or f.weekday() == 6
+            if _es_nocturno(a):
+                tot['NOCT'] += h
+            elif fes:
+                tot['FEST'] += h
+            else:
+                tot['ORD'] += h
+    return {k: round(v, 2) for k, v in tot.items()}
+
+
+@bp.route('/api/nomina/asistencia/clasificacion', methods=['GET'])
+def api_nomina_clasificacion():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        tid = int(request.args.get('tercero_id'))
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'tercero_id requerido'}), 400
+    desde = request.args.get('desde')
+    hasta = request.args.get('hasta')
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        cond, vals = 'tercero_id = %s', [tid]
+        if desde:
+            cond += ' AND entrada >= %s'
+            vals.append(desde)
+        if hasta:
+            cond += ' AND entrada <= %s'
+            vals.append(hasta)
+        rows = conn.execute(
+            "SELECT entrada, salida FROM nomina_asistencia WHERE " + cond
+            + " ORDER BY entrada", tuple(vals)).fetchall() or []
+        frows = conn.execute("SELECT fecha FROM festivos").fetchall() or []
+        fest = set()
+        for r in frows:
+            f = r['fecha']
+            fest.add(f if hasattr(f, 'weekday') else datetime.strptime(
+                str(f), '%Y-%m-%d').date())
+        regs = [(r['entrada'], r['salida']) for r in rows]
+        cerrados = sum(1 for i, f in regs if i and f)
+        return jsonify({'ok': True, 'tercero_id': tid,
+                        'clasificacion': clasificar_marcas(regs, fest),
+                        'registros': len(regs), 'cerrados': cerrados})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()

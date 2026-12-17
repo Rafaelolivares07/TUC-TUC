@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Pin nomina slice8 (tema 17): mapeo contable (causacion + erogacion).
-Misma pantalla en ambos mundos (gemelas catalogo).
+"""Pin nomina slice8 (tema 17): mapeo contable causacion.
+Rubro -> gasto/cxp/tercero, sin documentos (doctrina 3737: el doc se
+elige en liquidacion; el pago va por tesoreria). Misma pantalla en
+ambos mundos (gemelas catalogo).
 
 Corre con:  cd tests ; $env:PYTHONPATH='..' ; python test_nomina_slice8.py
 Sin BD real (fakes).
@@ -31,22 +33,25 @@ BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 SRC = io.open(os.path.join(BASE, 'app/blueprints/nomina.py'), encoding='utf-8').read()
 CONT = io.open(os.path.join(BASE, 'app/blueprints/contabilidad.py'), encoding='utf-8').read()
 
-# 1) seed: 6 variables modulo nomina
-check('seed: 6 vars nomina', CONT.count("('nomina',") >= 6)
+# 1) seed: 16 variables modulo nomina
+check('seed: 16 vars nomina', CONT.count("('nomina',") >= 16)
 for v in ('sal_ordinario', 'hextras', 'rec_nocturno', 'dom_festivos',
-          'aux_transporte', 'total_nomina'):
+          'aux_transporte', 'total_nomina', 'ss_salud', 'ss_pension',
+          'ss_arl', 'pres_cesantias', 'pres_intereses', 'pres_prima',
+          'pres_vacaciones', 'paraf_caja', 'paraf_sena', 'paraf_icbf'):
     check('seed var ' + v, "'%s'" % v in CONT)
 
-# 2) endpoints + escritor quirurgico
-check('rubros const 5', len(N.RUBROS_NOMINA) == 5)
+# 2) modelo + endpoints sin documentos
+check('tabla nomina_mapeo', 'CREATE TABLE IF NOT EXISTS nomina_mapeo' in SRC
+      and 'UNIQUE(negocio_id, rubro)' in SRC)
+check('rubros const 15', len(N.RUBROS_NOMINA) == 15)
+check('rubros grupos', sorted(set(g for _c, _n, g in N.RUBROS_NOMINA)) == [
+      'Pago directo', 'Parafiscales', 'Prestaciones', 'Seguridad social'])
 check('ruta GET+POST mapeo', "'/api/nomina/mapeo', methods=['GET']" in SRC
       and "'/api/nomina/mapeo', methods=['POST']" in SRC)
-check('ruta pagina mapeo', "'/nomina/mapeo'" in SRC)
-check('delete quirurgico', 'USING modulo_variables_contables v' in SRC
-      and "v.modulo = 'nomina'" in SRC)
-check('conflicto modulo', 'ya usa modulo' in SRC)
-check('dinamica pago', "'metodo_pago_pago'" in SRC)
-check('documentos distintos', 'documentos distintos' in SRC)
+check('sin docs en mapeo', 'tipo_doc_causa_id' not in SRC and 'tipo_doc_pago_id' not in SRC)
+check('movimiento nomina', "'nomina'" in CONT)
+check('helpers posting reservados', '_param_upsert' in SRC and '_lineas_nomina_limpiar' in SRC)
 
 # 3) gemelas catalogo
 gem = [c for c in _CATALOGO_PANTALLAS if c[2] == 'nomina.pagina_mapeo']
@@ -60,17 +65,15 @@ check('catalogo 81', len(_CATALOGO_PANTALLAS) == 81)
 TPL = io.open(os.path.join(BASE, 'templates/nomina_mapeo.html'), encoding='utf-8').read()
 check('tpl: origen', 'origen-tag' in TPL and ".get('origen')" in TPL)
 check('tpl: puc', '/api/contabilidad/puc' in TPL)
-check('tpl: tipos-doc', '/tipos-doc' in TPL)
-check('tpl: rubros js', all(c in TPL for c, _n in N.RUBROS_NOMINA))
+check('tpl: terceros', '/api/inventario/terceros/buscar' in TPL)
+check('tpl: sin docs', 'td-causa' not in TPL and 'td-pago' not in TPL)
+check('tpl: grupos', 'construirFilas' in TPL)
 check('tpl: badge global', 'Negocio seleccionado' in TPL and 'cambiarNegocio' in TPL)
 
-# 5) comportamiento POST con fake
+# 5) comportamiento con fake
 app = Flask(__name__)
 app.register_blueprint(N.bp)
 app.secret_key = 'pin'
-
-VARS = [('sal_ordinario', 501), ('hextras', 502), ('rec_nocturno', 503),
-        ('dom_festivos', 504), ('aux_transporte', 505), ('total_nomina', 506)]
 
 
 class _Cur:
@@ -88,45 +91,26 @@ class _Cur:
 class _Conn:
     def __init__(self):
         self.sqls = []
-        self._pid = [100]
 
     def execute(self, sql, *a, **k):
         p = a[0] if a else ()
         self.sqls.append(sql)
-        if 'INSERT INTO parametros_contables_negocio' in sql:
-            self._pid[0] += 1
-            return _Cur({'id': self._pid[0]})
-        if 'v.modulo !=' in sql:
-            return _Cur(None)
-        if 'modulo_variables_contables WHERE modulo' in sql:
-            return _Cur(None, [{'id': i, 'codigo': c} for c, i in VARS])
-        if 'FROM tipos_documento_negocio' in sql and 'activo = TRUE' in sql:
-            return _Cur({'id': p[0], 'codigo': 'T%d' % p[0], 'nombre': 'Doc',
-                         'tipo_movimiento': 'gasto'})
+        if 'INSERT INTO nomina_mapeo' in sql:
+            return _Cur({'id': 1})
+        if 'FROM nomina_mapeo m' in sql:
+            return _Cur(None, [
+                {'rubro': 'sal_ordinario', 'cuenta_gasto_id': 701, 'g_cod': '51',
+                 'g_nom': 'Gasto', 'cuenta_cxp_id': 800, 'c_cod': '2505',
+                 'c_nom': 'Por pagar', 'tercero_id': None, 't_nom': None},
+                {'rubro': 'ss_salud', 'cuenta_gasto_id': 702, 'g_cod': '52',
+                 'g_nom': 'Gasto', 'cuenta_cxp_id': 801, 'c_cod': '2370',
+                 'c_nom': 'Salud', 'tercero_id': 33, 't_nom': 'EPS'}])
         if "tipo_tercero = 'negocio'" in sql:
             return _Cur({'1': 1})
         if 'FROM cuentas_puc WHERE id' in sql:
             return _Cur({'id': p[0], 'codigo': '5%d' % p[0], 'nombre': 'Cta'})
-        if 'GROUP BY p.id' in sql:
-            return _Cur(None, [
-                {'id': 101, 'tipo_doc_id': 11, 'codigo': 'CAU', 'nombre': 'Causacion',
-                 'tipo_movimiento': 'gasto', 'es_pago': False},
-                {'id': 102, 'tipo_doc_id': 12, 'codigo': 'PAG', 'nombre': 'Pago',
-                 'tipo_movimiento': 'pago', 'es_pago': True}])
-        if 'l.parametro_id = %s' in sql and 'v.modulo' in sql:
-            if p[0] == 101:
-                rows = []
-                for c, _i in VARS[:5]:
-                    rows.append({'var': c, 'tipo_mov': 'D', 'cuenta_puc_id': 700,
-                                 'cta': '5700', 'cta_nom': 'Gasto'})
-                    rows.append({'var': c, 'tipo_mov': 'C', 'cuenta_puc_id': 800,
-                                 'cta': '2505', 'cta_nom': 'Por pagar'})
-                return _Cur(None, rows)
-            return _Cur(None, [
-                {'var': 'total_nomina', 'tipo_mov': 'D', 'cuenta_puc_id': 800,
-                 'cta': '2505', 'cta_nom': 'Por pagar'},
-                {'var': 'total_nomina', 'tipo_mov': 'C', 'cuenta_puc_id': 800,
-                 'cta': '2505', 'cta_nom': 'Por pagar'}])
+        if 'SELECT id FROM terceros' in sql:
+            return _Cur({'id': p[0]})
         return _Cur({'id': 1})
 
     def commit(self):
@@ -143,10 +127,9 @@ N._asegurar_nomina_real = N._asegurar_nomina
 N._asegurar_nomina = lambda conn: None  # noqa: E731
 N.get_db_connection_real = N.get_db_connection
 
-BODY = {'tipo_doc_causa_id': 11, 'tipo_doc_pago_id': 12,
-        'rubros': {'sal_ordinario': 701, 'hextras': 702, 'rec_nocturno': 703,
-                   'dom_festivos': 704, 'aux_transporte': 705},
-        'por_pagar_id': 800}
+BODY = {'por_pagar_id': 800,
+        'rubros': {c: {'gasto_id': 700 + i, 'cxp_id': 800, 'tercero_id': 33}
+                   for i, (c, _n, _g) in enumerate(N.RUBROS_NOMINA)}}
 
 
 def post(body):
@@ -162,19 +145,18 @@ def post(body):
 
 out, conn = post(BODY)
 d = out.get_json()
-check('POST ok', d.get('ok') is True and d.get('param_causa_id') == 101
-      and d.get('param_pago_id') == 102)
-check('POST 12 lineas', sum('INSERT INTO parametros_lineas_contables' in s for s in conn.sqls) == 12)
-check('POST 2 deletes', sum('DELETE FROM parametros_lineas_contables' in s for s in conn.sqls) == 2)
+check('POST ok', d.get('ok') is True and d.get('rubros') == 15)
+check('POST 15 upserts', sum('INSERT INTO nomina_mapeo' in s for s in conn.sqls) == 15)
 
-out2, _c2 = post(dict(BODY, tipo_doc_pago_id=11))
-check('POST mismo doc -> 400', out2[1] == 400)
+b2 = {'por_pagar_id': 800, 'rubros': dict(BODY['rubros'])}
+b2['rubros']['ss_salud'] = {'cxp_id': 801}
+out2, _c2 = post(b2)
+check('POST gasto faltante -> 400', out2[1] == 400)
 
-b3 = dict(BODY)
-b3['rubros'] = dict(BODY['rubros'])
-del b3['rubros']['hextras']
+b3 = {'por_pagar_id': 800, 'rubros': dict(BODY['rubros'])}
+b3['rubros']['ss_salud'] = {'gasto_id': 702, 'tercero_id': 'xx'}
 out3, _c3 = post(b3)
-check('POST rubro sin cuenta -> 400', out3[1] == 400)
+check('POST tercero malo -> 400', out3[1] == 400)
 
 
 def get():
@@ -188,11 +170,10 @@ def get():
 
 
 g = get().get_json()
-check('GET ok', g.get('ok') is True and len(g.get('mapeos')) == 2)
-cau = [m for m in g['mapeos'] if m['kind'] == 'causa'][0]
-pag = [m for m in g['mapeos'] if m['kind'] == 'pago'][0]
-check('GET causa rubros+pp', len(cau['rubros']) == 5 and cau['por_pagar']['codigo'] == '2505')
-check('GET pago pp', pag['por_pagar']['codigo'] == '2505')
+check('GET ok', g.get('ok') is True and len(g.get('rubros')) == 15)
+check('GET tercero merge', g['mapeo']['ss_salud']['tercero']['nombre'] == 'EPS'
+      and 'tercero' not in g['mapeo']['sal_ordinario'])
+check('GET grupo', g['rubros'][5]['grupo'] == 'Seguridad social')
 
 N._asegurar_nomina = N._asegurar_nomina_real
 N.get_db_connection = N.get_db_connection_real

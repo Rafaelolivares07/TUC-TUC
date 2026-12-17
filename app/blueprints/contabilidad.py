@@ -442,6 +442,16 @@ def _seed_variables(conn):
         ('nomina',            'dom_festivos',           'Dominicales y festivos',                    4),
         ('nomina',            'aux_transporte',         'Auxilio de transporte',                     5),
         ('nomina',            'total_nomina',           'Total nomina a pagar (erogacion)',           6),
+        ('nomina',            'ss_salud',               'Salud empleador 8.5%',                      7),
+        ('nomina',            'ss_pension',             'Pension empleador 12%',                     8),
+        ('nomina',            'ss_arl',                 'Riesgos laborales ARL',                     9),
+        ('nomina',            'pres_cesantias',         'Cesantias 8.33%',                          10),
+        ('nomina',            'pres_intereses',         'Intereses cesantias 12%',                  11),
+        ('nomina',            'pres_prima',             'Prima 8.33%',                              12),
+        ('nomina',            'pres_vacaciones',        'Vacaciones 4.17%',                         13),
+        ('nomina',            'paraf_caja',             'Caja compensacion 4%',                     14),
+        ('nomina',            'paraf_sena',             'SENA 2%',                                  15),
+        ('nomina',            'paraf_icbf',             'ICBF 3%',                                  16),
     ]
     for modulo, codigo, descripcion, orden in variables:
         conn.execute("""
@@ -2994,7 +3004,7 @@ def api_tipos_doc_post(negocio_id):
     tipo_movimiento = data.get('tipo_movimiento')
     if tipo_movimiento:
         tipo_movimiento = tipo_movimiento.strip().lower()
-        if tipo_movimiento not in ('entrada', 'salida', 'produccion', 'venta', 'ajuste', 'cierre', 'cobro', 'pago', 'gasto', 'inventario_distribuido', 'nota_contable'):
+        if tipo_movimiento not in ('entrada', 'salida', 'produccion', 'venta', 'ajuste', 'cierre', 'cobro', 'pago', 'gasto', 'inventario_distribuido', 'nota_contable', 'nomina'):
             tipo_movimiento = None
     else:
         tipo_movimiento = None
@@ -3118,7 +3128,7 @@ def api_tipos_doc_patch(negocio_id, tid):
             tipo_mov = data['tipo_movimiento']
             if tipo_mov:
                 tipo_mov = tipo_mov.strip().lower()
-                if tipo_mov not in ('entrada', 'salida', 'produccion', 'venta', 'ajuste', 'cierre', 'cobro', 'pago', 'gasto', 'inventario_distribuido', 'nota_contable'):
+                if tipo_mov not in ('entrada', 'salida', 'produccion', 'venta', 'ajuste', 'cierre', 'cobro', 'pago', 'gasto', 'inventario_distribuido', 'nota_contable', 'nomina'):
                     tipo_mov = None
             else:
                 tipo_mov = None

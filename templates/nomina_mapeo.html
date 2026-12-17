@@ -21,6 +21,8 @@ body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
 .ac-grid{position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #d1d5db;border-radius:0 0 10px 10px;max-height:240px;overflow:auto;z-index:40;box-shadow:0 8px 20px rgba(0,0,0,.12)}
 .ac-item{padding:8px 12px;cursor:pointer;font-size:14px}
 .ac-item.sel,.ac-item:hover{background:#dbeafe}
+.grp{font-weight:800;color:#1f2937;margin:14px 0 8px;font-size:15px}
+.rubro{border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin-bottom:8px}
 </style>
 </head>
 <body>
@@ -39,26 +41,18 @@ body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
 <a href="/portal" class="text-sm bg-slate-700 px-3 py-1.5 rounded-lg hover:bg-slate-600">Inicio</a>
 </header>
 
-<main class="max-w-3xl mx-auto p-4 flex flex-col gap-4" data-marker="nomina-map-v1">
+<main class="max-w-3xl mx-auto p-4 flex flex-col gap-4" data-marker="nomina-map-v2">
 <h1 class="text-2xl font-black text-gray-900">Mapeo contable <span id="origen-tag" class="text-sm font-bold text-gray-400"></span></h1>
-<p class="text-sm text-gray-500 -mt-2">Cada rubro a su cuenta de gasto contra nómina por pagar (causación), y el pago contra banco/caja según modalidad (erogación).</p>
+<p class="text-sm text-gray-500 -mt-2">Cada rubro a su cuenta de gasto, su cuenta por pagar y su tercero. El documento se elige en la liquidación; el pago se hace por tesorería.</p>
 
 <section class="card">
-<h2 class="font-extrabold text-gray-800 mb-3">① Causación — liquidación</h2>
-<div class="mb-3"><label class="lbl">Documento de causación</label><select id="td-causa" class="inp"></select></div>
-<div id="rubros" class="flex flex-col gap-3"></div>
-<div class="ac-wrap mt-3">
-<label class="lbl">Nómina por pagar (crédito común)</label>
+<div class="ac-wrap mb-2">
+<label class="lbl">Nómina por pagar (por defecto en filas vacías)</label>
 <input id="pp-q" class="inp mono" autocomplete="off" placeholder="Cuenta PUC (mín. 2 caracteres)...">
 <input type="hidden" id="pp-id">
 <div id="pp-grid" class="ac-grid" style="display:none"></div>
 </div>
-</section>
-
-<section class="card">
-<h2 class="font-extrabold text-gray-800 mb-3">② Erogación — pago</h2>
-<div class="mb-2"><label class="lbl">Documento de pago</label><select id="td-pago" class="inp"></select></div>
-<p class="text-sm text-gray-500">Débito a nómina por pagar y crédito a banco/caja según la modalidad de pago del desembolso (automático).</p>
+<div id="rubros" class="flex flex-col"></div>
 </section>
 
 <button onclick="guardarMapeo()" class="bg-blue-700 text-white font-bold py-3 rounded-xl hover:bg-blue-800">Guardar mapeo</button>
@@ -67,27 +61,34 @@ body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
 <div id="toasts"></div>
 <script>
 const NEG={{ negocio_activo.id if negocio_activo else 'null' }};
-const RUBROS=[['sal_ordinario','Salario / ordinarias'],['hextras','Horas extras'],['rec_nocturno','Recargo nocturno'],['dom_festivos','Dominicales y festivos'],['aux_transporte','Auxilio de transporte']];
+let CATALOGO=[];
 function toast(msg,cls){const t=document.createElement('div');t.className='toast '+(cls||'');t.textContent=msg;document.getElementById('toasts').appendChild(t);setTimeout(()=>t.remove(),3200);}
 async function api(url,opt){const r=await fetch(url,opt);const d=await r.json().catch(()=>({ok:false,error:'respuesta no JSON'}));if(!r.ok||!d.ok)throw new Error(d.error||('HTTP '+r.status));return d;}
 (function(){const o=new URLSearchParams(location.search).get('origen');document.getElementById('origen-tag').textContent=o==='conta'?'(desde Contabilidad)':o==='nomina'?'(desde Nómina)':'';})();
-function acField(qId,gridId,hidId){
+async function buscarPUC(q){
+  const modo=/^\d/.test(q)?'codigo':'nombre';
+  const d=await api('/api/contabilidad/puc?q='+encodeURIComponent(q)+'&modo='+modo+'&solo_movimiento=1');
+  return (d.cuentas||[]).map(c=>({id:c.id,txt:c.codigo+' '+c.nombre}));
+}
+async function buscarTercero(q){
+  const r=await fetch('/api/inventario/terceros/buscar?q='+encodeURIComponent(q));
+  const d=await r.json();
+  const arr=Array.isArray(d)?d:(d.terceros||[]);
+  return arr.map(t=>({id:t.id,txt:t.nombre+(t.telefono?' ('+t.telefono+')':''),tel:t.telefono||''}));
+}
+function acField(qId,gridId,hidId,buscar){
   const st={items:[],sel:-1,timer:null};
   const q=document.getElementById(qId),g=document.getElementById(gridId),h=document.getElementById(hidId);
   function pintar(){
     if(!st.items.length){g.style.display='none';return;}
     g.style.display='block';
-    g.innerHTML=st.items.slice(0,10).map((c,i)=>'<div class="ac-item'+(i===st.sel?' sel':'')+'" data-i="'+i+'"><span class="mono text-blue-700">'+c.codigo+'</span> '+c.nombre+'</div>').join('');
+    g.innerHTML=st.items.slice(0,10).map((c,i)=>'<div class="ac-item'+(i===st.sel?' sel':'')+'" data-i="'+i+'">'+c.txt+'</div>').join('');
     g.querySelectorAll('.ac-item').forEach(el=>{el.onmousedown=()=>elegir(+el.dataset.i);});
   }
-  function elegir(i){const c=st.items[i];if(!c)return;q.value=c.codigo+' '+c.nombre;h.value=c.id;g.style.display='none';}
+  function elegir(i){const c=st.items[i];if(!c)return;q.value=c.txt;h.value=c.id;g.style.display='none';}
   q.addEventListener('input',()=>{h.value='';clearTimeout(st.timer);const v=q.value.trim();
     if(v.length<2){g.style.display='none';return;}
-    st.timer=setTimeout(async()=>{try{
-      const modo=/^\d/.test(v)?'codigo':'nombre';
-      const d=await api('/api/contabilidad/puc?q='+encodeURIComponent(v)+'&modo='+modo+'&solo_movimiento=1');
-      st.items=d.cuentas||[];st.sel=-1;pintar();
-    }catch(e){toast('Búsqueda PUC falló','err');}},280);});
+    st.timer=setTimeout(async()=>{try{st.items=await buscar(v);st.sel=-1;pintar();}catch(e){toast('Búsqueda falló','err');}},280);});
   q.addEventListener('keydown',e=>{
     if(g.style.display==='none')return;
     if(e.key==='ArrowDown'){e.preventDefault();st.sel=Math.min(st.sel+1,st.items.length-1);pintar();}
@@ -98,46 +99,54 @@ function acField(qId,gridId,hidId){
   q.addEventListener('blur',()=>{setTimeout(()=>{g.style.display='none';},180);});
   return{set:(id,txt)=>{h.value=id||'';q.value=txt||'';},get:()=>h.value};
 }
-const acPP=acField('pp-q','pp-grid','pp-id');
-const acRub={};
-RUBROS.forEach(([cod,nom])=>{
-  const w=document.createElement('div');w.className='ac-wrap';
-  w.innerHTML='<label class="lbl">'+nom+'</label><input id="q-'+cod+'" class="inp mono" autocomplete="off" placeholder="Cuenta gasto..."><input type="hidden" id="h-'+cod+'"><div id="g-'+cod+'" class="ac-grid" style="display:none"></div>';
-  document.getElementById('rubros').appendChild(w);
-  acRub[cod]=acField('q-'+cod,'g-'+cod,'h-'+cod);
-});
-async function cargarTipos(){
-  const d=await api('/api/contabilidad/'+NEG+'/tipos-doc');
-  const acts=(d.tipos||[]).filter(t=>t.activo);
-  const mk=(selId,prefMov)=>{
-    const s=document.getElementById(selId);
-    s.innerHTML=acts.map(t=>'<option value="'+t.id+'">'+t.nombre+' ('+t.codigo+')</option>').join('');
-    const pref=acts.find(t=>t.predeterminado&&t.tipo_movimiento===prefMov)||acts.find(t=>t.predeterminado)||acts[0];
-    if(pref)s.value=pref.id;
-  };
-  mk('td-causa','gasto');mk('td-pago','pago');
+const acPP=acField('pp-q','pp-grid','pp-id',buscarPUC);
+const AC={};
+function construirFilas(){
+  const box=document.getElementById('rubros');box.innerHTML='';let grp='';
+  CATALOGO.forEach(r=>{
+    if(r.grupo!==grp){grp=r.grupo;const h=document.createElement('div');h.className='grp';h.textContent=grp;box.appendChild(h);}
+    const w=document.createElement('div');w.className='rubro';
+    w.innerHTML='<div class="font-bold text-sm text-gray-800 mb-2">'+r.nombre+'</div>'+
+      '<div class="grid grid-cols-1 md:grid-cols-3 gap-2">'+
+      '<div class="ac-wrap"><label class="lbl">Gasto</label><input id="gq-'+r.codigo+'" class="inp mono" autocomplete="off" placeholder="Cuenta..."><input type="hidden" id="gh-'+r.codigo+'"><div id="gg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
+      '<div class="ac-wrap"><label class="lbl">Por pagar</label><input id="cq-'+r.codigo+'" class="inp mono" autocomplete="off" placeholder="Vacío = defecto"><input type="hidden" id="ch-'+r.codigo+'"><div id="cg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
+      '<div class="ac-wrap"><label class="lbl">Tercero</label><input id="tq-'+r.codigo+'" class="inp" autocomplete="off" placeholder="Vacío = trabajador"><input type="hidden" id="th-'+r.codigo+'"><div id="tg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
+      '</div>';
+    box.appendChild(w);
+    AC[r.codigo]={g:acField('gq-'+r.codigo,'gg-'+r.codigo,'gh-'+r.codigo,buscarPUC),
+      c:acField('cq-'+r.codigo,'cg-'+r.codigo,'ch-'+r.codigo,buscarPUC),
+      t:acField('tq-'+r.codigo,'tg-'+r.codigo,'th-'+r.codigo,buscarTercero)};
+  });
 }
 async function cargarMapeo(){
-  try{
-    const d=await api('/api/nomina/mapeo');
-    const causa=(d.mapeos||[]).find(m=>m.kind==='causa'),pago=(d.mapeos||[]).find(m=>m.kind==='pago');
-    if(causa){document.getElementById('td-causa').value=causa.tipo_doc_id;
-      RUBROS.forEach(([cod])=>{const c=(causa.rubros||{})[cod];if(c)acRub[cod].set(c.id,c.codigo+' '+c.nombre);});
-      if(causa.por_pagar)acPP.set(causa.por_pagar.id,causa.por_pagar.codigo+' '+causa.por_pagar.nombre);}
-    if(pago){document.getElementById('td-pago').value=pago.tipo_doc_id;
-      if(pago.por_pagar&&!acPP.get())acPP.set(pago.por_pagar.id,pago.por_pagar.codigo+' '+pago.por_pagar.nombre);}
-  }catch(e){toast('No cargó mapeo: '+e.message,'err');}
+  const d=await api('/api/nomina/mapeo');
+  CATALOGO=d.rubros||[];construirFilas();
+  const m=d.mapeo||{};
+  Object.keys(m).forEach(cod=>{
+    if(!AC[cod])return;
+    const cell=m[cod];
+    if(cell.gasto)AC[cod].g.set(cell.gasto.id,cell.gasto.codigo+' '+cell.gasto.nombre);
+    if(cell.cxp)AC[cod].c.set(cell.cxp.id,cell.cxp.codigo+' '+cell.cxp.nombre);
+    if(cell.tercero)AC[cod].t.set(cell.tercero.id,cell.tercero.nombre);
+  });
+  const base=(m.sal_ordinario||{}).cxp;
+  if(base)acPP.set(base.id,base.codigo+' '+base.nombre);
 }
 async function guardarMapeo(){
+  const pp=acPP.get();if(!pp){toast('Falta nómina por pagar por defecto','err');return;}
   const rubros={};
-  for(const [cod] of RUBROS){const v=acRub[cod].get();if(!v){toast('Falta cuenta: '+cod,'err');return;}rubros[cod]=+v;}
-  const pp=acPP.get();if(!pp){toast('Falta nómina por pagar','err');return;}
-  const body={tipo_doc_causa_id:+document.getElementById('td-causa').value,tipo_doc_pago_id:+document.getElementById('td-pago').value,rubros:rubros,por_pagar_id:+pp};
-  try{await api('/api/nomina/mapeo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});toast('Mapeo guardado','ok');}
+  for(const r of CATALOGO){
+    const g=AC[r.codigo].g.get();if(!g){toast('Falta gasto: '+r.nombre,'err');return;}
+    const cell={gasto_id:+g};
+    const c=AC[r.codigo].c.get();if(c)cell.cxp_id=+c;
+    const t=AC[r.codigo].t.get();if(t)cell.tercero_id=+t;
+    rubros[r.codigo]=cell;
+  }
+  try{await api('/api/nomina/mapeo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({por_pagar_id:+pp,rubros:rubros})});toast('Mapeo guardado','ok');}
   catch(e){toast('Error: '+e.message,'err');}
 }
 function cambiarNegocio(id){fetch('/api/session/switch-negocio/'+id,{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok)location.reload();else toast('No se pudo cambiar','err');});}
-if(NEG===null){toast('Elige un negocio primero','err');}else{cargarTipos().then(cargarMapeo).catch(e=>toast('No cargó: '+e.message,'err'));}
+if(NEG===null){toast('Elige un negocio primero','err');}else{cargarMapeo().catch(e=>toast('No cargó: '+e.message,'err'));}
 </script>
 </body>
 </html>

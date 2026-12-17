@@ -31,11 +31,21 @@ TIPOS_HORA = {
 # Rubros nomina -> variables contables modulo 'nomina' (seed en
 # contabilidad._seed_variables). CODIGO en BD, texto hardcodeado.
 RUBROS_NOMINA = (
-    ('sal_ordinario', 'Salario / ordinarias'),
-    ('hextras', 'Horas extras'),
-    ('rec_nocturno', 'Recargo nocturno'),
-    ('dom_festivos', 'Dominicales y festivos'),
-    ('aux_transporte', 'Auxilio de transporte'),
+    ('sal_ordinario', 'Salario / ordinarias', 'Pago directo'),
+    ('hextras', 'Horas extras', 'Pago directo'),
+    ('rec_nocturno', 'Recargo nocturno', 'Pago directo'),
+    ('dom_festivos', 'Dominicales y festivos', 'Pago directo'),
+    ('aux_transporte', 'Auxilio de transporte', 'Pago directo'),
+    ('ss_salud', 'Salud empleador', 'Seguridad social'),
+    ('ss_pension', 'Pension empleador', 'Seguridad social'),
+    ('ss_arl', 'Riesgos laborales', 'Seguridad social'),
+    ('pres_cesantias', 'Cesantias', 'Prestaciones'),
+    ('pres_intereses', 'Intereses cesantias', 'Prestaciones'),
+    ('pres_prima', 'Prima', 'Prestaciones'),
+    ('pres_vacaciones', 'Vacaciones', 'Prestaciones'),
+    ('paraf_caja', 'Caja compensacion', 'Parafiscales'),
+    ('paraf_sena', 'SENA', 'Parafiscales'),
+    ('paraf_icbf', 'ICBF', 'Parafiscales'),
 )
 VAR_TOTAL_NOMINA = 'total_nomina'
 
@@ -128,6 +138,15 @@ _DDL = [
         cantidad NUMERIC(8,2) NOT NULL DEFAULT 0,
         fecha_hora TIMESTAMPTZ NOT NULL,
         created_at TIMESTAMPTZ DEFAULT NOW()
+    )""",
+    """CREATE TABLE IF NOT EXISTS nomina_mapeo (
+        id SERIAL PRIMARY KEY,
+        negocio_id INTEGER NOT NULL,
+        rubro VARCHAR(30) NOT NULL,
+        cuenta_gasto_id INTEGER REFERENCES cuentas_puc(id),
+        cuenta_cxp_id INTEGER REFERENCES cuentas_puc(id),
+        tercero_id INTEGER REFERENCES terceros(id),
+        UNIQUE(negocio_id, rubro)
     )""",
 ]
 
@@ -1349,41 +1368,27 @@ def api_nomina_mapeo_get():
             return err
         if neg is None:
             return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
-        params = conn.execute(
-            "SELECT p.id, p.tipo_doc_id, t.codigo, t.nombre, t.tipo_movimiento,"
-            " BOOL_OR(l.cuenta_dinamica IS NOT NULL) AS es_pago"
-            " FROM parametros_contables_negocio p"
-            " JOIN tipos_documento_negocio t ON t.id = p.tipo_doc_id"
-            " JOIN parametros_lineas_contables l ON l.parametro_id = p.id AND l.activo = TRUE AND l.origen = 'H'"
-            " JOIN modulo_variables_contables v ON v.id = l.variable_id AND v.modulo = 'nomina'"
-            " WHERE p.negocio_id = %s AND p.activo = TRUE"
-            " GROUP BY p.id, p.tipo_doc_id, t.codigo, t.nombre, t.tipo_movimiento"
-            " ORDER BY p.id", (neg,)).fetchall() or []
-        mapeos = []
-        for p in params:
-            lins = conn.execute(
-                "SELECT v.codigo AS var, l.tipo_mov, l.cuenta_puc_id, c.codigo AS cta, c.nombre AS cta_nom"
-                " FROM parametros_lineas_contables l"
-                " JOIN modulo_variables_contables v ON v.id = l.variable_id"
-                " JOIN cuentas_puc c ON c.id = l.cuenta_puc_id"
-                " WHERE l.parametro_id = %s AND l.activo = TRUE AND l.origen = 'H' AND v.modulo = 'nomina'"
-                " ORDER BY l.orden", (p['id'],)).fetchall() or []
-            rubros, por_pagar = {}, None
-            for ln in lins:
-                cta = {'id': ln['cuenta_puc_id'], 'codigo': ln['cta'], 'nombre': ln['cta_nom']}
-                if p['es_pago']:
-                    if ln['tipo_mov'] == 'D':
-                        por_pagar = cta
-                elif ln['tipo_mov'] == 'D':
-                    rubros[ln['var']] = cta
-                else:
-                    por_pagar = cta
-            mapeos.append({'tipo_doc_id': p['tipo_doc_id'], 'codigo': p['codigo'], 'nombre': p['nombre'],
-                           'tipo_movimiento': p['tipo_movimiento'],
-                           'kind': 'pago' if p['es_pago'] else 'causa',
-                           'rubros': rubros, 'por_pagar': por_pagar})
-        return jsonify({'ok': True, 'mapeos': mapeos,
-                        'rubros': [{'codigo': c, 'nombre': n} for c, n in RUBROS_NOMINA]})
+        rows = conn.execute(
+            "SELECT m.rubro, m.cuenta_gasto_id, g.codigo AS g_cod, g.nombre AS g_nom,"
+            " m.cuenta_cxp_id, c.codigo AS c_cod, c.nombre AS c_nom,"
+            " m.tercero_id, t.nombre AS t_nom FROM nomina_mapeo m"
+            " LEFT JOIN cuentas_puc g ON g.id = m.cuenta_gasto_id"
+            " LEFT JOIN cuentas_puc c ON c.id = m.cuenta_cxp_id"
+            " LEFT JOIN terceros t ON t.id = m.tercero_id"
+            " WHERE m.negocio_id = %s", (neg,)).fetchall() or []
+        mapeo = {}
+        for r in rows:
+            cell = {}
+            if r['cuenta_gasto_id']:
+                cell['gasto'] = {'id': r['cuenta_gasto_id'], 'codigo': r['g_cod'], 'nombre': r['g_nom']}
+            if r['cuenta_cxp_id']:
+                cell['cxp'] = {'id': r['cuenta_cxp_id'], 'codigo': r['c_cod'], 'nombre': r['c_nom']}
+            if r['tercero_id']:
+                cell['tercero'] = {'id': r['tercero_id'], 'nombre': r['t_nom']}
+            mapeo[r['rubro']] = cell
+        return jsonify({'ok': True,
+                        'mapeo': mapeo,
+                        'rubros': [{'codigo': c, 'nombre': n, 'grupo': g} for c, n, g in RUBROS_NOMINA]})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -1408,54 +1413,43 @@ def api_nomina_mapeo_post():
             return err
         if neg is None:
             return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
-        td_causa = _tipo_doc_negocio(conn, neg, data.get('tipo_doc_causa_id'))
-        td_pago = _tipo_doc_negocio(conn, neg, data.get('tipo_doc_pago_id'))
-        if not td_causa or not td_pago:
-            return jsonify({'ok': False, 'error': 'tipos de documento invalidos'}), 400
-        if td_causa['id'] == td_pago['id']:
-            return jsonify({'ok': False, 'error': 'causacion y pago requieren documentos distintos'}), 400
-        rubros = data.get('rubros') or {}
-        ctas = {}
-        for cod, _nom in RUBROS_NOMINA:
-            c = _cuenta_puc(conn, rubros.get(cod))
-            if not c:
-                return jsonify({'ok': False, 'error': 'cuenta invalida: %s' % cod}), 400
-            ctas[cod] = c['id']
         pp = _cuenta_puc(conn, data.get('por_pagar_id'))
         if not pp:
             return jsonify({'ok': False, 'error': 'cuenta nomina por pagar invalida'}), 400
-        vids = _vars_nomina(conn)
-        if any(c not in vids for c, _n in RUBROS_NOMINA) or VAR_TOTAL_NOMINA not in vids:
-            return jsonify({'ok': False, 'error': 'variables nomina sin seed'}), 500
-        pid_c = _param_upsert(conn, neg, td_causa['id'], 'Mapeo nomina - causacion')
-        pid_p = _param_upsert(conn, neg, td_pago['id'], 'Mapeo nomina - erogacion')
-        for pid in (pid_c, pid_p):
-            otro = _param_modulo_conflicto(conn, pid)
-            if otro:
-                conn.rollback()
-                return jsonify({'ok': False, 'error': "el documento ya usa modulo '%s'" % otro['modulo']}), 400
-        _lineas_nomina_limpiar(conn, pid_c)
-        _lineas_nomina_limpiar(conn, pid_p)
-        orden = 10
-        for cod, _nom in RUBROS_NOMINA:
+        entr = data.get('rubros') or {}
+        filas = {}
+        for cod, _nom, _grp in RUBROS_NOMINA:
+            r = entr.get(cod) or {}
+            if isinstance(r, int):
+                r = {'gasto_id': r}
+            g = _cuenta_puc(conn, r.get('gasto_id'))
+            if not g:
+                return jsonify({'ok': False, 'error': 'cuenta gasto invalida: %s' % cod}), 400
+            cx = _cuenta_puc(conn, r.get('cxp_id')) if r.get('cxp_id') else None
+            if r.get('cxp_id') and not cx:
+                return jsonify({'ok': False, 'error': 'cuenta cxp invalida: %s' % cod}), 400
+            tid = None
+            if r.get('tercero_id'):
+                tid = _tercero_existe(conn, r.get('tercero_id'))
+                if not tid:
+                    return jsonify({'ok': False, 'error': 'tercero invalido: %s' % cod}), 400
+            filas[cod] = (g['id'], cx['id'] if cx else pp['id'], tid)
+        for cod, (g_id, cx_id, tid) in filas.items():
             conn.execute(
-                "INSERT INTO parametros_lineas_contables (parametro_id, cuenta_puc_id, tipo_mov, origen, variable_id, orden)"
-                " VALUES (%s, %s, 'D', 'H', %s, %s)", (pid_c, ctas[cod], vids[cod], orden))
-            conn.execute(
-                "INSERT INTO parametros_lineas_contables (parametro_id, cuenta_puc_id, tipo_mov, origen, variable_id, orden)"
-                " VALUES (%s, %s, 'C', 'H', %s, %s)", (pid_c, pp['id'], vids[cod], orden + 50))
-            orden += 10
-        conn.execute(
-            "INSERT INTO parametros_lineas_contables (parametro_id, cuenta_puc_id, tipo_mov, origen, variable_id, orden)"
-            " VALUES (%s, %s, 'D', 'H', %s, 10)", (pid_p, pp['id'], vids[VAR_TOTAL_NOMINA]))
-        conn.execute(
-            "INSERT INTO parametros_lineas_contables (parametro_id, cuenta_puc_id, tipo_mov, origen, variable_id, orden, cuenta_dinamica)"
-            " VALUES (%s, %s, 'C', 'H', %s, 20, 'metodo_pago_pago')",
-            (pid_p, pp['id'], vids[VAR_TOTAL_NOMINA]))
+                "INSERT INTO nomina_mapeo (negocio_id, rubro, cuenta_gasto_id, cuenta_cxp_id, tercero_id)"
+                " VALUES (%s, %s, %s, %s, %s)"
+                " ON CONFLICT (negocio_id, rubro) DO UPDATE SET cuenta_gasto_id = EXCLUDED.cuenta_gasto_id,"
+                " cuenta_cxp_id = EXCLUDED.cuenta_cxp_id, tercero_id = EXCLUDED.tercero_id",
+                (neg, cod, g_id, cx_id, tid))
         conn.commit()
-        return jsonify({'ok': True, 'param_causa_id': pid_c, 'param_pago_id': pid_p})
+        return jsonify({'ok': True, 'rubros': len(filas)})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
     finally:
         conn.close()
+
+
+# Reservados slice contabilizar: sync mapeo -> params/lineas del doc elegido
+# en liquidacion (_param_upsert, _param_modulo_conflicto, _lineas_nomina_limpiar
+# se usan alla; el documento NO se elige en esta pantalla).

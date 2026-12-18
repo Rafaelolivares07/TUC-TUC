@@ -34,6 +34,7 @@ TP = io.open(os.path.join(BASE, 'templates/nomina_empleados.html'), encoding='ut
 check('ddl: nomina_areas', 'CREATE TABLE IF NOT EXISTS nomina_areas' in SRC
       and 'UNIQUE (negocio_id, nombre)' in SRC)
 check('ddl: empleados area_id', 'area_id INTEGER REFERENCES nomina_areas(id)' in SRC)
+check('asegurar: advisory lock', 'pg_advisory_xact_lock(72718125)' in SRC)
 check('ui: combo area', 'id="emp-area-q"' in TP and 'id="emp-area-grid"' in TP
       and 'Nueva' in TP and 'crearArea' in TP)
 check('ui: eliminar area', 'eliminarArea' in TP and 'area-del' in TP

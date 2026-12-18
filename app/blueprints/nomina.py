@@ -207,6 +207,9 @@ _DDL = [
 
 
 def _asegurar_nomina(conn):
+    # 2026-12-18: serializa DDL entre workers (2 gunicorn en prod).
+    # Sin esto, CREATE+ALTER concurrentes se abrazan (deadlock 40P01).
+    conn.execute("SELECT pg_advisory_xact_lock(72718125)")
     for ddl in _DDL:
         conn.execute(ddl)
     for clave, valor in PARAMS_SEED.items():

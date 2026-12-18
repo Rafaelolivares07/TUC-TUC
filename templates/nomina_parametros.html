@@ -45,6 +45,7 @@ details.fest summary{cursor:pointer;font-weight:800;color:#1f2937}
 <div><label class="lbl">Año</label><select id="np-anio" class="inp" onchange="cargarParams()"></select></div>
 <div><button onclick="copiarAnio()" class="bg-slate-600 text-white font-bold px-4 py-2 rounded-lg">📋 Copiar año anterior</button></div>
 <p class="text-xs text-gray-500 w-full">Programa el próximo año desde diciembre; los cálculos usan el año que corresponde.</p>
+<p id="np-prog" class="text-xs font-bold w-full"></p>
 </div>
 
 <section class="card">
@@ -182,11 +183,16 @@ async function api(url, opt){
   if(!r.ok||!d.ok) throw new Error(d.error||('HTTP '+r.status));
   return d;
 }
-let NP_ANIO=new Date().getFullYear();
+let NP_ANIO=new Date().getFullYear(),NP_ANIOS=[];
 async function cargarParams(){
   NP_ANIO=+document.getElementById('np-anio').value||new Date().getFullYear();
   try{
     const d=await api('/api/nomina/parametros?anio='+NP_ANIO);
+    NP_ANIOS=d.anios||[];
+    [...document.getElementById('np-anio').options].forEach(o=>{o.textContent=o.value+(NP_ANIOS.includes(+o.value)?' ✓':'');});
+    const pg=document.getElementById('np-prog');
+    if(d.programado===false){pg.textContent=NP_ANIO+' sin programar: valores de referencia. Edita y guarda, o copia del año anterior.';pg.className='text-xs font-bold w-full text-amber-600';}
+    else{pg.textContent='';pg.className='text-xs font-bold w-full';}
     document.querySelectorAll('[data-clave]').forEach(el=>{el.value=d.parametros[el.dataset.clave]??'';});
     const a=d.actualizacion||{};
     document.getElementById('np-actualiz').textContent=a.nombre?('Última actualización: '+a.nombre+(a.fecha?(' · '+String(a.fecha).slice(0,16).replace('T',' ')):'')):'';
@@ -235,6 +241,7 @@ async function eliminarFestivo(id){
   catch(e){toast('Error: '+e.message,'err');}
 }
 async function copiarAnio(){
+  if(!NP_ANIOS.includes(NP_ANIO-1)){toast('El '+(NP_ANIO-1)+' no está programado: nada que copiar','err');return;}
   try{const d=await api('/api/nomina/parametros/copiar-anio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({desde:NP_ANIO-1,hasta:NP_ANIO})});toast('Copiadas '+d.copiadas+' de '+d.desde,'ok');cargarParams();}
   catch(e){toast('Error: '+e.message,'err');}
 }

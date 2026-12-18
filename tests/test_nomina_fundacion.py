@@ -96,6 +96,8 @@ class _Conn:
         self._all = all
 
     def execute(self, *a, **k):
+        if a and isinstance(a[0], str) and 'DISTINCT anio' in a[0]:
+            return _Cur(None, [{'anio': 2026}])
         return _Cur(self._one, self._all)
 
     def commit(self):

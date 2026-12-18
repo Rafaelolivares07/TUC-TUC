@@ -346,6 +346,13 @@ def _anio_param(v):
     return a if 2000 <= a <= 2100 else None
 
 
+def _anios_programados(conn):
+    rows = conn.execute(
+        "SELECT DISTINCT anio FROM nomina_parametros_anuales ORDER BY anio"
+    ).fetchall() or []
+    return sorted(r['anio'] for r in rows)
+
+
 def _tercero_existe(conn, tercero_id):
     try:
         tid = int(tercero_id)
@@ -487,9 +494,12 @@ def api_nomina_params_get():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        anios = _anios_programados(conn)
         return jsonify({'ok': True, 'anio': anio or 'vigentes',
                         'parametros': _params_dict(conn, anio),
-                        'actualizacion': _ultima_actualizacion(conn, anio)})
+                        'actualizacion': _ultima_actualizacion(conn, anio),
+                        'programado': True if anio is None else anio in anios,
+                        'anios': anios})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -594,6 +604,8 @@ def api_nomina_params_copiar():
         return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
     try:
         _asegurar_nomina(conn)
+        if src not in _anios_programados(conn):
+            return jsonify({'ok': False, 'error': 'anio origen sin programar'}), 400
         base = _params_dict(conn, src)
         n = 0
         for clave, valor in base.items():

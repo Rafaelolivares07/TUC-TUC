@@ -58,6 +58,8 @@ class _Conn:
         self._anuales = anuales or []
 
     def execute(self, sql, *a, **k):
+        if 'DISTINCT anio' in sql:
+            return _Cur(all=[{'anio': 2026}])
         if 'nomina_parametros_anuales' in sql and 'SELECT' in sql:
             return _Cur(all=self._anuales)
         return _Cur()

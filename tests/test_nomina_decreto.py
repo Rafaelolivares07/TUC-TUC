@@ -41,6 +41,9 @@ check('ui: input decreto_minimo', 'data-clave="decreto_minimo"' in TP)
 check('ui: input decreto_auxilio', 'data-clave="decreto_auxilio"' in TP)
 check('ui: linea actualizacion', 'id="np-actualiz"' in TP
       and 'actualizacion' in TP)
+check('ui: aviso programado', 'id="np-prog"' in TP and 'NP_ANIOS' in TP
+      and 'sin programar' in TP)
+check('ui: copiar exige origen', 'no está programado: nada que copiar' in TP)
 
 app = Flask(__name__)
 app.secret_key = 'pin'
@@ -61,15 +64,18 @@ class _Cur:
 
 
 class _Conn:
-    def __init__(self, terceros=None, anuales=None, ultima=None):
+    def __init__(self, terceros=None, anuales=None, ultima=None, anios=None):
         self.terceros = terceros or {}
         self.anuales = anuales or []
         self.ultima = ultima
+        self.anios = anios if anios is not None else [2026, 2027]
         self.writes = []
 
     def execute(self, sql, *a, **k):
         p = a[0] if a else ()
         low = sql if isinstance(sql, str) else ''
+        if 'DISTINCT anio' in low:
+            return _Cur(all=[{'anio': y} for y in self.anios])
         if low.startswith('SELECT id FROM terceros'):
             t = self.terceros.get(int(p[0])) if p else None
             return _Cur(one={'id': t['id']} if t else None)
@@ -166,6 +172,42 @@ try:
         a = d.get('actualizacion') or {}
         check('get: actualizacion', d.get('ok') is True and a.get('por') == 38
               and a.get('nombre') == 'RAFA PRUEBA' and '2026-12-18' in (a.get('fecha') or ''))
+
+    # anio vacio avisa programado=False + lista anios
+    N.get_db_connection = lambda: _Conn(terceros=TERC, ultima=None)
+    with app.test_request_context('/api/nomina/parametros?anio=2028'):
+        session['usuario_id'] = 4
+        out = N.api_nomina_params_get()
+        resp = out if not isinstance(out, tuple) else out[0]
+        d = resp.get_json()
+        check('get: vacio programado False', d.get('programado') is False
+              and d.get('anios') == [2026, 2027])
+    with app.test_request_context('/api/nomina/parametros?anio=2027'):
+        session['usuario_id'] = 4
+        out = N.api_nomina_params_get()
+        resp = out if not isinstance(out, tuple) else out[0]
+        check('get: lleno programado True', resp.get_json().get('programado') is True)
+
+    # copiar desde vacio se niega; desde lleno pasa
+    N.get_db_connection = lambda: _Conn(terceros=TERC)
+    with app.test_request_context('/api/nomina/parametros/copiar-anio',
+                                  method='POST',
+                                  json={'desde': 2028, 'hasta': 2029}):
+        session['usuario_id'] = 4
+        out = N.api_nomina_params_copiar()
+        st = out[1] if isinstance(out, tuple) else 200
+        resp = out if not isinstance(out, tuple) else out[0]
+        check('copiar: origen vacio 400', st == 400
+              and 'sin programar' in (resp.get_json().get('error') or ''))
+    with app.test_request_context('/api/nomina/parametros/copiar-anio',
+                                  method='POST',
+                                  json={'desde': 2026, 'hasta': 2029}):
+        session['usuario_id'] = 4
+        out = N.api_nomina_params_copiar()
+        resp = out if not isinstance(out, tuple) else out[0]
+        d = resp.get_json()
+        check('copiar: origen lleno ok', d.get('ok') is True
+              and d.get('copiadas') == len(N.PARAMS_SEED))
 finally:
     N.get_db_connection = _orig
 

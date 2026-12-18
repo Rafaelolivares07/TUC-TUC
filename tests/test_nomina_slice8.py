@@ -67,6 +67,9 @@ TPL = io.open(os.path.join(BASE, 'templates/nomina_mapeo.html'), encoding='utf-8
 check('tpl: origen', 'origen-tag' in TPL and ".get('origen')" in TPL)
 check('tpl: puc', '/api/contabilidad/puc' in TPL)
 check('tpl: terceros', '/api/inventario/terceros/buscar' in TPL)
+check('tpl: etiquetas antes de uso',
+      TPL.index('const lG=') < TPL.index("' + lG + '")
+      and TPL.index('const lG=') < TPL.index("' + lC + '"))
 check('tpl: sin docs', 'td-causa' not in TPL and 'td-pago' not in TPL)
 check('tpl: grupos', 'construirFilas' in TPL)
 check('tpl: badge global', 'Negocio seleccionado' in TPL and 'cambiarNegocio' in TPL)

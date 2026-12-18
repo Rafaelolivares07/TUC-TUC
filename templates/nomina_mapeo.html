@@ -106,6 +106,8 @@ function construirFilas(){
   const box=document.getElementById('rubros');box.innerHTML='';let grp='';
   CATALOGO.forEach(r=>{
     if(r.grupo!==grp){grp=r.grupo;const h=document.createElement('div');h.className='grp';h.textContent=grp+(GDESC[grp]?' \u2014 '+GDESC[grp]:'');box.appendChild(h);}
+    const ded=r.grupo==='Deducciones';
+    const lG=ded?'D\u00e9bito (por pagar)':'Gasto',lC=ded?'Cr\u00e9dito (aporte)':'Por pagar';
     const w=document.createElement('div');w.className='rubro';
     w.innerHTML='<div class="font-bold text-sm text-gray-800 mb-2">'+r.nombre+'</div>'+
       '<div class="grid grid-cols-1 md:grid-cols-3 gap-2">'+
@@ -113,8 +115,6 @@ function construirFilas(){
       '<div class="ac-wrap"><label class="lbl">' + lC + '</label><input id="cq-'+r.codigo+'" class="inp mono" autocomplete="off" placeholder="Vacío = defecto"><input type="hidden" id="ch-'+r.codigo+'"><div id="cg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
       '<div class="ac-wrap"><label class="lbl">Tercero</label><input id="tq-'+r.codigo+'" class="inp" autocomplete="off" placeholder="Vacío = trabajador"><input type="hidden" id="th-'+r.codigo+'"><div id="tg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
       '</div>';
-    const ded=r.grupo==='Deducciones';
-    const lG=ded?'D\u00e9bito (por pagar)':'Gasto',lC=ded?'Cr\u00e9dito (aporte)':'Por pagar';
     box.appendChild(w);
     AC[r.codigo]={g:acField('gq-'+r.codigo,'gg-'+r.codigo,'gh-'+r.codigo,buscarPUC),
       c:acField('cq-'+r.codigo,'cg-'+r.codigo,'ch-'+r.codigo,buscarPUC),

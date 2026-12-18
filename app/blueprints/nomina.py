@@ -193,7 +193,15 @@ _DDL = [
         cuenta_gasto_id INTEGER REFERENCES cuentas_puc(id),
         cuenta_cxp_id INTEGER REFERENCES cuentas_puc(id),
         tercero_id INTEGER REFERENCES terceros(id),
+        tercero_gasto_id INTEGER REFERENCES terceros(id),
         UNIQUE(negocio_id, rubro)
+    )""",
+    """CREATE TABLE IF NOT EXISTS nomina_mapeo_areas (
+        id SERIAL PRIMARY KEY,
+        area_id INTEGER NOT NULL REFERENCES nomina_areas(id),
+        rubro VARCHAR(30) NOT NULL,
+        cuenta_gasto_id INTEGER REFERENCES cuentas_puc(id),
+        UNIQUE(area_id, rubro)
     )""",
     """CREATE TABLE IF NOT EXISTS nomina_liquidacion_valores (
         id SERIAL PRIMARY KEY,
@@ -236,6 +244,8 @@ def _asegurar_nomina(conn):
                  " semana_empieza_dia TEXT")
     conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
                  " area_id INTEGER REFERENCES nomina_areas(id)")
+    conn.execute("ALTER TABLE nomina_mapeo ADD COLUMN IF NOT EXISTS"
+                 " tercero_gasto_id INTEGER REFERENCES terceros(id)")
     conn.execute("ALTER TABLE nomina_liquidaciones ADD COLUMN IF NOT EXISTS"
                  " comprobantes JSONB DEFAULT '[]'")
     conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
@@ -1728,10 +1738,12 @@ def api_nomina_mapeo_get():
         rows = conn.execute(
             "SELECT m.rubro, m.cuenta_gasto_id, g.codigo AS g_cod, g.nombre AS g_nom,"
             " m.cuenta_cxp_id, c.codigo AS c_cod, c.nombre AS c_nom,"
-            " m.tercero_id, t.nombre AS t_nom FROM nomina_mapeo m"
+            " m.tercero_id, t.nombre AS t_nom,"
+            " m.tercero_gasto_id, tg.nombre AS tg_nom FROM nomina_mapeo m"
             " LEFT JOIN cuentas_puc g ON g.id = m.cuenta_gasto_id"
             " LEFT JOIN cuentas_puc c ON c.id = m.cuenta_cxp_id"
             " LEFT JOIN terceros t ON t.id = m.tercero_id"
+            " LEFT JOIN terceros tg ON tg.id = m.tercero_gasto_id"
             " WHERE m.negocio_id = %s", (neg,)).fetchall() or []
         mapeo = {}
         for r in rows:
@@ -1742,9 +1754,23 @@ def api_nomina_mapeo_get():
                 cell['cxp'] = {'id': r['cuenta_cxp_id'], 'codigo': r['c_cod'], 'nombre': r['c_nom']}
             if r['tercero_id']:
                 cell['tercero'] = {'id': r['tercero_id'], 'nombre': r['t_nom']}
+            if r['tercero_gasto_id']:
+                cell['tercero_gasto'] = {'id': r['tercero_gasto_id'], 'nombre': r['tg_nom']}
             mapeo[r['rubro']] = cell
+        ovs = conn.execute(
+            "SELECT o.area_id, o.rubro, o.cuenta_gasto_id,"
+            " g.codigo AS g_cod, g.nombre AS g_nom FROM nomina_mapeo_areas o"
+            " JOIN cuentas_puc g ON g.id = o.cuenta_gasto_id"
+            " JOIN nomina_areas a ON a.id = o.area_id"
+            " WHERE a.negocio_id = %s", (neg,)).fetchall() or []
+        areas_ov = {}
+        for r in ovs:
+            areas_ov.setdefault(r['area_id'], {})[r['rubro']] = {
+                'gasto': {'id': r['cuenta_gasto_id'], 'codigo': r['g_cod'],
+                          'nombre': r['g_nom']}}
         return jsonify({'ok': True,
                         'mapeo': mapeo,
+                        'areas_ov': areas_ov,
                         'rubros': [{'codigo': c, 'nombre': n, 'grupo': g} for c, n, g in RUBROS_NOMINA]})
     except Exception as e:
         conn.rollback()
@@ -1790,16 +1816,195 @@ def api_nomina_mapeo_post():
                 tid = _tercero_existe(conn, r.get('tercero_id'))
                 if not tid:
                     return jsonify({'ok': False, 'error': 'tercero invalido: %s' % cod}), 400
-            filas[cod] = (g['id'], cx['id'] if cx else pp['id'], tid)
-        for cod, (g_id, cx_id, tid) in filas.items():
+            tgd = None
+            if r.get('tercero_gasto_id'):
+                tgd = _tercero_existe(conn, r.get('tercero_gasto_id'))
+                if not tgd:
+                    return jsonify({'ok': False, 'error': 'tercero gasto invalido: %s' % cod}), 400
+            filas[cod] = (g['id'], cx['id'] if cx else pp['id'], tid, tgd)
+        for cod, (g_id, cx_id, tid, tgd) in filas.items():
             conn.execute(
-                "INSERT INTO nomina_mapeo (negocio_id, rubro, cuenta_gasto_id, cuenta_cxp_id, tercero_id)"
-                " VALUES (%s, %s, %s, %s, %s)"
+                "INSERT INTO nomina_mapeo (negocio_id, rubro, cuenta_gasto_id, cuenta_cxp_id,"
+                " tercero_id, tercero_gasto_id)"
+                " VALUES (%s, %s, %s, %s, %s, %s)"
                 " ON CONFLICT (negocio_id, rubro) DO UPDATE SET cuenta_gasto_id = EXCLUDED.cuenta_gasto_id,"
-                " cuenta_cxp_id = EXCLUDED.cuenta_cxp_id, tercero_id = EXCLUDED.tercero_id",
-                (neg, cod, g_id, cx_id, tid))
+                " cuenta_cxp_id = EXCLUDED.cuenta_cxp_id, tercero_id = EXCLUDED.tercero_id,"
+                " tercero_gasto_id = EXCLUDED.tercero_gasto_id",
+                (neg, cod, g_id, cx_id, tid, tgd))
+        areas_ov = data.get('areas_ov') or {}
+        nok, aerr = _areas_ov_guardar(conn, neg, areas_ov)
+        if aerr:
+            return jsonify({'ok': False, 'error': aerr}), 400
         conn.commit()
-        return jsonify({'ok': True, 'rubros': len(filas)})
+        return jsonify({'ok': True, 'rubros': len(filas), 'areas': nok})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+def _areas_ov_guardar(conn, neg, areas_ov):
+    """Guarda overrides gasto por area. (n_areas, None) o (0, error)."""
+    for aid_raw, rubs in (areas_ov or {}).items():
+        try:
+            aid = int(aid_raw)
+        except (TypeError, ValueError):
+            return 0, 'area invalida'
+        ar = conn.execute(
+            "SELECT id FROM nomina_areas WHERE id = %s AND negocio_id = %s",
+            (aid, neg)).fetchone()
+        if not ar:
+            return 0, 'area invalida'
+        for cod, g_id in (rubs or {}).items():
+            if cod not in RUBRO_NOMBRES:
+                return 0, 'rubro invalido: %s' % cod
+            if g_id in (None, ''):
+                conn.execute(
+                    "DELETE FROM nomina_mapeo_areas WHERE area_id = %s AND rubro = %s",
+                    (aid, cod))
+                continue
+            g = _cuenta_puc(conn, g_id)
+            if not g:
+                return 0, 'cuenta gasto area invalida: %s' % cod
+            conn.execute(
+                "INSERT INTO nomina_mapeo_areas (area_id, rubro, cuenta_gasto_id)"
+                " VALUES (%s, %s, %s)"
+                " ON CONFLICT (area_id, rubro) DO UPDATE SET"
+                " cuenta_gasto_id = EXCLUDED.cuenta_gasto_id",
+                (aid, cod, g['id']))
+    return len(areas_ov or {}), None
+
+
+@bp.route('/api/nomina/mapeo/areas', methods=['POST'])
+def api_nomina_mapeo_areas_post():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, data.get('negocio_id'))
+        if err:
+            return err
+        if neg is None:
+            return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
+        nok, aerr = _areas_ov_guardar(conn, neg, data.get('areas_ov') or {})
+        if aerr:
+            return jsonify({'ok': False, 'error': aerr}), 400
+        conn.commit()
+        return jsonify({'ok': True, 'areas': nok})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/mapeo/efectivo', methods=['GET'])
+def api_nomina_mapeo_efectivo():
+    """Mapeo efectivo de un trabajador: gasto (area > global), CxP y terceros
+    resueltos + alertas de entidad faltante."""
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
+        if neg is None:
+            return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
+        tid = _tercero_existe(conn, request.args.get('tercero_id'))
+        if not tid:
+            return jsonify({'ok': False, 'error': 'trabajador inexistente'}), 400
+        emp = conn.execute(
+            "SELECT e.area_id, a.nombre AS area_nom, t.nombre FROM nomina_empleados e"
+            " JOIN terceros t ON t.id = e.tercero_id"
+            " LEFT JOIN nomina_areas a ON a.id = e.area_id"
+            " WHERE e.tercero_id = %s AND e.negocio_id = %s",
+            (tid, neg)).fetchone()
+        if not emp:
+            return jsonify({'ok': False, 'error': 'no es empleado del negocio'}), 400
+        mrows = conn.execute(
+            "SELECT m.rubro, m.cuenta_gasto_id, g.codigo AS g_cod, g.nombre AS g_nom,"
+            " m.cuenta_cxp_id, c.codigo AS c_cod, c.nombre AS c_nom,"
+            " m.tercero_id, t.nombre AS t_nom,"
+            " m.tercero_gasto_id, tg.nombre AS tg_nom FROM nomina_mapeo m"
+            " LEFT JOIN cuentas_puc g ON g.id = m.cuenta_gasto_id"
+            " LEFT JOIN cuentas_puc c ON c.id = m.cuenta_cxp_id"
+            " LEFT JOIN terceros t ON t.id = m.tercero_id"
+            " LEFT JOIN terceros tg ON tg.id = m.tercero_gasto_id"
+            " WHERE m.negocio_id = %s", (neg,)).fetchall() or []
+        mmap = {r['rubro']: r for r in mrows}
+        ov = {}
+        if emp['area_id']:
+            orows = conn.execute(
+                "SELECT o.rubro, o.cuenta_gasto_id, g.codigo AS g_cod, g.nombre AS g_nom"
+                " FROM nomina_mapeo_areas o JOIN cuentas_puc g ON g.id = o.cuenta_gasto_id"
+                " WHERE o.area_id = %s", (emp['area_id'],)).fetchall() or []
+            ov = {r['rubro']: r for r in orows}
+        tents = {}
+        if mmap:
+            cols = sorted({RUBRO_ENTIDAD[r] for r in mmap if r in RUBRO_ENTIDAD})
+            if cols:
+                erow = conn.execute(
+                    "SELECT %s FROM nomina_empleados WHERE tercero_id = %%s AND negocio_id = %%s"
+                    % ', '.join(cols), (tid, neg)).fetchone() or {}
+                ids = sorted({erow[c] for c in cols if erow.get(c)})
+                if ids:
+                    trows = conn.execute(
+                        "SELECT id, nombre FROM terceros WHERE id = ANY(%s)",
+                        (ids,)).fetchall() or []
+                    tents = {r['id']: r['nombre'] for r in trows}
+        filas = []
+        for cod, nom, grp in RUBROS_NOMINA:
+            m = mmap.get(cod)
+            if not m or not m['cuenta_gasto_id']:
+                filas.append({'rubro': cod, 'nombre': nom, 'grupo': grp,
+                              'falta': 'mapeo'})
+                continue
+            o = ov.get(cod)
+            tg = _tercero_rubro(conn, neg, tid, cod,
+                                m['tercero_id']) if cod in _RUBROS_FONDO else tid
+            if tg and tg != tid:
+                if tg == m['tercero_id']:
+                    fuente, tnom = 'mapeo', m['t_nom']
+                else:
+                    fuente, tnom = 'empleado', tents.get(tg)
+            elif tg == tid:
+                fuente, tnom = 'trabajador', emp['nombre']
+            else:
+                fuente, tnom = None, None
+            filas.append({
+                'rubro': cod, 'nombre': nom, 'grupo': grp,
+                'gasto': {'id': (o['cuenta_gasto_id'] if o else m['cuenta_gasto_id']),
+                          'codigo': (o['g_cod'] if o else m['g_cod']),
+                          'nombre': (o['g_nom'] if o else m['g_nom']),
+                          'de_area': bool(o)},
+                'cxp': ({'id': m['cuenta_cxp_id'], 'codigo': m['c_cod'],
+                         'nombre': m['c_nom']} if m['cuenta_cxp_id'] else None),
+                'tercero_gasto': ({'id': m['tercero_gasto_id'], 'nombre': m['tg_nom']}
+                                  if m['tercero_gasto_id']
+                                  else {'id': tid, 'nombre': emp['nombre']}),
+                'tercero_cxp': ({'id': tg, 'nombre': tnom} if tg else None),
+                'fuente_cxp': fuente,
+                'falta': ('entidad' if cod in _RUBROS_FONDO and not tg else None),
+            })
+        return jsonify({'ok': True,
+                        'trabajador': {'id': tid, 'nombre': emp['nombre'],
+                                       'area': ({'id': emp['area_id'],
+                                                 'nombre': emp['area_nom']}
+                                                if emp['area_id'] else None)},
+                        'filas': filas})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -2173,11 +2378,13 @@ def api_nomina_contabilizar(lid):
         if not vrows:
             return jsonify({'ok': False, 'error': 'valoriza primero'}), 400
         mrows = conn.execute(
-            "SELECT rubro, cuenta_gasto_id, cuenta_cxp_id, tercero_id FROM nomina_mapeo WHERE negocio_id = %s",
+            "SELECT rubro, cuenta_gasto_id, cuenta_cxp_id, tercero_id, tercero_gasto_id"
+            " FROM nomina_mapeo WHERE negocio_id = %s",
             (nb,)).fetchall() or []
-        mmap = {r['rubro']: (r['cuenta_gasto_id'], r['cuenta_cxp_id'], r['tercero_id']) for r in mrows}
+        mmap = {r['rubro']: (r['cuenta_gasto_id'], r['cuenta_cxp_id'], r['tercero_id'],
+                             r['tercero_gasto_id']) for r in mrows}
         falta = sorted({r['rubro'] for r in vrows if r['rubro'] != 'total_nomina'}
-                       - {k for k, (g, c, _t) in mmap.items() if g and c})
+                       - {k for k, (g, c, _t, _tg) in mmap.items() if g and c})
         if falta:
             return jsonify({'ok': False, 'error': 'mapeo incompleto: %s' % ', '.join(falta)}), 400
         doc, derr = _doc_nomina_asegurar(conn, nb, data.get('tipo_doc_id'))
@@ -2193,15 +2400,30 @@ def api_nomina_contabilizar(lid):
             e = emp.setdefault(r['tercero_id'], {'nombre': r['nombre'], 'vars': {}, 'over': {}})
             if r['rubro'] != 'total_nomina':
                 e['vars'][r['rubro']] = float(r['valor'])
+        erows = conn.execute(
+            "SELECT tercero_id, area_id FROM nomina_empleados"
+            " WHERE negocio_id = %s AND tercero_id = ANY(%s)",
+            (nb, list(emp))).fetchall() or []
+        earea = {r['tercero_id']: r['area_id'] for r in erows}
+        orows = conn.execute(
+            "SELECT o.area_id, o.rubro, o.cuenta_gasto_id FROM nomina_mapeo_areas o"
+            " JOIN nomina_areas a ON a.id = o.area_id WHERE a.negocio_id = %s",
+            (nb,)).fetchall() or []
+        ovmap = {(r['area_id'], r['rubro']): r['cuenta_gasto_id'] for r in orows}
         for tid, e in emp.items():
             for rub in e['vars']:
+                mm = mmap.get(rub, (None, None, None, None))
                 if rub in _RUBROS_FONDO:
-                    mt = mmap.get(rub, (None, None, None))[2]
-                    t = _tercero_rubro(conn, nb, tid, rub, mt)
+                    t = _tercero_rubro(conn, nb, tid, rub, mm[2])
                     if not t:
                         conn.rollback()
                         return jsonify({'ok': False, 'error': 'falta entidad: %s / %s' % (e['nombre'], rub)}), 400
                     e['over']['tercero_C_' + rub] = t
+                if mm[3]:
+                    e['over']['tercero_D_' + rub] = mm[3]
+                ov = ovmap.get((earea.get(tid), rub))
+                if ov:
+                    e['over']['cuenta_D_' + rub] = ov
         comp_ids, dev = [], 0.0
         _DEV = ('sal_ordinario', 'hextras', 'rec_nocturno', 'dom_festivos', 'aux_transporte')
         fhasta = liq['hasta'].date() if hasattr(liq['hasta'], 'date') else liq['hasta']

@@ -1318,6 +1318,30 @@ def _tercero_linea(variables, var_codigo, tipo_mov, defecto):
     return defecto
 
 
+def _cuenta_linea(conn, negocio_id, variables, var_codigo, tipo_mov,
+                  defecto_id, defecto_codigo, defecto_nombre):
+    """Cuenta por linea: variables["cuenta_D_<var>"|"cuenta_C_<var>"] validada
+    en PUC; si no viene o es invalida, la cuenta de la plantilla."""
+    if var_codigo and isinstance(variables, dict):
+        for k in ('cuenta_%s_%s' % (tipo_mov, var_codigo),
+                  'cuenta_%s' % var_codigo):
+            v = variables.get(k)
+            if v in (None, ''):
+                continue
+            try:
+                cid = int(v)
+            except (TypeError, ValueError):
+                return defecto_id, defecto_codigo, defecto_nombre
+            r = conn.execute(
+                "SELECT codigo, nombre FROM cuentas_puc WHERE id = %s"
+                " AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL)",
+                (cid, negocio_id)).fetchone()
+            if r:
+                return cid, r['codigo'], r['nombre']
+            return defecto_id, defecto_codigo, defecto_nombre
+    return defecto_id, defecto_codigo, defecto_nombre
+
+
 def _ejecutar_asiento_automatico(conn, negocio_id, tipo_doc_identificador, variables,
                                   registrado_por=None, fecha=None, descripcion_override=None,
                                   origen_tipo=None, origen_id=None,
@@ -1458,10 +1482,14 @@ def _ejecutar_asiento_automatico(conn, negocio_id, tipo_doc_identificador, varia
                 monto = 0.0
         pos_amounts[idx] = monto
         if monto != 0 and origen != 'M':
+            _cid, _ccod, _cnom = _cuenta_linea(
+                conn, negocio_id, variables, linea.get('var_codigo'),
+                linea['tipo_mov'], linea['cuenta_puc_id'],
+                linea['cuenta_codigo'], linea['cuenta_nombre'])
             mov_list.append({
-                'cuenta_puc_id': linea['cuenta_puc_id'],
-                'cuenta_codigo': linea['cuenta_codigo'],
-                'concepto':      linea['cuenta_nombre'],
+                'cuenta_puc_id': _cid,
+                'cuenta_codigo': _ccod,
+                'concepto':      _cnom,
                 'tipo_mov':      linea['tipo_mov'],
                 'monto':         abs(monto),
                 'var_codigo':    linea.get('var_codigo'),

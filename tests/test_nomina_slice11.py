@@ -88,6 +88,7 @@ class _Conn:
             return _Cur(None, [{'id': 7, 'tercero_id': 21, 'nombre': 'Ana',
                                 'salario_base': 100.0, 'auxilio_transporte': 0,
                                 'activo': True, 'semana_empieza_dia': 'LUN',
+                                'area_id': None, 'area_nom': None,
                                 'eps_id': 44, 'afp_id': None, 'arl_id': None,
                                 'caja_id': None, 'fondo_cesantias_id': None,
                                 'eps_nom': 'EPS', 'afp_nom': None, 'arl_nom': None,
@@ -95,8 +96,9 @@ class _Conn:
         if 'INSERT INTO nomina_empleados' in sql:
             return _Cur({'id': 7, 'tercero_id': p[0], 'salario_base': p[2],
                          'auxilio_transporte': p[3], 'activo': True,
-                         'semana_empieza_dia': p[4], 'eps_id': p[5], 'afp_id': p[6],
-                         'arl_id': p[7], 'caja_id': p[8], 'fondo_cesantias_id': p[9]})
+                         'semana_empieza_dia': p[4], 'area_id': p[5],
+                         'eps_id': p[6], 'afp_id': p[7],
+                         'arl_id': p[8], 'caja_id': p[9], 'fondo_cesantias_id': p[10]})
         if 'SELECT id FROM terceros' in sql:
             return _Cur({'id': p[0]}) if str(p[0]).isdigit() else _Cur(None)
         if 'FROM nomina_liquidaciones WHERE id' in sql:
@@ -113,9 +115,9 @@ class _Conn:
             tmap = None if self.mode == 'sinent' else 45
             return _Cur(None, [
                 {'rubro': 'sal_ordinario', 'cuenta_gasto_id': 701,
-                 'cuenta_cxp_id': 800, 'tercero_id': None},
+                 'cuenta_cxp_id': 800, 'tercero_id': None, 'tercero_gasto_id': None},
                 {'rubro': 'ded_salud', 'cuenta_gasto_id': 800,
-                 'cuenta_cxp_id': 801, 'tercero_id': tmap}])
+                 'cuenta_cxp_id': 801, 'tercero_id': tmap, 'tercero_gasto_id': None}])
         if 'INSERT INTO parametros_contables_negocio' in sql:
             return _Cur({'id': 101})
         if 'v.modulo !=' in sql:

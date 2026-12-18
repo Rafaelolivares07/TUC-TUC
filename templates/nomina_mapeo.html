@@ -23,6 +23,13 @@ body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
 .ac-item.sel,.ac-item:hover{background:#dbeafe}
 .grp{font-weight:800;color:#1f2937;margin:14px 0 8px;font-size:15px}
 .rubro{border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin-bottom:8px}
+.vbtn{background:#e5e7eb;color:#374151;font-weight:700;padding:6px 14px;border-radius:8px;font-size:14px}
+.vbtn.on{background:#1d4ed8;color:#fff}
+table.map{width:100%;border-collapse:collapse;font-size:13px}
+table.map th,table.map td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:left;vertical-align:top}
+table.map th{color:#1f2937;white-space:nowrap}
+.chip{display:inline-block;background:#dbeafe;color:#1e40af;border-radius:6px;padding:1px 6px;margin:1px 2px 1px 0;font-size:12px}
+.warn{color:#b91c1c;font-weight:800}
 </style>
 </head>
 <body>
@@ -46,16 +53,39 @@ body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
 <p class="text-sm text-gray-500 -mt-2">Cada rubro a su cuenta de gasto, su cuenta por pagar y su tercero. El documento se elige en la liquidación; el pago se hace por tesorería. En fondos, la entidad del empleado manda sobre el tercero del mapeo.</p>
 
 <section class="card">
-<div class="ac-wrap mb-2">
+<div class="flex flex-wrap gap-2 items-center mb-3">
+<button id="vb-editar" class="vbtn on" onclick="setVista('editar')">✏️ Editar</button>
+<button id="vb-tabla" class="vbtn" onclick="setVista('tabla')">📋 Tabla</button>
+<button id="vb-trab" class="vbtn" onclick="setVista('trab')">👤 Trabajador</button>
+</div>
+<div id="row-scope" class="flex flex-wrap gap-3 items-end">
+<div><label class="lbl">Ámbito</label><select id="map-scope" class="inp" onchange="setScope(this.value)"><option value="0">Global (todo el negocio)</option></select></div>
+</div>
+<div id="row-trab" style="display:none"><label class="lbl">Trabajador</label><select id="map-trab" class="inp" onchange="cargarEfectivo()"><option value="">Elige...</option></select></div>
+</section>
+
+<section class="card" id="sec-editar">
+<div id="pp-block" class="ac-wrap mb-2">
 <label class="lbl">Nómina por pagar (por defecto en filas vacías)</label>
 <input id="pp-q" class="inp mono" autocomplete="off" placeholder="Cuenta PUC (mín. 2 caracteres)...">
 <input type="hidden" id="pp-id">
 <div id="pp-grid" class="ac-grid" style="display:none"></div>
 </div>
 <div id="rubros" class="flex flex-col"></div>
+<div id="rubros-area" class="flex flex-col" style="display:none"></div>
 </section>
 
-<button onclick="guardarMapeo()" class="bg-blue-700 text-white font-bold py-3 rounded-xl hover:bg-blue-800">Guardar mapeo</button>
+<section class="card" id="sec-tabla" style="display:none">
+<div class="overflow-x-auto"><table class="map"><thead><tr><th>Rubro</th><th>Gasto</th><th>CxP</th><th>Tercero CxP</th><th>Tercero gasto</th><th>Áreas</th></tr></thead><tbody id="map-tab-body"></tbody></table></div>
+</section>
+
+<section class="card" id="sec-trab" style="display:none">
+<p id="trab-info" class="text-sm text-gray-600 mb-2"></p>
+<div class="overflow-x-auto"><table class="map"><thead><tr><th>Rubro</th><th>Gasto</th><th>CxP</th><th>Tercero gasto</th><th>Tercero CxP</th><th></th></tr></thead><tbody id="trab-body"></tbody></table></div>
+</section>
+
+<button id="btn-guardar" onclick="guardarMapeo()" class="bg-blue-700 text-white font-bold py-3 rounded-xl hover:bg-blue-800">Guardar mapeo</button>
+<button id="btn-guardar-area" onclick="guardarArea()" class="bg-indigo-700 text-white font-bold py-3 rounded-xl hover:bg-indigo-800" style="display:none">Guardar área</button>
 </main>
 
 <div id="toasts"></div>
@@ -101,6 +131,8 @@ function acField(qId,gridId,hidId,buscar){
 }
 const acPP=acField('pp-q','pp-grid','pp-id',buscarPUC);
 const AC={};
+let MAPEO={},AREAS_OV={},AREAS=[],EMPS=[],VISTA='editar',SCOPE='0';
+const ACOV={};
 const GDESC={'Pago directo':'Se pagan al trabajador','Seguridad social':'Aportes del empleador a cada entidad','Prestaciones':'Provisiones mensuales del empleador','Parafiscales':'Aportes sobre IBC (la caja recibe caja+SENA+ICBF)','Deducciones':'D\u00e9bito a la por pagar del trabajador, cr\u00e9dito al aporte por pagar del fondo'};
 function construirFilas(){
   const box=document.getElementById('rubros');box.innerHTML='';let grp='';
@@ -113,27 +145,54 @@ function construirFilas(){
       '<div class="grid grid-cols-1 md:grid-cols-3 gap-2">'+
       '<div class="ac-wrap"><label class="lbl">' + lG + '</label><input id="gq-'+r.codigo+'" class="inp mono" autocomplete="off" placeholder="Cuenta..."><input type="hidden" id="gh-'+r.codigo+'"><div id="gg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
       '<div class="ac-wrap"><label class="lbl">' + lC + '</label><input id="cq-'+r.codigo+'" class="inp mono" autocomplete="off" placeholder="Vacío = defecto"><input type="hidden" id="ch-'+r.codigo+'"><div id="cg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
-      '<div class="ac-wrap"><label class="lbl">Tercero</label><input id="tq-'+r.codigo+'" class="inp" autocomplete="off" placeholder="Vacío = trabajador"><input type="hidden" id="th-'+r.codigo+'"><div id="tg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
+      '<div class="ac-wrap"><label class="lbl">Tercero CxP</label><input id="tq-'+r.codigo+'" class="inp" autocomplete="off" placeholder="Vacío = trabajador"><input type="hidden" id="th-'+r.codigo+'"><div id="tg-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
+      '<div class="ac-wrap"><label class="lbl">Tercero gasto</label><input id="gq2-'+r.codigo+'" class="inp" autocomplete="off" placeholder="Vacío = trabajador"><input type="hidden" id="gh2-'+r.codigo+'"><div id="gg2-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>'+
       '</div>';
     box.appendChild(w);
     AC[r.codigo]={g:acField('gq-'+r.codigo,'gg-'+r.codigo,'gh-'+r.codigo,buscarPUC),
       c:acField('cq-'+r.codigo,'cg-'+r.codigo,'ch-'+r.codigo,buscarPUC),
-      t:acField('tq-'+r.codigo,'tg-'+r.codigo,'th-'+r.codigo,buscarTercero)};
+      t:acField('tq-'+r.codigo,'tg-'+r.codigo,'th-'+r.codigo,buscarTercero),
+      tg:acField('gq2-'+r.codigo,'gg2-'+r.codigo,'gh2-'+r.codigo,buscarTercero)};
+  });
+}
+function construirFilasArea(){
+  const box=document.getElementById('rubros-area');box.innerHTML='';let grp='';
+  for(const k of Object.keys(ACOV))delete ACOV[k];
+  CATALOGO.forEach(r=>{
+    if(r.grupo!==grp){grp=r.grupo;const h=document.createElement('div');h.className='grp';h.textContent=grp;box.appendChild(h);}
+    const ded=r.grupo==='Deducciones';
+    const gl=((MAPEO[r.codigo]||{}).gasto||{});
+    const w=document.createElement('div');w.className='rubro';
+    w.innerHTML='<div class="font-bold text-sm text-gray-800 mb-2">'+r.nombre+'</div>'+
+      '<div class="ac-wrap"><label class="lbl">'+(ded?'Débito (por pagar)':'Gasto')+'</label><input id="aq-'+r.codigo+'" class="inp mono" autocomplete="off" placeholder="Vacío = global'+(gl.codigo?(' '+gl.codigo):'')+'"><input type="hidden" id="ah-'+r.codigo+'"><div id="ag-'+r.codigo+'" class="ac-grid" style="display:none"></div></div>';
+    box.appendChild(w);
+    ACOV[r.codigo]=acField('aq-'+r.codigo,'ag-'+r.codigo,'ah-'+r.codigo,buscarPUC);
+    const ov=((AREAS_OV[SCOPE]||{})[r.codigo]||{}).gasto;
+    if(ov)ACOV[r.codigo].set(ov.id,ov.codigo+' '+ov.nombre);
   });
 }
 async function cargarMapeo(){
   const d=await api('/api/nomina/mapeo');
-  CATALOGO=d.rubros||[];construirFilas();
-  const m=d.mapeo||{};
-  Object.keys(m).forEach(cod=>{
+  CATALOGO=d.rubros||[];MAPEO=d.mapeo||{};AREAS_OV=d.areas_ov||{};
+  construirFilas();
+  Object.keys(MAPEO).forEach(cod=>{
     if(!AC[cod])return;
-    const cell=m[cod];
+    const cell=MAPEO[cod];
     if(cell.gasto)AC[cod].g.set(cell.gasto.id,cell.gasto.codigo+' '+cell.gasto.nombre);
     if(cell.cxp)AC[cod].c.set(cell.cxp.id,cell.cxp.codigo+' '+cell.cxp.nombre);
     if(cell.tercero)AC[cod].t.set(cell.tercero.id,cell.tercero.nombre);
+    if(cell.tercero_gasto)AC[cod].tg.set(cell.tercero_gasto.id,cell.tercero_gasto.nombre);
   });
-  const base=(m.sal_ordinario||{}).cxp;
+  const base=(MAPEO.sal_ordinario||{}).cxp;
   if(base)acPP.set(base.id,base.codigo+' '+base.nombre);
+  try{const a=await api('/api/nomina/areas');AREAS=a.areas||[];}catch(e){AREAS=[];}
+  const sc=document.getElementById('map-scope');
+  sc.innerHTML='<option value="0">Global (todo el negocio)</option>'+AREAS.map(a=>'<option value="'+a.id+'">'+a.nombre+'</option>').join('');
+  sc.value=SCOPE;
+  try{const e=await api('/api/nomina/empleados');EMPS=e.empleados||[];}catch(e){EMPS=[];}
+  document.getElementById('map-trab').innerHTML='<option value="">Elige...</option>'+EMPS.map(x=>'<option value="'+x.tercero_id+'">'+x.nombre+'</option>').join('');
+  if(SCOPE!=='0')construirFilasArea();
+  if(VISTA==='tabla')renderTabla();
 }
 async function guardarMapeo(){
   const pp=acPP.get();if(!pp){toast('Falta nómina por pagar por defecto','err');return;}
@@ -143,10 +202,71 @@ async function guardarMapeo(){
     const cell={gasto_id:+g};
     const c=AC[r.codigo].c.get();if(c)cell.cxp_id=+c;
     const t=AC[r.codigo].t.get();if(t)cell.tercero_id=+t;
+    const tg=AC[r.codigo].tg.get();if(tg)cell.tercero_gasto_id=+tg;
     rubros[r.codigo]=cell;
   }
-  try{await api('/api/nomina/mapeo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({por_pagar_id:+pp,rubros:rubros})});toast('Mapeo guardado','ok');}
+  try{await api('/api/nomina/mapeo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({por_pagar_id:+pp,rubros:rubros})});toast('Mapeo guardado','ok');cargarMapeo();}
   catch(e){toast('Error: '+e.message,'err');}
+}
+async function guardarArea(){
+  const ov={};
+  for(const r of CATALOGO){const v=ACOV[r.codigo]?ACOV[r.codigo].get():'';ov[r.codigo]=v?+v:'';}
+  try{await api('/api/nomina/mapeo/areas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({areas_ov:{[SCOPE]:ov}})});toast('Área guardada','ok');cargarMapeo();}
+  catch(e){toast('Error: '+e.message,'err');}
+}
+function setVista(v){
+  VISTA=v;
+  ['editar','tabla','trab'].forEach(x=>document.getElementById('vb-'+x).className='vbtn'+(x===v?' on':''));
+  document.getElementById('sec-editar').style.display=v==='editar'?'block':'none';
+  document.getElementById('sec-tabla').style.display=v==='tabla'?'block':'none';
+  document.getElementById('sec-trab').style.display=v==='trab'?'block':'none';
+  document.getElementById('btn-guardar').style.display=(v==='editar'&&SCOPE==='0')?'block':'none';
+  document.getElementById('btn-guardar-area').style.display=(v==='editar'&&SCOPE!=='0')?'block':'none';
+  document.getElementById('row-scope').style.display=v==='editar'?'flex':'none';
+  document.getElementById('row-trab').style.display=v==='trab'?'block':'none';
+  if(v==='tabla')renderTabla();
+  if(v==='trab')cargarEfectivo();
+}
+function setScope(v){
+  SCOPE=v;
+  const esArea=v!=='0';
+  document.getElementById('rubros').style.display=esArea?'none':'flex';
+  document.getElementById('rubros-area').style.display=esArea?'flex':'none';
+  document.getElementById('pp-block').style.display=esArea?'none':'block';
+  document.getElementById('btn-guardar').style.display=esArea?'none':'block';
+  document.getElementById('btn-guardar-area').style.display=esArea?'block':'none';
+  if(esArea)construirFilasArea();
+}
+function renderTabla(){
+  const tb=document.getElementById('map-tab-body');
+  tb.innerHTML=CATALOGO.map(r=>{
+    const m=MAPEO[r.codigo]||{};
+    const av=AREAS.map(a=>{const o=((AREAS_OV[a.id]||{})[r.codigo]||{}).gasto;return o?('<span class="chip">'+a.nombre+': '+o.codigo+'</span>'):'';}).join('')||'—';
+    return '<tr><td><b>'+r.nombre+'</b><br><span class="text-gray-500 text-xs">'+r.grupo+'</span></td>'+
+    '<td class="mono">'+(m.gasto?(m.gasto.codigo+' '+m.gasto.nombre):'<span class="warn">falta</span>')+'</td>'+
+    '<td class="mono">'+(m.cxp?(m.cxp.codigo+' '+m.cxp.nombre):'—')+'</td>'+
+    '<td>'+(m.tercero?m.tercero.nombre:'<span class="text-gray-400">trabajador</span>')+'</td>'+
+    '<td>'+(m.tercero_gasto?m.tercero_gasto.nombre:'<span class="text-gray-400">trabajador</span>')+'</td>'+
+    '<td>'+av+'</td></tr>';
+  }).join('');
+}
+async function cargarEfectivo(){
+  const tid=document.getElementById('map-trab').value;
+  const tb=document.getElementById('trab-body');
+  if(!tid){tb.innerHTML='';document.getElementById('trab-info').textContent='';return;}
+  try{
+    const d=await api('/api/nomina/mapeo/efectivo?tercero_id='+tid);
+    document.getElementById('trab-info').textContent=d.trabajador.nombre+(d.trabajador.area?(' · '+d.trabajador.area.nombre):' · sin área');
+    tb.innerHTML=d.filas.map(f=>{
+      if(f.falta==='mapeo')return '<tr><td><b>'+f.nombre+'</b></td><td colspan="4"><span class="warn">sin mapeo global</span></td><td></td></tr>';
+      const t2=f.tercero_cxp?(f.tercero_cxp.nombre+' <span class="text-gray-400 text-xs">('+f.fuente_cxp+')</span>'):'<span class="warn">sin entidad</span>';
+      return '<tr><td><b>'+f.nombre+'</b><br><span class="text-gray-500 text-xs">'+f.grupo+'</span></td>'+
+      '<td class="mono">'+f.gasto.codigo+' '+f.gasto.nombre+(f.gasto.de_area?' ✦':'')+'</td>'+
+      '<td class="mono">'+(f.cxp?(f.cxp.codigo+' '+f.cxp.nombre):'—')+'</td>'+
+      '<td>'+f.tercero_gasto.nombre+'</td><td>'+t2+'</td>'+
+      '<td>'+(f.falta?'<span class="warn">⚠️</span>':'')+'</td></tr>';
+    }).join('');
+  }catch(e){toast('Error: '+e.message,'err');}
 }
 function cambiarNegocio(id){fetch('/api/session/switch-negocio/'+id,{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok)location.reload();else toast('No se pudo cambiar','err');});}
 if(NEG===null){toast('Elige un negocio primero','err');}else{cargarMapeo().catch(e=>toast('No cargó: '+e.message,'err'));}

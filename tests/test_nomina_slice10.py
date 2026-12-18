@@ -97,9 +97,9 @@ class _Conn:
                 return _Cur(None, [])
             return _Cur(None, [
                 {'rubro': 'sal_ordinario', 'cuenta_gasto_id': 701, 'cuenta_cxp_id': 800,
-                 'tercero_id': None},
+                 'tercero_id': None, 'tercero_gasto_id': None},
                 {'rubro': 'ded_salud', 'cuenta_gasto_id': 800, 'cuenta_cxp_id': 801,
-                 'tercero_id': 45}])
+                 'tercero_id': 45, 'tercero_gasto_id': None}])
         if 'INSERT INTO parametros_contables_negocio' in sql:
             return _Cur({'id': 101})
         if 'v.modulo !=' in sql:

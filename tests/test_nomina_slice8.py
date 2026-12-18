@@ -105,10 +105,12 @@ class _Conn:
             return _Cur(None, [
                 {'rubro': 'sal_ordinario', 'cuenta_gasto_id': 701, 'g_cod': '51',
                  'g_nom': 'Gasto', 'cuenta_cxp_id': 800, 'c_cod': '2505',
-                 'c_nom': 'Por pagar', 'tercero_id': None, 't_nom': None},
+                 'c_nom': 'Por pagar', 'tercero_id': None, 't_nom': None,
+                 'tercero_gasto_id': None, 'tg_nom': None},
                 {'rubro': 'ss_salud', 'cuenta_gasto_id': 702, 'g_cod': '52',
                  'g_nom': 'Gasto', 'cuenta_cxp_id': 801, 'c_cod': '2370',
-                 'c_nom': 'Salud', 'tercero_id': 33, 't_nom': 'EPS'}])
+                 'c_nom': 'Salud', 'tercero_id': 33, 't_nom': 'EPS',
+                 'tercero_gasto_id': None, 'tg_nom': None}])
         if "tipo_tercero = 'negocio'" in sql:
             return _Cur({'1': 1})
         if 'FROM cuentas_puc WHERE id' in sql:

@@ -19,6 +19,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<script src="https://unpkg.com/qr-code-styling@1/lib/qr-code-styling.js"></script>
 {% if tv_mode|default(false) %}
 <style>
 #tv-display { display: none; }
@@ -40,12 +41,13 @@ body.tv-mode #tv-display { display: flex; flex-direction: column; min-height: 10
 .tv-next { margin-top: 4vh; margin-bottom: 2vh; }
 #tv-next-nombre { font-size: clamp(24px, 3vw, 54px); font-weight: 600; margin-top: 1vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tv-side { display: flex; flex-direction: column; gap: 2vh; min-height: 0; min-width: 0; }
-.tv-qr-card { background: #fff; border-radius: 14px; padding: 14px; display: flex; gap: 14px; align-items: center; margin-top: auto; margin-bottom: 0; max-width: 430px; }
+.tv-qr-card { background: #060c18; border: 1px solid #00d4ff; border-radius: 14px; padding: 14px; display: flex; gap: 14px; align-items: center; margin-top: auto; margin-bottom: 0; max-width: 430px; box-shadow: 0 0 22px rgba(0,212,255,.35); }
 .tv-img-slot { border: 1px solid rgba(0,212,255,0.18); border-radius: 14px; overflow: hidden; aspect-ratio: 16/9; background: #0a1626; display: flex; align-items: center; justify-content: center; }
 .tv-img-slot img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .tv-img-empty { color: #5a6f88; font-size: clamp(14px, 1.4vw, 22px); }
-#tv-qr img { display: block; }
-.tv-qr-txt { color: #0e192c; font-size: clamp(14px, 1.4vw, 22px); font-weight: 700; line-height: 1.4; }
+#tv-qr { line-height: 0; border-radius: 16px; overflow: hidden; }
+#tv-qr img, #tv-qr canvas { display: block; }
+.tv-qr-txt { color: #e8f4ff; font-size: clamp(14px, 1.4vw, 22px); font-weight: 700; line-height: 1.4; }
 #tv-url { color: #0077ff; font-size: clamp(12px, 1.2vw, 18px); word-break: break-all; font-weight: 500; }
 .tv-cola-box { border: 1px solid rgba(0,212,255,0.18); border-radius: 14px; padding: 2vh 1.2vw; overflow: hidden; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 #tv-cola { list-style: none; margin-top: 1vh; flex: 1 1 auto; min-height: 0; overflow: hidden; }
@@ -355,8 +357,13 @@ audio { width: 100%; filter: invert(1) hue-rotate(180deg); opacity: .75; }
 }
 .panel-title { font-size: 11px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
 .share-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.qr-panel { display:none; background:#fff; border-radius:14px; padding:14px; margin-top:12px; justify-content:center; }
+.qr-panel { display:none; background:transparent; padding:0; margin-top:12px; justify-content:center; }
 .qr-panel.visible { display:flex; }
+.qr-medallon { background:#060c18; border:1px solid #00d4ff; border-radius:16px; padding:14px 14px 12px; text-align:center; box-shadow:0 0 22px rgba(0,212,255,.35); }
+.qr-medallon-titulo { font-size:11px; font-weight:800; letter-spacing:2px; color:#00d4ff; margin-bottom:10px; }
+.qr-medallon-qr { line-height:0; border-radius:16px; overflow:hidden; display:inline-block; }
+.qr-medallon-qr canvas, .qr-medallon-qr img, .qr-medallon-qr svg { display:block; }
+.qr-medallon-sala { font-size:12px; font-weight:700; color:#e8f4ff; margin-top:10px; }
 .share-panel { display:none; background:var(--surface2); border:1px solid var(--border); border-radius:14px; padding:12px; margin:10px 0; }
 .share-panel.visible { display:block; }
 .share-link { word-break:break-all; color:var(--ac1); font-size:12px; line-height:1.45; margin:8px 0; }
@@ -1334,7 +1341,7 @@ input:checked + .slider:before {
           <button type="button" class="btn-control" onclick="toggleQR()" style="font-size:11px; font-weight:700;">📱 Código QR</button>
         </div>
         <div class="qr-panel" id="qr-panel" style="margin-top:10px;">
-          <div id="qr-sala"></div>
+          <div class="qr-medallon"><div class="qr-medallon-titulo">MI ROCKOLA</div><div class="qr-medallon-qr" id="qr-sala"></div><div class="qr-medallon-sala" id="qr-sala-nombre"></div></div>
         </div>
       </div>
     </div>
@@ -3528,17 +3535,37 @@ function copiarCliente() {
   }
 }
 
+function pintarQrSala(el, url, size) {
+  if (!el) return false;
+  try {
+    if (typeof QRCodeStyling !== 'undefined') {
+      new QRCodeStyling({
+        width: size, height: size, type: 'canvas',
+        data: url, margin: 6,
+        qrOptions: { errorCorrectionLevel: 'M' },
+        dotsOptions: { type: 'rounded', gradient: { type: 'linear', rotation: 45, colorStops: [{ offset: 0, color: '#00d4ff' }, { offset: 1, color: '#0066ff' }] } },
+        backgroundOptions: { color: '#ffffff' },
+        cornersSquareOptions: { type: 'extra-rounded', gradient: { type: 'linear', rotation: 45, colorStops: [{ offset: 0, color: '#0a4a5e' }, { offset: 1, color: '#001a4d' }] } },
+        cornersDotOptions: { type: 'dot', gradient: { type: 'linear', rotation: 45, colorStops: [{ offset: 0, color: '#0a4a5e' }, { offset: 1, color: '#001a4d' }] } }
+      }).append(el);
+      return true;
+    }
+  } catch (e) {}
+  try {
+    if (window.QRCode) {
+      new QRCode(el, { text: url, width: size, height: size, correctLevel: QRCode.CorrectLevel.M, colorDark: '#0a1a33', colorLight: '#ffffff' });
+      return true;
+    }
+  } catch (e2) {}
+  return false;
+}
+
 function toggleQR() {
   const panel = document.getElementById('qr-panel');
   panel.classList.toggle('visible');
-  if (!qrGenerado && window.QRCode) {
-    new QRCode(document.getElementById('qr-sala'), {
-      text: urlCliente(),
-      width: 190,
-      height: 190,
-      correctLevel: QRCode.CorrectLevel.M
-    });
-    qrGenerado = true;
+  if (!qrGenerado) {
+    document.getElementById('qr-sala-nombre').textContent = 'SALA ' + SALA.toUpperCase();
+    if (pintarQrSala(document.getElementById('qr-sala'), urlCliente(), 190)) qrGenerado = true;
   }
 }
 
@@ -8195,11 +8222,7 @@ async function tvCopiarAviso() {
 (function tvInit() {
   const url = 'https://rockola.tuc-tuc.co/rockola/' + encodeURIComponent(SALA);
   document.getElementById('tv-url').textContent = url;
-  if (window.QRCode) {
-    try {
-      new QRCode(document.getElementById('tv-qr'), { text: url, width: 150, height: 150, correctLevel: QRCode.CorrectLevel.M });
-    } catch (e) {}
-  }
+  pintarQrSala(document.getElementById('tv-qr'), url, 150);
   document.getElementById('tv-btn-empezar').addEventListener('click', tvEmpezar);
   document.getElementById('tv-btn-copiar').addEventListener('click', tvCopiarAviso);
   document.getElementById('tv-diag').addEventListener('click', function() { this.classList.toggle('collapsed'); });

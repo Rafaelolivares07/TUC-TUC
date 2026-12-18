@@ -39,7 +39,7 @@ TVJ = R[_ini2:R.find('</script>', _ini2)] if _ini2 > -1 else ''
 
 check('tv: reclama control', 'await reclamarReproductor()' in TVJ)
 check('tv: poll cola', '/cola' in TVJ and 'tvCargarCola' in TVJ)
-check('tv: qr sala', 'QRCode' in TVJ and 'tv-qr' in TVJ)
+check('tv: qr sala', 'pintarQrSala' in TVJ and 'tv-qr' in TVJ)
 check('tv: progreso', 'player1' in TVJ and 'tv-prog-fill' in TVJ)
 check('tv: css modo', 'body.tv-mode' in R and '#tv-display { display: none; }' in R)
 

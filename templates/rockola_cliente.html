@@ -8,6 +8,7 @@
 <title>Mi Rockola - Sala {{ sala_id }}</title>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<script src="https://unpkg.com/qr-code-styling@1/lib/qr-code-styling.js"></script>
 <style>
 :root {
   --bg: #060c18;
@@ -60,8 +61,12 @@ header.cli-head { margin: 4px 0 12px; }
 #panel-compartir.visible { display: block; }
 #enlace-sala { word-break: break-all; color: var(--ac1); font-size: 12px; line-height: 1.5; }
 .btn-copiar { margin-top: 8px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-family: inherit; font-size: 12px; cursor: pointer; }
-#qr-sala { display: flex; justify-content: center; background: #fff; border-radius: 10px; padding: 10px; margin-top: 10px; }
-#qr-sala img { display: block; }
+#qr-sala { display: flex; justify-content: center; margin-top: 10px; }
+.qr-medallon { background:#060c18; border:1px solid #00d4ff; border-radius:16px; padding:14px 14px 12px; text-align:center; box-shadow:0 0 22px rgba(0,212,255,.35); }
+.qr-medallon-titulo { font-size:11px; font-weight:800; letter-spacing:2px; color:#00d4ff; margin-bottom:10px; }
+.qr-medallon-qr { line-height:0; border-radius:16px; overflow:hidden; display:inline-block; }
+.qr-medallon-qr canvas, .qr-medallon-qr img, .qr-medallon-qr svg { display:block; }
+.qr-medallon-sala { font-size:12px; font-weight:700; color:#e8f4ff; margin-top:10px; }
 #puerta-apodo { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center; background: var(--bg); padding: 20px; }
 #puerta-apodo.visible { display: flex; }
 .puerta-card { width: 100%; max-width: 340px; text-align: center; }
@@ -111,7 +116,7 @@ header.cli-head { margin: 4px 0 12px; }
   <div id="panel-compartir">
     <div id="enlace-sala"></div>
     <button class="btn-copiar" onclick="copiarEnlaceSala()">Copiar enlace</button>
-    <div id="qr-sala"></div>
+    <div class="qr-medallon"><div class="qr-medallon-titulo">MI ROCKOLA</div><div class="qr-medallon-qr" id="qr-sala"></div><div class="qr-medallon-sala" id="qr-sala-nombre"></div></div>
   </div>
 </div>
 <script>
@@ -396,17 +401,40 @@ async function cargarCola() {
 function urlSala() {
   return `https://rockola.tuc-tuc.co/rockola/${encodeURIComponent(SALA)}`;
 }
+function pintarQrSala(el, url, size) {
+  if (!el) return false;
+  try {
+    if (typeof QRCodeStyling !== 'undefined') {
+      new QRCodeStyling({
+        width: size, height: size, type: 'canvas',
+        data: url, margin: 6,
+        qrOptions: { errorCorrectionLevel: 'M' },
+        dotsOptions: { type: 'rounded', gradient: { type: 'linear', rotation: 45, colorStops: [{ offset: 0, color: '#00d4ff' }, { offset: 1, color: '#0066ff' }] } },
+        backgroundOptions: { color: '#ffffff' },
+        cornersSquareOptions: { type: 'extra-rounded', gradient: { type: 'linear', rotation: 45, colorStops: [{ offset: 0, color: '#0a4a5e' }, { offset: 1, color: '#001a4d' }] } },
+        cornersDotOptions: { type: 'dot', gradient: { type: 'linear', rotation: 45, colorStops: [{ offset: 0, color: '#0a4a5e' }, { offset: 1, color: '#001a4d' }] } }
+      }).append(el);
+      return true;
+    }
+  } catch (e) {}
+  try {
+    if (window.QRCode) {
+      new QRCode(el, { text: url, width: size, height: size, correctLevel: QRCode.CorrectLevel.M, colorDark: '#0a1a33', colorLight: '#ffffff' });
+      return true;
+    }
+  } catch (e2) {}
+  return false;
+}
+
 let qrGenerado = false;
 function toggleCompartir() {
   const panel = document.getElementById('panel-compartir');
   panel.classList.toggle('visible');
   if (!panel.classList.contains('visible')) return;
   document.getElementById('enlace-sala').textContent = urlSala();
-  if (!qrGenerado && window.QRCode) {
-    try {
-      new QRCode(document.getElementById('qr-sala'), { text: urlSala(), width: 190, height: 190, correctLevel: QRCode.CorrectLevel.M });
-      qrGenerado = true;
-    } catch (e) {}
+  if (!qrGenerado) {
+    document.getElementById('qr-sala-nombre').textContent = 'SALA ' + String(SALA).toUpperCase();
+    if (pintarQrSala(document.getElementById('qr-sala'), urlSala(), 190)) qrGenerado = true;
   }
 }
 function copiarEnlaceSala() {

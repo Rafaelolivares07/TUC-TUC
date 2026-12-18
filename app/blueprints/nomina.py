@@ -1197,14 +1197,19 @@ def api_nomina_asistencia_resumen():
         rows = conn.execute(
             "SELECT a.tercero_id, t.nombre, COUNT(*) AS registros,"
             " COALESCE(SUM(EXTRACT(EPOCH FROM (a.salida - a.entrada)) / 3600.0)"
-            " FILTER (WHERE a.salida IS NOT NULL), 0) AS horas"
+            " FILTER (WHERE a.salida IS NOT NULL), 0) AS horas,"
+            " MAX(ar.nombre) AS area_nom"
             " FROM nomina_asistencia a JOIN terceros t ON t.id = a.tercero_id "
+            " LEFT JOIN nomina_empleados e ON e.tercero_id = a.tercero_id"
+            " AND e.negocio_id = a.negocio_id"
+            " LEFT JOIN nomina_areas ar ON ar.id = e.area_id "
             + cond + " GROUP BY a.tercero_id, t.nombre ORDER BY t.nombre",
             tuple(vals)).fetchall() or []
         return jsonify({'ok': True, 'resumen': [
             {'tercero_id': r['tercero_id'], 'nombre': r['nombre'],
              'registros': int(r['registros']),
-             'horas': round(float(r['horas'] or 0), 2)} for r in rows]})
+             'horas': round(float(r['horas'] or 0), 2),
+             'area': r['area_nom']} for r in rows]})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -2255,10 +2260,17 @@ def api_nomina_valores(lid):
             "SELECT v.tercero_id, t.nombre, v.rubro, v.valor FROM nomina_liquidacion_valores v"
             " JOIN terceros t ON t.id = v.tercero_id WHERE v.liquidacion_id = %s"
             " ORDER BY t.nombre, v.rubro", (lid,)).fetchall() or []
+        arows = conn.execute(
+            "SELECT e.tercero_id, ar.nombre FROM nomina_empleados e"
+            " LEFT JOIN nomina_areas ar ON ar.id = e.area_id"
+            " WHERE e.negocio_id = %s", (liq['negocio_id'],)).fetchall() or []
+        areas = {r['tercero_id']: r['nombre'] for r in arows}
         emp = {}
         for r in rows:
             e = emp.setdefault(r['tercero_id'], {'tercero_id': r['tercero_id'],
-                                                 'nombre': r['nombre'], 'rubros': {}, 'total': 0.0})
+                                                 'nombre': r['nombre'], 'rubros': {},
+                                                 'total': 0.0,
+                                                 'area': areas.get(r['tercero_id'])})
             e['rubros'][r['rubro']] = float(r['valor'])
         _DEV = ('sal_ordinario', 'hextras', 'rec_nocturno', 'dom_festivos', 'aux_transporte')
         _DED = ('ded_salud', 'ded_pension', 'ded_fsp')
@@ -2672,10 +2684,14 @@ def api_nomina_prestaciones():
         if neg is None:
             return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
         rows = conn.execute(
-            "SELECT v.tercero_id, t.nombre, v.rubro, SUM(v.valor) AS total"
+            "SELECT v.tercero_id, t.nombre, v.rubro, SUM(v.valor) AS total,"
+            " MAX(ar.nombre) AS area_nom"
             " FROM nomina_liquidacion_valores v"
             " JOIN nomina_liquidaciones l ON l.id = v.liquidacion_id"
             " JOIN terceros t ON t.id = v.tercero_id"
+            " LEFT JOIN nomina_empleados e ON e.tercero_id = v.tercero_id"
+            " AND e.negocio_id = l.negocio_id"
+            " LEFT JOIN nomina_areas ar ON ar.id = e.area_id"
             " WHERE l.negocio_id = %s AND l.desde >= %s AND l.hasta <= %s"
             " AND v.rubro IN ('pres_cesantias', 'pres_intereses', 'pres_prima', 'pres_vacaciones')"
             " GROUP BY v.tercero_id, t.nombre, v.rubro ORDER BY t.nombre",
@@ -2684,6 +2700,7 @@ def api_nomina_prestaciones():
         for r in rows:
             e = emp.setdefault(r['tercero_id'], {'tercero_id': r['tercero_id'],
                                                  'nombre': r['nombre'],
+                                                 'area': r['area_nom'],
                                                  'rubros': {k: 0.0 for k in _PREST},
                                                  'total': 0.0})
             e['rubros'][r['rubro']] = float(r['total'])

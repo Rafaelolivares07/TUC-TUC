@@ -57,6 +57,7 @@ details.blk summary{cursor:pointer;padding:8px 12px;font-weight:700;font-size:13
 
 <section class="card">
 <h2 class="font-extrabold text-gray-800 mb-3">👥 Resumen por tercero</h2>
+<div class="flex gap-2 items-center mb-2"><label class="lbl">Área</label><select id="liq-area" class="inp" onchange="filtrarResumen()"><option value="">Todas</option></select></div>
 <div id="liq-resumen" class="flex flex-col gap-3"><p class="text-gray-500 text-sm">Elige rango y carga.</p></div>
 </section>
 
@@ -99,12 +100,23 @@ async function cargarResumen(){
     const d=await api('/api/nomina/asistencia/resumen?'+q);
     if(!d.resumen.length){c.innerHTML='<p class="text-gray-500 text-sm">Sin marcas en el rango. Abajo puedes digitar horas a mano.</p>';}
     else c.innerHTML=d.resumen.map(t=>tercBloque(t)).join('');
+    const areas=[...new Set(d.resumen.map(t=>t.area).filter(Boolean))].sort();
+    const sel=document.getElementById('liq-area'),keep=sel.value;
+    sel.innerHTML='<option value="">Todas</option>'+areas.map(a=>'<option value="'+a+'">'+a+'</option>').join('');
+    if(areas.includes(keep))sel.value=keep;
+    filtrarResumen();
     c.querySelectorAll('[data-terc]').forEach(b=>{cargarDetalleTercero(+b.dataset.terc);});
   }catch(e){toast('Error: '+e.message,'err');}
 }
+function filtrarResumen(){
+  const v=document.getElementById('liq-area').value;
+  document.querySelectorAll('#liq-resumen [data-terc]').forEach(b=>{
+    b.style.display=(!v||b.dataset.area===v)?'':'none';
+  });
+}
 function tercBloque(t){
-  return '<div class="terc" data-terc="'+t.tercero_id+'">'
-  +'<div class="font-extrabold text-gray-800">'+t.nombre+' <span class="text-xs font-normal text-gray-500">'+t.registros+' marcas · '+t.horas+' h</span></div>'
+  return '<div class="terc" data-terc="'+t.tercero_id+'" data-area="'+(t.area||'')+'">'
+  +'<div class="font-extrabold text-gray-800">'+t.nombre+(t.area?' <span class="chip">📁 '+t.area+'</span>':'')+' <span class="text-xs font-normal text-gray-500">'+t.registros+' marcas · '+t.horas+' h</span></div>'
   +'<div class="mt-2" id="tot-'+t.tercero_id+'"></div>'
   +'<div class="mt-2 text-sm" id="sug-'+t.tercero_id+'"></div>'
   +'<div class="mt-1 text-sm" id="aux-'+t.tercero_id+'"></div>'
@@ -217,7 +229,7 @@ async function verValores(lid){
     if((d.comprobantes||[]).length){est='<p class="text-sm text-emerald-700 font-bold">Contabilizada: comps '+d.comprobantes.join(', ')+'</p>';}
     else{est='<div class="flex gap-2 items-center mt-2"><select id="tdoc-'+lid+'" class="inp"></select><button onclick="contabilizar('+lid+')" class="text-xs bg-emerald-700 text-white px-3 py-2 rounded-lg">Contabilizar</button></div>';}
     est+='<div class="mt-1"><a class="text-xs bg-slate-700 text-white px-2 py-1 rounded-lg" target="_blank" href="/nomina/liquidaciones/'+lid+'/pdf/total">PDF total</a></div>';
-    c.innerHTML=est+d.empleados.map(e=>'<div class="card mt-2"><b>'+e.nombre+'</b><span class="mono float-right">neto $'+fmt(e.neto)+'</span><a class="text-xs bg-slate-700 text-white px-2 py-1 rounded-lg ml-2" target="_blank" href="/nomina/liquidaciones/'+lid+'/pdf/empleado/'+e.tercero_id+'">PDF</a>'+
+    c.innerHTML=est+d.empleados.map(e=>'<div class="card mt-2"><b>'+e.nombre+'</b>'+(e.area?' <span class="chip">📁 '+e.area+'</span>':'')+'<span class="mono float-right">neto $'+fmt(e.neto)+'</span><a class="text-xs bg-slate-700 text-white px-2 py-1 rounded-lg ml-2" target="_blank" href="/nomina/liquidaciones/'+lid+'/pdf/empleado/'+e.tercero_id+'">PDF</a>'+
       '<div class="text-sm text-gray-600">dev $'+fmt(e.devengado)+' \u2212 ded $'+fmt(e.deducciones)+' \u00b7 costo $'+fmt(e.total)+'</div>'+
       Object.keys(e.rubros).filter(k=>k!=='total_nomina').map(k=>'<div class="text-sm text-gray-600">'+k+': <span class="mono">$'+fmt(e.rubros[k])+'</span></div>').join('')+'</div>').join('');
     if(!(d.comprobantes||[]).length)cargarDocsNomina(lid);

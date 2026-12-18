@@ -91,9 +91,9 @@ class _Conn:
         if 'GROUP BY v.tercero_id' in sql:
             return _Cur(None, [
                 {'tercero_id': 21, 'nombre': 'Ana', 'rubro': 'pres_cesantias',
-                 'total': 80000.0},
+                 'total': 80000.0, 'area_nom': None},
                 {'tercero_id': 21, 'nombre': 'Ana', 'rubro': 'pres_prima',
-                 'total': 80000.0}])
+                 'total': 80000.0, 'area_nom': None}])
         if 'FROM nomina_liquidacion_valores v' in sql:
             if self.mode == 'sinval':
                 return _Cur(None, [])

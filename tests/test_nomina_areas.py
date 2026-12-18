@@ -39,6 +39,15 @@ check('ui: combo area', 'id="emp-area-q"' in TP and 'id="emp-area-grid"' in TP
       and 'Nueva' in TP and 'crearArea' in TP)
 check('ui: eliminar area', 'eliminarArea' in TP and 'area-del' in TP
       and "method:'DELETE'" in TP)
+check('ui: tercero nuevo entidad', 'Nuevo tercero' in TP and 'crearNuevo' in TP
+      and '/api/inventario/proveedores/crear' in TP)
+TPL_LIQ = io.open(os.path.join(BASE, 'templates/nomina_liquidacion.html'), encoding='utf-8').read()
+TPL_PRE = io.open(os.path.join(BASE, 'templates/nomina_prestaciones.html'), encoding='utf-8').read()
+check('ui liq: filtro area', 'id="liq-area"' in TPL_LIQ and 'filtrarResumen' in TPL_LIQ
+      and 'data-area' in TPL_LIQ)
+check('ui pre: area+subtotal', 'id="pre-area"' in TPL_PRE and 'renderPres' in TPL_PRE
+      and 'Subtotal' in TPL_PRE)
+check('api: area vistas', SRC.count('area_nom') >= 3)
 check('ui: tabla ordenable', 'id="emp-tab"' in TP and TP.count('data-sort=') == 5
       and 'ordenarEmps' in TP and "cambiarSort('area')" in TP)
 check('ui: individual trae area', "x.area?x.area.nombre:''" in TP)
@@ -118,6 +127,16 @@ class _Conn:
                              'caja_id': None, 'fondo_cesantias_id': None})
         if 'FROM nomina_empleados e JOIN' in sql:
             return _Cur(all=self.emp_rows)
+        if 'FROM nomina_asistencia a JOIN' in sql:
+            return _Cur(all=getattr(self, 'resumen', []))
+        if 'FROM nomina_liquidacion_valores v JOIN terceros' in sql:
+            return _Cur(all=getattr(self, 'vrows', []))
+        if 'FROM nomina_liquidaciones WHERE id' in sql:
+            return _Cur(one={'id': 1, 'negocio_id': 59, 'comprobantes': []})
+        if 'FROM nomina_empleados e LEFT JOIN nomina_areas' in sql:
+            return _Cur(all=getattr(self, 'amap', []))
+        if 'pres_cesantias' in sql:
+            return _Cur(all=getattr(self, 'prows', []))
         return _Cur()
 
     def commit(self):
@@ -252,6 +271,33 @@ try:
         emps = d.get('empleados') or []
         check('get emp: trae area', d.get('ok') is True and len(emps) == 1
               and (emps[0].get('area') or {}).get('nombre') == 'Comercial')
+
+    # resumen/valores/prestaciones traen area
+    c = _Conn()
+    c.resumen = [{'tercero_id': 38, 'nombre': 'ANA', 'registros': 4,
+                  'horas': 8.0, 'area_nom': 'Producción'}]
+    c.vrows = [{'tercero_id': 38, 'nombre': 'ANA', 'rubro': 'sal_ordinario',
+                'valor': 100.0}]
+    c.amap = [{'tercero_id': 38, 'nombre': 'Producción'}]
+    c.prows = [{'tercero_id': 38, 'nombre': 'ANA', 'rubro': 'pres_prima',
+                'total': 50.0, 'area_nom': 'Producción'}]
+    N.get_db_connection = lambda: c
+    with app.test_request_context('/api/nomina/asistencia/resumen?negocio_id=59'):
+        session['rol'] = 'Administrador'
+        session['usuario_id'] = 4
+        d = N.api_nomina_asistencia_resumen().get_json()
+        check('resumen: trae area', (d.get('resumen') or [{}])[0].get('area') == 'Producción')
+    with app.test_request_context('/api/nomina/liquidaciones/1/valores'):
+        session['rol'] = 'Administrador'
+        session['usuario_id'] = 4
+        d = N.api_nomina_valores(1).get_json()
+        check('valores: trae area', (d.get('empleados') or [{}])[0].get('area') == 'Producción')
+    with app.test_request_context('/api/nomina/prestaciones?negocio_id=59&desde=2026-12-01&hasta=2026-12-15'):
+        session['rol'] = 'Administrador'
+        session['usuario_id'] = 4
+        d = N.api_nomina_prestaciones().get_json()
+        check('prestaciones: trae area',
+              (d.get('empleados') or [{}])[0].get('area') == 'Producción')
 finally:
     N.get_db_connection = _orig
 

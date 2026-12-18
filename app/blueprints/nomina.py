@@ -371,6 +371,17 @@ def _tercero_existe(conn, tercero_id):
     return row['id'] if row else None
 
 
+def _area_buscar(conn, neg, nombre):
+    """Id del area por nombre (insensitive). None si vacio o no existe."""
+    nombre = (nombre or '').strip()
+    if not nombre:
+        return None
+    r = conn.execute(
+        "SELECT id FROM nomina_areas WHERE negocio_id = %s AND LOWER(nombre) = LOWER(%s)",
+        (neg, nombre)).fetchone()
+    return r['id'] if r else None
+
+
 def _area_resolver(conn, neg, nombre):
     """Id del area (get-or-create, insensitive). None si vacio."""
     nombre = (nombre or '').strip()
@@ -717,6 +728,40 @@ def api_nomina_areas_crear():
         conn.close()
 
 
+@bp.route('/api/nomina/areas/<int:aid>', methods=['DELETE'])
+def api_nomina_areas_eliminar(aid):
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
+        cond, vals = ('AND negocio_id = %s', [aid, neg]) if neg is not None else ('', [aid])
+        r = conn.execute(
+            "SELECT id, nombre FROM nomina_areas WHERE id = %s " + cond, tuple(vals)).fetchone()
+        if not r:
+            return jsonify({'ok': False, 'error': 'area inexistente'}), 404
+        n = conn.execute(
+            "SELECT COUNT(*) AS n FROM nomina_empleados WHERE area_id = %s",
+            (aid,)).fetchone()
+        if n and n['n']:
+            return jsonify({'ok': False, 'error': 'area con trabajadores'}), 409
+        conn.execute("DELETE FROM nomina_areas WHERE id = %s", (aid,))
+        conn.commit()
+        return jsonify({'ok': True, 'eliminada': r['id']})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
 @bp.route('/api/nomina/empleados', methods=['GET'])
 def api_nomina_empleados_listar():
     fallo = _sin_login()
@@ -808,7 +853,10 @@ def api_nomina_empleados_crear():
                     return jsonify({'ok': False, 'error': 'entidad invalida: %s' % _col}), 400
         area_id = None
         if data.get('area_nombre') not in (None, ''):
-            area_id = _area_resolver(conn, neg, data.get('area_nombre'))
+            area_id = _area_buscar(conn, neg, data.get('area_nombre'))
+            if not area_id:
+                return jsonify({'ok': False,
+                                'error': 'area inexistente (créala con + Nueva)'}), 400
         elif data.get('area_id') not in (None, ''):
             try:
                 _aid = int(data.get('area_id'))

@@ -35,7 +35,9 @@ check('ddl: nomina_areas', 'CREATE TABLE IF NOT EXISTS nomina_areas' in SRC
       and 'UNIQUE (negocio_id, nombre)' in SRC)
 check('ddl: empleados area_id', 'area_id INTEGER REFERENCES nomina_areas(id)' in SRC)
 check('ui: combo area', 'id="emp-area-q"' in TP and 'id="emp-area-grid"' in TP
-      and 'Crear' in TP)
+      and 'Nueva' in TP and 'crearArea' in TP)
+check('ui: eliminar area', 'eliminarArea' in TP and 'area-del' in TP
+      and "method:'DELETE'" in TP)
 check('ui: tabla ordenable', 'id="emp-tab"' in TP and TP.count('data-sort=') == 5
       and 'ordenarEmps' in TP and "cambiarSort('area')" in TP)
 check('ui: individual trae area', "x.area?x.area.nombre:''" in TP)
@@ -65,6 +67,7 @@ class _Conn:
         self.areas = {}
         self.seq = [100]
         self.emp_rows = []
+        self.linked = {}
         self.writes = []
 
     def execute(self, sql, *a, **k):
@@ -78,6 +81,19 @@ class _Conn:
             self.areas[str(p[1]).strip().lower()] = {'id': _id, 'nombre': p[1]}
             self.writes.append((sql, p))
             return _Cur(one={'id': _id})
+        if sql.startswith('SELECT id, nombre FROM nomina_areas WHERE id'):
+            for v in self.areas.values():
+                if v['id'] == p[0]:
+                    return _Cur(one=dict(v))
+            return _Cur(one=None)
+        if 'COUNT(*) AS n' in sql:
+            return _Cur(one={'n': self.linked.get(p[0], 0)})
+        if sql.startswith('DELETE FROM nomina_areas'):
+            self.writes.append((sql, p))
+            for k, v in list(self.areas.items()):
+                if v['id'] == p[0]:
+                    del self.areas[k]
+            return _Cur(rc=1)
         if 'FROM nomina_areas' in sql:
             if 'negocio_id = %s AND nombre = %s' in sql:
                 hit = self.areas.get(str(p[1]).strip().lower())
@@ -152,18 +168,33 @@ try:
         d = N.api_nomina_areas_listar().get_json()
         check('get areas: lista', d.get('ok') is True and len(d.get('areas')) == 1)
 
-    # empleado con area nueva al vuelo
+    # empleado exige area existente (crear es explicito)
     c = _Conn()
     N.get_db_connection = lambda: c
     with app.test_request_context('/api/nomina/empleados', method='POST',
                                   json={'tercero_id': 38, 'negocio_id': 59,
-                                        'area_nombre': 'Comercial'}):
+                                        'area_nombre': 'Fantasma'}):
+        session['rol'] = 'Administrador'
+        session['usuario_id'] = 4
+        out = N.api_nomina_empleados_crear()
+        st = out[1] if isinstance(out, tuple) else 200
+        resp = out if not isinstance(out, tuple) else out[0]
+        check('post emp: area nueva 400', st == 400
+              and 'inexistente' in (resp.get_json().get('error') or ''))
+    with app.test_request_context('/api/nomina/areas', method='POST',
+                                  json={'nombre': 'Comercial', 'negocio_id': 59}):
+        session['rol'] = 'Administrador'
+        session['usuario_id'] = 4
+        N.api_nomina_areas_crear()
+    with app.test_request_context('/api/nomina/empleados', method='POST',
+                                  json={'tercero_id': 38, 'negocio_id': 59,
+                                        'area_nombre': 'comercial'}):
         session['rol'] = 'Administrador'
         session['usuario_id'] = 4
         d = N.api_nomina_empleados_crear().get_json()
         emp = d.get('empleado') or {}
-        check('post emp: area al vuelo', d.get('ok') is True and emp.get('area_id') == 100
-              and 'Comercial' in [v['nombre'] for v in c.areas.values()])
+        check('post emp: area existente ok', d.get('ok') is True
+              and emp.get('area_id') == 100 and len(c.areas) == 1)
 
     # empleado con area_id invalida
     with app.test_request_context('/api/nomina/empleados', method='POST',
@@ -176,6 +207,33 @@ try:
         resp = out if not isinstance(out, tuple) else out[0]
         check('post emp: area mala 400', st == 400
               and 'area' in (resp.get_json().get('error') or ''))
+
+    # DELETE area: libre ok, con gente 409, inexistente 404
+    c = _Conn()
+    c.areas = {'a': {'id': 100, 'nombre': 'Libre'},
+               'b': {'id': 101, 'nombre': 'Ocupada'}}
+    c.linked = {101: 2}
+    N.get_db_connection = lambda: c
+    with app.test_request_context('/api/nomina/areas/100', method='DELETE'):
+        session['rol'] = 'Administrador'
+        session['usuario_id'] = 4
+        d = N.api_nomina_areas_eliminar(100).get_json()
+        check('del area: libre ok', d.get('ok') is True and 100 not in [
+            v['id'] for v in c.areas.values()])
+    with app.test_request_context('/api/nomina/areas/101', method='DELETE'):
+        session['rol'] = 'Administrador'
+        session['usuario_id'] = 4
+        out = N.api_nomina_areas_eliminar(101)
+        st = out[1] if isinstance(out, tuple) else 200
+        resp = out if not isinstance(out, tuple) else out[0]
+        check('del area: ocupada 409', st == 409
+              and 'trabajadores' in (resp.get_json().get('error') or ''))
+    with app.test_request_context('/api/nomina/areas/999', method='DELETE'):
+        session['rol'] = 'Administrador'
+        session['usuario_id'] = 4
+        out = N.api_nomina_areas_eliminar(999)
+        st = out[1] if isinstance(out, tuple) else 200
+        check('del area: mala 404', st == 404)
 
     # GET empleados trae area
     c = _Conn()

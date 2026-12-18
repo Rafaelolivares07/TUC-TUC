@@ -21,6 +21,8 @@ body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
 .ac-grid{position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #d1d5db;border-radius:0 0 10px 10px;max-height:240px;overflow:auto;z-index:40;box-shadow:0 8px 20px rgba(0,0,0,.12)}
 .ac-item{padding:8px 12px;cursor:pointer;font-size:14px}
 .ac-item.sel,.ac-item:hover{background:#dbeafe}
+.area-del{float:right;color:#b91c1c;font-weight:800;padding:0 6px}
+.area-del:hover{background:#fecaca;border-radius:6px}
 .emp-row{display:flex;gap:10px;align-items:center;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px}
 table.emp{width:100%;border-collapse:collapse;font-size:14px}
 table.emp th,table.emp td{border-bottom:1px solid #e5e7eb;padding:8px 10px;text-align:left}
@@ -63,7 +65,7 @@ table.emp tr.emp-tr:hover{background:#f3f4f6}
 <div><label class="lbl">Auxilio transporte ($) <span class="font-normal normal-case text-gray-400" id="def-aux"></span></label><input id="emp-aux" class="inp mono" inputmode="numeric" placeholder="vacío = general"></div>
 <div><label class="lbl">Semana empieza (vacío = general)</label>
 <select id="emp-dia" class="inp"><option value="">General</option><option>LUN</option><option>MAR</option><option>MIE</option><option>JUE</option><option>VIE</option><option>SAB</option><option>DOM</option></select></div>
-<div class="ac-wrap"><label class="lbl">Área (elige o escribe para crear)</label>
+<div class="ac-wrap"><label class="lbl">Área (+ Nueva la crea, ✕ elimina si está libre)</label>
 <input id="emp-area-q" class="inp" autocomplete="off" placeholder="Producción...">
 <div id="emp-area-grid" class="ac-grid" style="display:none"></div></div>
 </div>
@@ -189,20 +191,33 @@ function pintarAreaGrid(){
   const v=q.value.trim().toLowerCase();
   const fil=AREAS.filter(a=>!v||a.nombre.toLowerCase().includes(v)).slice(0,8);
   const exact=AREAS.some(a=>a.nombre.toLowerCase()===v);
-  let html=fil.map((a,i)=>'<div class="ac-item'+(i===areaSel?' sel':'')+'" data-i="'+i+'">'+a.nombre+'</div>').join('');
-  if(v&&!exact)html+='<div class="ac-item'+(fil.length===areaSel?' sel':'')+'" data-i="new">＋ Crear «'+q.value.trim()+'»</div>';
+  let html=fil.map((a,i)=>'<div class="ac-item'+(i===areaSel?' sel':'')+'" data-i="'+i+'"><span>'+a.nombre+'</span><span class="area-del" data-del="'+a.id+'" title="Eliminar si no tiene trabajadores">✕</span></div>').join('');
+  if(v&&!exact)html+='<div class="ac-item'+(fil.length===areaSel?' sel':'')+'" data-i="new">＋ Nueva «'+q.value.trim()+'»</div>';
   if(!html){g.style.display='none';return;}
   g.style.display='block';g.innerHTML=html;
-  g.querySelectorAll('.ac-item').forEach(el=>{el.onmousedown=()=>elegirArea(el.dataset.i);});
+  g.querySelectorAll('.ac-item').forEach(el=>{el.onmousedown=(ev)=>{const del=ev.target.closest('[data-del]');if(del){eliminarArea(+del.dataset.del);return;}elegirArea(el.dataset.i);};});
 }
 function elegirArea(i){
+  if(i==='new'){crearArea();return;}
   const q=document.getElementById('emp-area-q'),g=document.getElementById('emp-area-grid');
-  if(i!=='new'){
-    const v=q.value.trim().toLowerCase();
-    const fil=AREAS.filter(a=>!v||a.nombre.toLowerCase().includes(v)).slice(0,8);
-    const a=fil[+i];if(a)q.value=a.nombre;
-  }
+  const v=q.value.trim().toLowerCase();
+  const fil=AREAS.filter(a=>!v||a.nombre.toLowerCase().includes(v)).slice(0,8);
+  const a=fil[+i];if(a)q.value=a.nombre;
   g.style.display='none';areaSel=-1;
+}
+async function crearArea(){
+  const q=document.getElementById('emp-area-q'),v=q.value.trim();
+  if(!v)return;
+  try{const d=await api('/api/nomina/areas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nombre:v})});
+    q.value=d.area.nombre;await cargarAreas();pintarAreaGrid();
+    toast(d.creada?'Área creada':'El área ya existía',d.creada?'ok':'err');
+  }catch(e){toast('Error: '+e.message,'err');}
+}
+async function eliminarArea(id){
+  const a=AREAS.find(x=>x.id===id);
+  if(!confirm('¿Eliminar el área «'+(a?a.nombre:id)+'»?'))return;
+  try{await api('/api/nomina/areas/'+id,{method:'DELETE'});await cargarAreas();pintarAreaGrid();toast('Área eliminada','ok');}
+  catch(e){toast(e.message,'err');}
 }
 document.getElementById('emp-area-q').addEventListener('input',()=>{areaSel=-1;pintarAreaGrid();});
 document.getElementById('emp-area-q').addEventListener('focus',()=>pintarAreaGrid());

@@ -22,6 +22,12 @@ body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
 .ac-item{padding:8px 12px;cursor:pointer;font-size:14px}
 .ac-item.sel,.ac-item:hover{background:#dbeafe}
 .emp-row{display:flex;gap:10px;align-items:center;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px}
+table.emp{width:100%;border-collapse:collapse;font-size:14px}
+table.emp th,table.emp td{border-bottom:1px solid #e5e7eb;padding:8px 10px;text-align:left}
+table.emp td:nth-child(n+3){text-align:right}
+table.emp th[data-sort]{cursor:pointer;user-select:none;white-space:nowrap;color:#1f2937}
+table.emp tr.emp-tr{cursor:pointer}
+table.emp tr.emp-tr:hover{background:#f3f4f6}
 </style>
 </head>
 <body>
@@ -57,6 +63,9 @@ body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
 <div><label class="lbl">Auxilio transporte ($) <span class="font-normal normal-case text-gray-400" id="def-aux"></span></label><input id="emp-aux" class="inp mono" inputmode="numeric" placeholder="vacío = general"></div>
 <div><label class="lbl">Semana empieza (vacío = general)</label>
 <select id="emp-dia" class="inp"><option value="">General</option><option>LUN</option><option>MAR</option><option>MIE</option><option>JUE</option><option>VIE</option><option>SAB</option><option>DOM</option></select></div>
+<div class="ac-wrap"><label class="lbl">Área (elige o escribe para crear)</label>
+<input id="emp-area-q" class="inp" autocomplete="off" placeholder="Producción...">
+<div id="emp-area-grid" class="ac-grid" style="display:none"></div></div>
 </div>
 <h3 class="font-bold text-gray-700 mt-4 mb-2 text-sm">Entidades por concepto (vacío = respaldo del mapeo)</h3>
 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -73,7 +82,17 @@ body{font-family:'Inter',system-ui,sans-serif;background:#f3f4f6}
 
 <section class="card">
 <h2 class="font-extrabold text-gray-800 mb-3">👥 Empleados grabados</h2>
-<div id="emp-lista" class="flex flex-col gap-2"></div>
+<div class="overflow-x-auto"><table class="emp" id="emp-tab">
+<thead><tr>
+<th data-sort="nombre" data-lbl="Nombre" onclick="cambiarSort('nombre')">Nombre</th>
+<th data-sort="area" data-lbl="Área" onclick="cambiarSort('area')">Área</th>
+<th data-sort="salario_base" data-lbl="Salario" onclick="cambiarSort('salario_base')">Salario</th>
+<th data-sort="auxilio_transporte" data-lbl="Auxilio" onclick="cambiarSort('auxilio_transporte')">Auxilio</th>
+<th data-sort="semana" data-lbl="Semana" onclick="cambiarSort('semana')">Semana</th>
+</tr></thead>
+<tbody id="emp-body"></tbody>
+</table></div>
+<p id="emp-vacio" class="text-center text-gray-500 py-4">Sin empleados todavía</p>
 </section>
 </main>
 
@@ -152,6 +171,51 @@ function acTercero(qId,gridId,hidId){
 const ACENT={};
 [['eps','eps'],['afp','afp'],['arl','arl'],['caja','caja'],['fondo','fondo_cesantias_id']].forEach(([k])=>{ACENT[k]=acTercero('ent-'+k+'-q','ent-'+k+'-grid','ent-'+k+'-id');});
 let EMPDATA=[];
+let EMPSORT={col:'nombre',dir:1},AREAS=[],areaSel=-1;
+function valCol(x,c){return c==='nombre'?(x.nombre||''):c==='area'?(x.area?x.area.nombre:''):c==='semana'?(x.semana_empieza_dia||''):Number(x[c]||0);}
+function ordenarEmps(arr,col,dir){return arr.slice().sort((a,b)=>{const va=valCol(a,col),vb=valCol(b,col);return(va<vb?-1:va>vb?1:0)*dir;});}
+function pintarTH(){document.querySelectorAll('#emp-tab th[data-sort]').forEach(th=>{const c=th.dataset.sort;th.textContent=th.dataset.lbl+(c===EMPSORT.col?(EMPSORT.dir>0?' ▲':' ▼'):'');});}
+function cambiarSort(col){if(EMPSORT.col===col)EMPSORT.dir*=-1;else EMPSORT={col:col,dir:1};renderEmps();}
+function renderEmps(){
+  pintarTH();
+  document.getElementById('emp-body').innerHTML=ordenarEmps(EMPDATA,EMPSORT.col,EMPSORT.dir).map(x=>'<tr class="emp-tr" onclick="editarEmpleado('+x.id+')"><td><b>'+x.nombre+'</b></td><td>'+(x.area?x.area.nombre:'<span class="text-gray-400">—</span>')+'</td><td class="mono">$'+fmt(x.salario_base)+'</td><td class="mono text-sm">$'+fmt(x.auxilio_transporte)+'</td><td class="text-xs text-blue-700">'+(x.semana_empieza_dia||'')+'</td></tr>').join('');
+  document.getElementById('emp-vacio').style.display=EMPDATA.length?'none':'block';
+}
+async function cargarAreas(){
+  try{const d=await api('/api/nomina/areas');AREAS=d.areas||[];}catch(e){AREAS=[];}
+}
+function pintarAreaGrid(){
+  const q=document.getElementById('emp-area-q'),g=document.getElementById('emp-area-grid');
+  const v=q.value.trim().toLowerCase();
+  const fil=AREAS.filter(a=>!v||a.nombre.toLowerCase().includes(v)).slice(0,8);
+  const exact=AREAS.some(a=>a.nombre.toLowerCase()===v);
+  let html=fil.map((a,i)=>'<div class="ac-item'+(i===areaSel?' sel':'')+'" data-i="'+i+'">'+a.nombre+'</div>').join('');
+  if(v&&!exact)html+='<div class="ac-item'+(fil.length===areaSel?' sel':'')+'" data-i="new">＋ Crear «'+q.value.trim()+'»</div>';
+  if(!html){g.style.display='none';return;}
+  g.style.display='block';g.innerHTML=html;
+  g.querySelectorAll('.ac-item').forEach(el=>{el.onmousedown=()=>elegirArea(el.dataset.i);});
+}
+function elegirArea(i){
+  const q=document.getElementById('emp-area-q'),g=document.getElementById('emp-area-grid');
+  if(i!=='new'){
+    const v=q.value.trim().toLowerCase();
+    const fil=AREAS.filter(a=>!v||a.nombre.toLowerCase().includes(v)).slice(0,8);
+    const a=fil[+i];if(a)q.value=a.nombre;
+  }
+  g.style.display='none';areaSel=-1;
+}
+document.getElementById('emp-area-q').addEventListener('input',()=>{areaSel=-1;pintarAreaGrid();});
+document.getElementById('emp-area-q').addEventListener('focus',()=>pintarAreaGrid());
+document.getElementById('emp-area-q').addEventListener('keydown',e=>{
+  const g=document.getElementById('emp-area-grid');
+  if(g.style.display==='none')return;
+  const n=g.querySelectorAll('.ac-item').length;
+  if(e.key==='ArrowDown'){e.preventDefault();areaSel=Math.min(areaSel+1,n-1);pintarAreaGrid();}
+  else if(e.key==='ArrowUp'){e.preventDefault();areaSel=Math.max(areaSel-1,0);pintarAreaGrid();}
+  else if(e.key==='Enter'){e.preventDefault();const el=g.querySelectorAll('.ac-item')[areaSel];if(el)elegirArea(el.dataset.i);}
+  else if(e.key==='Escape'){g.style.display='none';}
+});
+document.getElementById('emp-area-q').addEventListener('blur',()=>{setTimeout(()=>{document.getElementById('emp-area-grid').style.display='none';},180);});
 async function guardarEmpleado(){
   const tid=document.getElementById('emp-tercero-id').value;
   if(!tid){toast('Elige un tercero de la lista','err');return;}
@@ -160,16 +224,18 @@ async function guardarEmpleado(){
   if(s)body.salario_base=+s.replace(/\./g,'').replace(',','.');
   if(a)body.auxilio_transporte=+a.replace(/\./g,'').replace(',','.');
   const dd=document.getElementById('emp-dia').value;if(dd)body.semana_empieza_dia=dd;
+  const an=document.getElementById('emp-area-q').value.trim();if(an)body.area_nombre=an;
   const EK={eps:'eps_id',afp:'afp_id',arl:'arl_id',caja:'caja_id',fondo:'fondo_cesantias_id'};
   Object.keys(EK).forEach(k=>{const v=ACENT[k].get();if(v)body[EK[k]]=+v;});
   try{await api('/api/nomina/empleados',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    nuevoEmpleado();cargarEmpleados();toast('Empleado grabado','ok');
+    nuevoEmpleado();cargarAreas();cargarEmpleados();toast('Empleado grabado','ok');
   }catch(e){toast('Error: '+e.message,'err');}
 }
 function nuevoEmpleado(){
   document.getElementById('emp-q').value='';document.getElementById('emp-tercero-id').value='';
   document.getElementById('emp-sal').value='';document.getElementById('emp-aux').value='';
   document.getElementById('emp-dia').value='';document.getElementById('emp-edit').value='';
+  document.getElementById('emp-area-q').value='';
   document.getElementById('emp-q').disabled=false;
   Object.keys(ACENT).forEach(k=>ACENT[k].set('',''));
 }
@@ -181,6 +247,7 @@ function editarEmpleado(id){
   document.getElementById('emp-sal').value=x.salario_base||'';
   document.getElementById('emp-aux').value=x.auxilio_transporte||'';
   document.getElementById('emp-dia').value=x.semana_empieza_dia||'';
+  document.getElementById('emp-area-q').value=x.area?x.area.nombre:'';
   document.getElementById('emp-edit').value=x.id;
   const en=x.entidades||{};
   Object.keys(ACENT).forEach(k=>{const e=en[k];ACENT[k].set(e?e.id:'',e?e.nombre:'');});
@@ -189,14 +256,12 @@ function editarEmpleado(id){
 async function cargarEmpleados(){
   try{
     const d=await api('/api/nomina/empleados');
-    const c=document.getElementById('emp-lista');
     EMPDATA=d.empleados||[];
-    if(!d.empleados.length){c.innerHTML='<p class="text-center text-gray-500 py-4">Sin empleados todavía</p>';return;}
-    c.innerHTML=d.empleados.map(x=>'<div class="emp-row" style="cursor:pointer" onclick="editarEmpleado('+x.id+')"><span class="font-bold text-gray-800 flex-1">'+x.nombre+'</span><span class="mono text-sm">$'+fmt(x.salario_base)+'</span><span class="text-xs text-gray-500">aux $'+fmt(x.auxilio_transporte)+'</span><span class="text-xs text-blue-700">'+(x.semana_empieza_dia||'')+'</span></div>').join('');
+    renderEmps();
   }catch(e){toast('No cargó lista: '+e.message,'err');}
 }
 function cambiarNegocio(id){fetch('/api/session/switch-negocio/'+id,{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok)location.reload();else toast('No se pudo cambiar','err');});}
-cargarDefaults();cargarEmpleados();
+cargarDefaults();cargarAreas();cargarEmpleados();
 </script>
 </body>
 </html>

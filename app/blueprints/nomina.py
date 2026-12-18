@@ -126,10 +126,17 @@ _DDL = [
         actualizado_por INTEGER,
         updated_at TIMESTAMPTZ DEFAULT NOW()
     )""",
+    """CREATE TABLE IF NOT EXISTS nomina_areas (
+        id SERIAL PRIMARY KEY,
+        negocio_id INTEGER NOT NULL,
+        nombre TEXT NOT NULL,
+        UNIQUE (negocio_id, nombre)
+    )""",
     """CREATE TABLE IF NOT EXISTS nomina_empleados (
         id SERIAL PRIMARY KEY,
         tercero_id INTEGER NOT NULL REFERENCES terceros(id),
         negocio_id INTEGER,
+        area_id INTEGER REFERENCES nomina_areas(id),
         salario_base NUMERIC(14,2) DEFAULT 0,
         auxilio_transporte NUMERIC(14,2) DEFAULT 0,
         activo BOOLEAN DEFAULT TRUE,
@@ -224,6 +231,8 @@ def _asegurar_nomina(conn):
                  " (negocio_id, tercero_id) WHERE negocio_id IS NOT NULL")
     conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
                  " semana_empieza_dia TEXT")
+    conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
+                 " area_id INTEGER REFERENCES nomina_areas(id)")
     conn.execute("ALTER TABLE nomina_liquidaciones ADD COLUMN IF NOT EXISTS"
                  " comprobantes JSONB DEFAULT '[]'")
     conn.execute("ALTER TABLE nomina_empleados ADD COLUMN IF NOT EXISTS"
@@ -360,6 +369,28 @@ def _tercero_existe(conn, tercero_id):
         return None
     row = conn.execute("SELECT id FROM terceros WHERE id = %s", (tid,)).fetchone()
     return row['id'] if row else None
+
+
+def _area_resolver(conn, neg, nombre):
+    """Id del area (get-or-create, insensitive). None si vacio."""
+    nombre = (nombre or '').strip()
+    if not nombre:
+        return None
+    r = conn.execute(
+        "SELECT id FROM nomina_areas WHERE negocio_id = %s AND LOWER(nombre) = LOWER(%s)",
+        (neg, nombre)).fetchone()
+    if r:
+        return r['id']
+    r = conn.execute(
+        "INSERT INTO nomina_areas (negocio_id, nombre) VALUES (%s, %s)"
+        " ON CONFLICT (negocio_id, nombre) DO NOTHING RETURNING id",
+        (neg, nombre)).fetchone()
+    if r:
+        return r['id']
+    r = conn.execute(
+        "SELECT id FROM nomina_areas WHERE negocio_id = %s AND nombre = %s",
+        (neg, nombre)).fetchone()
+    return r['id'] if r else None
 
 
 def _resolver_negocio(conn, explicit=None):
@@ -623,6 +654,69 @@ def api_nomina_params_copiar():
         conn.close()
 
 
+@bp.route('/api/nomina/areas', methods=['GET'])
+def api_nomina_areas_listar():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, request.args.get('negocio_id'))
+        if err:
+            return err
+        cond, vals = ('WHERE negocio_id = %s', [neg]) if neg is not None else ('', [])
+        rows = conn.execute(
+            "SELECT id, nombre FROM nomina_areas " + cond + " ORDER BY nombre",
+            tuple(vals)).fetchall() or []
+        return jsonify({'ok': True, 'areas': [
+            {'id': r['id'], 'nombre': r['nombre']} for r in rows]})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@bp.route('/api/nomina/areas', methods=['POST'])
+def api_nomina_areas_crear():
+    fallo = _sin_login()
+    if fallo:
+        return fallo
+    data = request.get_json(silent=True) or {}
+    nombre = (data.get('nombre') or '').strip()
+    if not nombre:
+        return jsonify({'ok': False, 'error': 'nombre requerido'}), 400
+    try:
+        conn = get_db_connection()
+    except Exception as e:
+        return jsonify({'ok': False, 'error': 'BD no disponible: %s' % e}), 500
+    try:
+        _asegurar_nomina(conn)
+        neg, err = _resolver_negocio(conn, data.get('negocio_id'))
+        if err:
+            return err
+        if neg is None:
+            return jsonify({'ok': False, 'error': 'negocio requerido'}), 400
+        r = conn.execute(
+            "SELECT id, nombre FROM nomina_areas WHERE negocio_id = %s"
+            " AND LOWER(nombre) = LOWER(%s)", (neg, nombre)).fetchone()
+        if r:
+            return jsonify({'ok': True, 'area': {'id': r['id'], 'nombre': r['nombre']},
+                            'creada': False})
+        aid = _area_resolver(conn, neg, nombre)
+        conn.commit()
+        return jsonify({'ok': True, 'area': {'id': aid, 'nombre': nombre}, 'creada': True})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
 @bp.route('/api/nomina/empleados', methods=['GET'])
 def api_nomina_empleados_listar():
     fallo = _sin_login()
@@ -643,10 +737,12 @@ def api_nomina_empleados_listar():
         rows = conn.execute(
             "SELECT e.id, e.tercero_id, t.nombre, e.salario_base,"
             " e.auxilio_transporte, e.activo, e.semana_empieza_dia,"
+            " e.area_id, ar.nombre AS area_nom,"
             " e.eps_id, e.afp_id, e.arl_id, e.caja_id, e.fondo_cesantias_id,"
             " t1.nombre AS eps_nom, t2.nombre AS afp_nom, t3.nombre AS arl_nom,"
             " t4.nombre AS caja_nom, t5.nombre AS fondo_nom"
             " FROM nomina_empleados e JOIN terceros t ON t.id = e.tercero_id "
+            " LEFT JOIN nomina_areas ar ON ar.id = e.area_id"
             " LEFT JOIN terceros t1 ON t1.id = e.eps_id"
             " LEFT JOIN terceros t2 ON t2.id = e.afp_id"
             " LEFT JOIN terceros t3 ON t3.id = e.arl_id"
@@ -659,6 +755,8 @@ def api_nomina_empleados_listar():
              'auxilio_transporte': float(r['auxilio_transporte'] or 0),
              'activo': bool(r['activo']),
              'semana_empieza_dia': r['semana_empieza_dia'],
+             'area': ({'id': r['area_id'], 'nombre': r['area_nom']}
+                      if r['area_id'] else None),
              'entidades': {k: ({'id': r[c], 'nombre': r[n]} if r[c] else None)
                           for k, c, n in (('eps', 'eps_id', 'eps_nom'), ('afp', 'afp_id', 'afp_nom'),
                                           ('arl', 'arl_id', 'arl_nom'), ('caja', 'caja_id', 'caja_nom'),
@@ -708,18 +806,36 @@ def api_nomina_empleados_crear():
                 ent[_col] = _tercero_existe(conn, _v)
                 if not ent[_col]:
                     return jsonify({'ok': False, 'error': 'entidad invalida: %s' % _col}), 400
+        area_id = None
+        if data.get('area_nombre') not in (None, ''):
+            area_id = _area_resolver(conn, neg, data.get('area_nombre'))
+        elif data.get('area_id') not in (None, ''):
+            try:
+                _aid = int(data.get('area_id'))
+            except (TypeError, ValueError):
+                _aid = None
+            if _aid:
+                _ar = conn.execute(
+                    "SELECT id FROM nomina_areas WHERE id = %s AND negocio_id = %s",
+                    (_aid, neg)).fetchone()
+                if not _ar:
+                    return jsonify({'ok': False, 'error': 'area invalida'}), 400
+                area_id = _ar['id']
         row = conn.execute(
             "INSERT INTO nomina_empleados (tercero_id, negocio_id, salario_base,"
-            " auxilio_transporte, semana_empieza_dia, eps_id, afp_id, arl_id, caja_id, fondo_cesantias_id)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " auxilio_transporte, semana_empieza_dia, area_id,"
+            " eps_id, afp_id, arl_id, caja_id, fondo_cesantias_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (negocio_id, tercero_id) DO UPDATE SET salario_base = EXCLUDED.salario_base,"
             " auxilio_transporte = EXCLUDED.auxilio_transporte,"
             " semana_empieza_dia = EXCLUDED.semana_empieza_dia, activo = TRUE,"
+            " area_id = EXCLUDED.area_id,"
             " eps_id = EXCLUDED.eps_id, afp_id = EXCLUDED.afp_id, arl_id = EXCLUDED.arl_id,"
             " caja_id = EXCLUDED.caja_id, fondo_cesantias_id = EXCLUDED.fondo_cesantias_id"
             " RETURNING id, tercero_id, salario_base, auxilio_transporte, activo,"
-            " semana_empieza_dia, eps_id, afp_id, arl_id, caja_id, fondo_cesantias_id",
-            (tid, neg, sal, aux, dia, ent['eps_id'], ent['afp_id'], ent['arl_id'],
+            " semana_empieza_dia, area_id,"
+            " eps_id, afp_id, arl_id, caja_id, fondo_cesantias_id",
+            (tid, neg, sal, aux, dia, area_id, ent['eps_id'], ent['afp_id'], ent['arl_id'],
              ent['caja_id'], ent['fondo_cesantias_id'])).fetchone()
         conn.commit()
         return jsonify({'ok': True, 'empleado': {
@@ -728,6 +844,7 @@ def api_nomina_empleados_crear():
             'auxilio_transporte': float(row['auxilio_transporte'] or 0),
             'activo': bool(row['activo']),
             'semana_empieza_dia': row['semana_empieza_dia'],
+            'area_id': row['area_id'],
             'entidades': {k: row[c] for k, c in (('eps', 'eps_id'), ('afp', 'afp_id'),
                           ('arl', 'arl_id'), ('caja', 'caja_id'), ('fondo', 'fondo_cesantias_id'))}}})
     except Exception as e:

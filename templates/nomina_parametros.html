@@ -52,7 +52,10 @@ details.fest summary{cursor:pointer;font-weight:800;color:#1f2937}
 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
 <div><label class="lbl">Salario mínimo ($)</label><input class="inp mono" data-clave="salario_minimo" inputmode="numeric"></div>
 <div><label class="lbl">Auxilio transporte ($)</label><input class="inp mono" data-clave="auxilio_transporte" inputmode="numeric"></div>
+<div><label class="lbl">Decreto mínimo</label><input class="inp mono" data-clave="decreto_minimo" placeholder="Dec 1469/2025" title="Decreto que fija el mínimo de este año"></div>
+<div><label class="lbl">Decreto auxilio</label><input class="inp mono" data-clave="decreto_auxilio" placeholder="Dec 1470/2025" title="Decreto que fija el auxilio de este año"></div>
 </div>
+<p id="np-actualiz" class="text-xs text-gray-500 mt-2"></p>
 </section>
 
 <section class="card">
@@ -185,6 +188,8 @@ async function cargarParams(){
   try{
     const d=await api('/api/nomina/parametros?anio='+NP_ANIO);
     document.querySelectorAll('[data-clave]').forEach(el=>{el.value=d.parametros[el.dataset.clave]??'';});
+    const a=d.actualizacion||{};
+    document.getElementById('np-actualiz').textContent=a.nombre?('Última actualización: '+a.nombre+(a.fecha?(' · '+String(a.fecha).slice(0,16).replace('T',' ')):'')):'';
     actualizarVhHint();
   }catch(e){toast('No cargaron parámetros: '+e.message,'err');}
 }
@@ -203,7 +208,7 @@ function actualizarVhHint(){
 async function guardarParams(){
   const p={};
   document.querySelectorAll('[data-clave]').forEach(el=>{p[el.dataset.clave]=el.value.trim();});
-  try{await api('/api/nomina/parametros',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({parametros:p,anio:NP_ANIO})});toast('Parámetros '+NP_ANIO+' guardados','ok');}
+  try{await api('/api/nomina/parametros',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({parametros:p,anio:NP_ANIO})});toast('Parámetros '+NP_ANIO+' guardados','ok');cargarParams();}
   catch(e){toast('Error: '+e.message,'err');}
 }
 async function cargarFestivos(){

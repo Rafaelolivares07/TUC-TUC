@@ -80,6 +80,8 @@ _RUBROS_FONDO = set(RUBRO_ENTIDAD) | {'ded_fsp'}
 PARAMS_SEED = {
     'salario_minimo': '1750905',
     'auxilio_transporte': '249095',
+    'decreto_minimo': '',
+    'decreto_auxilio': '',
     'modo_auxilio': 'completo_42',
     'tope_auxilio': '3501810',
     'semana_empieza_dia': 'LUN',
@@ -121,6 +123,7 @@ _DDL = [
         clave TEXT PRIMARY KEY,
         valor TEXT NOT NULL,
         tipo TEXT DEFAULT 'numero',
+        actualizado_por INTEGER,
         updated_at TIMESTAMPTZ DEFAULT NOW()
     )""",
     """CREATE TABLE IF NOT EXISTS nomina_empleados (
@@ -163,6 +166,7 @@ _DDL = [
         anio INTEGER NOT NULL,
         clave TEXT NOT NULL,
         valor TEXT NOT NULL,
+        actualizado_por INTEGER,
         updated_at TIMESTAMPTZ DEFAULT NOW(),
         PRIMARY KEY (anio, clave)
     )""",
@@ -238,6 +242,21 @@ def _asegurar_nomina(conn):
                  " WHERE clave = 'salario_minimo' AND valor = '1751000'")
     conn.execute("UPDATE nomina_parametros SET valor = '249095'"
                  " WHERE clave = 'auxilio_transporte' AND valor = '249000'")
+    # 2026-12-18: quien actualiza + decretos respaldo por anio.
+    conn.execute("ALTER TABLE nomina_parametros ADD COLUMN IF NOT EXISTS"
+                 " actualizado_por INTEGER")
+    conn.execute("ALTER TABLE nomina_parametros_anuales ADD COLUMN IF NOT EXISTS"
+                 " actualizado_por INTEGER")
+    for _dc in ('decreto_minimo', 'decreto_auxilio'):
+        conn.execute(
+            "INSERT INTO nomina_parametros_anuales (anio, clave, valor)"
+            " SELECT DISTINCT anio, %s, '' FROM nomina_parametros_anuales"
+            " ON CONFLICT (anio, clave) DO NOTHING",
+            (_dc,))
+    conn.execute("UPDATE nomina_parametros_anuales SET valor = 'Dec 1469/2025'"
+                 " WHERE anio = 2026 AND clave = 'decreto_minimo' AND valor = ''")
+    conn.execute("UPDATE nomina_parametros_anuales SET valor = 'Dec 1470/2025'"
+                 " WHERE anio = 2026 AND clave = 'decreto_auxilio' AND valor = ''")
     conn.commit()
 
 
@@ -252,6 +271,48 @@ def _num(v, default=0.0):
         return float(v)
     except (TypeError, ValueError):
         return default
+
+
+def _tercero_en(conn, tid):
+    try:
+        tid = int(tid)
+    except (TypeError, ValueError):
+        return None
+    if tid <= 0:
+        return None
+    r = conn.execute("SELECT id FROM terceros WHERE id = %s", (tid,)).fetchone()
+    return r['id'] if r else None
+
+
+def _tercero_sesion(conn):
+    """Tercero del usuario actual: admin trae espejo en chat_tercero_id;
+    otros logins traen tercero directo en usuario_id. None si no hay."""
+    t = _tercero_en(conn, session.get('chat_tercero_id'))
+    if t is not None:
+        return t
+    return _tercero_en(conn, session.get('usuario_id'))
+
+
+def _ultima_actualizacion(conn, anio=None):
+    """Quien toco por ultimo los params (anio o vigentes)."""
+    if anio is None:
+        r = conn.execute(
+            "SELECT p.actualizado_por AS por, t.nombre AS nombre,"
+            " p.updated_at AS fecha FROM nomina_parametros p"
+            " LEFT JOIN terceros t ON t.id = p.actualizado_por"
+            " ORDER BY p.updated_at DESC NULLS LAST LIMIT 1").fetchone()
+    else:
+        r = conn.execute(
+            "SELECT p.actualizado_por AS por, t.nombre AS nombre,"
+            " p.updated_at AS fecha FROM nomina_parametros_anuales p"
+            " LEFT JOIN terceros t ON t.id = p.actualizado_por"
+            " WHERE p.anio = %s"
+            " ORDER BY p.updated_at DESC NULLS LAST LIMIT 1", (anio,)).fetchone()
+    if not r:
+        return {'por': None, 'nombre': None, 'fecha': None}
+    f = r['fecha']
+    return {'por': r['por'], 'nombre': r['nombre'],
+            'fecha': f.isoformat() if hasattr(f, 'isoformat') else f}
 
 
 def _params_dict(conn, anio=None):
@@ -427,7 +488,8 @@ def api_nomina_params_get():
     try:
         _asegurar_nomina(conn)
         return jsonify({'ok': True, 'anio': anio or 'vigentes',
-                        'parametros': _params_dict(conn, anio)})
+                        'parametros': _params_dict(conn, anio),
+                        'actualizacion': _ultima_actualizacion(conn, anio)})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
@@ -486,23 +548,28 @@ def api_nomina_params_set():
     try:
         _asegurar_nomina(conn)
         hoy = datetime.now(BOGOTA).year
+        terc = _tercero_sesion(conn)
         for clave, valor in cambios.items():
             if anio is None:
                 conn.execute(
-                    "INSERT INTO nomina_parametros (clave, valor, updated_at)"
-                    " VALUES (%s, %s, NOW())"
+                    "INSERT INTO nomina_parametros (clave, valor, actualizado_por,"
+                    " updated_at) VALUES (%s, %s, %s, NOW())"
                     " ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor,"
+                    " actualizado_por = EXCLUDED.actualizado_por,"
                     " updated_at = NOW()",
-                    (clave, str(valor)))
+                    (clave, str(valor), terc))
             conn.execute(
-                "INSERT INTO nomina_parametros_anuales (anio, clave, valor, updated_at)"
-                " VALUES (%s, %s, %s, NOW())"
+                "INSERT INTO nomina_parametros_anuales (anio, clave, valor,"
+                " actualizado_por, updated_at)"
+                " VALUES (%s, %s, %s, %s, NOW())"
                 " ON CONFLICT (anio, clave) DO UPDATE SET valor = EXCLUDED.valor,"
+                " actualizado_por = EXCLUDED.actualizado_por,"
                 " updated_at = NOW()",
-                (anio or hoy, clave, str(valor)))
+                (anio or hoy, clave, str(valor), terc))
         conn.commit()
         return jsonify({'ok': True, 'anio': anio or 'vigentes',
-                        'parametros': _params_dict(conn, anio)})
+                        'parametros': _params_dict(conn, anio),
+                        'actualizacion': _ultima_actualizacion(conn, anio)})
     except Exception as e:
         conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500

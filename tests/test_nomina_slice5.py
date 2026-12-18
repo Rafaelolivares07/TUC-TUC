@@ -110,8 +110,8 @@ try:
         out = N.api_nomina_params_copiar()
         resp = out if not isinstance(out, tuple) else out[0]
         d = resp.get_json()
-        check('copiar: 30 filas', d.get('ok') is True
-              and d.get('copiadas') == 30)
+        check('copiar: 32 filas', d.get('ok') is True
+              and d.get('copiadas') == 32)
 finally:
     N.get_db_connection = _orig
 

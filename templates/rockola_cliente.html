@@ -105,13 +105,8 @@ header.cli-head { margin: 4px 0 12px; }
   {% set omni_catalogo = 'encolarCatalogoCliente' %}
   {% set omni_placeholder = 'Buscar canción...' %}
   {% set omni_btn_title = 'Encolar' %}
+  {% set omni_listas = '1' %}
   {% include 'partials/rockola_omni.html' %}
-  <div id="cli-listas-wrap" style="margin:2px 0 12px;">
-    <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin-bottom:8px;cursor:pointer;">
-      <input type="checkbox" id="cli-listas-on" checked onchange="toggleListasCli(this.checked)" style="width:16px;height:16px;accent-color:#00d4ff;"> Listas en el buscador
-    </label>
-    <div id="cli-listas"></div>
-  </div>
   <div class="cola-head">
     <h2>En cola</h2>
     <span id="cola-count"></span>
@@ -337,70 +332,11 @@ async function enviarApodo() {
     err.textContent = 'Sin conexión';
   }
 }
-const CLI_LISTAS_KEY = 'rockola_listas_en_buscador';
-let cliListasTimer = null;
-let cliListasCache = [];
-function cliListasOn() {
-  try { const v = localStorage.getItem(CLI_LISTAS_KEY); return v === null ? true : v === '1'; }
-  catch (e) { return true; }
+async function omniListaPonerUna(url, titulo) {
+  encolarCliente('youtube', url, titulo, '');
 }
-function toggleListasCli(on) {
-  try { localStorage.setItem(CLI_LISTAS_KEY, on ? '1' : '0'); } catch (e) {}
-  if (!on) { document.getElementById('cli-listas').innerHTML = ''; }
-  else { buscarListasCli(); }
-}
-function engancharListasCli() {
-  const sw = document.getElementById('cli-listas-on');
-  if (sw) sw.checked = cliListasOn();
-  const inp = document.getElementById('cliente-search-input');
-  if (inp && !inp._listasHook) {
-    inp._listasHook = true;
-    inp.addEventListener('input', () => {
-      clearTimeout(cliListasTimer);
-      cliListasTimer = setTimeout(() => buscarListasCli(), 280);
-    });
-    inp.addEventListener('blur', () => { setTimeout(() => { document.getElementById('cli-listas').innerHTML = ''; }, 300); });
-  }
-}
-async function buscarListasCli() {
-  const box = document.getElementById('cli-listas');
-  if (!cliListasOn()) { box.innerHTML = ''; return; }
-  const inp = document.getElementById('cliente-search-input');
-  const q = (inp ? inp.value : '').trim();
-  if (q.length < 2) { box.innerHTML = ''; return; }
-  try {
-    const r = await fetch('/rockola/listas?q=' + encodeURIComponent(q) + '&device_id=' + encodeURIComponent(getDeviceId()));
-    const d = await r.json();
-    cliListasCache = (d && d.ok && d.listas) || [];
-    pintarListasCli();
-  } catch (e) { /* silencio: las canciones mandan */ }
-}
-function pintarListasCli() {
-  const box = document.getElementById('cli-listas');
-  if (!cliListasCache.length) { box.innerHTML = ''; return; }
-  box.innerHTML = '<div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Listas que coinciden</div>' + cliListasCache.map((l, i) => `
-    <div style="border:1px solid var(--border);border-radius:10px;padding:9px 12px;margin-bottom:6px;background:rgba(255,255,255,0.02);">
-      <div style="display:flex;align-items:baseline;gap:8px;">
-        <span style="font-size:14px;font-weight:700;">${escapeHtml(l.nombre)}</span>
-        <span style="font-size:11px;color:var(--muted2);">${(l.canciones || []).length} · ${escapeHtml(l.dueno || '')}</span>
-        <button onclick="encolarListaCli(${i})" style="margin-left:auto;font-size:11px;padding:3px 8px;border-radius:6px;background:transparent;border:1px solid var(--border);color:inherit;cursor:pointer;">Toda + Cola</button>
-      </div>
-      ${(l.canciones || []).slice(0, 8).map(s => `
-        <div style="display:flex;align-items:center;gap:8px;font-size:13px;padding:3px 0 3px 8px;">
-          <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${s.youtube_url ? '' : 'color:var(--muted2);'}">${escapeHtml(s.titulo)}${s.youtube_url ? '' : ' <small>(solo en su aparato)</small>'}</span>
-          ${s.youtube_url ? `<button onclick="encolarCancionListaCli(${i},'${escapeJs(s.cancion_id)}')" style="font-size:11px;padding:2px 8px;border-radius:6px;background:transparent;border:1px solid var(--border);color:inherit;cursor:pointer;">+ Cola</button>` : ''}
-        </div>`).join('')}
-      ${(l.canciones || []).length > 8 ? `<div style="font-size:11px;color:var(--muted2);padding-left:8px;">y ${(l.canciones || []).length - 8} mas...</div>` : ''}
-    </div>`).join('');
-}
-async function encolarCancionListaCli(i, cancionId) {
-  const l = cliListasCache[i];
-  const s = l && (l.canciones || []).find(x => x.cancion_id === cancionId);
-  if (!s || !s.youtube_url) return;
-  encolarCliente('youtube', s.youtube_url, s.titulo, '');
-}
-async function encolarListaCli(i) {
-  const l = cliListasCache[i];
+async function omniListaPonerToda(i) {
+  const l = (typeof omniListasCache !== 'undefined' && omniListasCache[i]) || null;
   if (!l) return;
   let ok = 0, fuera = 0;
   for (const s of (l.canciones || [])) {
@@ -415,7 +351,6 @@ async function encolarListaCli(i) {
   msgCli(ok ? (ok + ' a la cola' + (fuera ? ', ' + fuera + ' no disponibles' : '')) : 'Nada disponible aqui', ok ? 'ok' : 'err');
   cargarCola();
 }
-engancharListasCli();
 async function encolarCliente(tipo, idOUrl, nombre, duracion) {
   ocultarResultadosCliente();
   const pend = pintaEncolando(nombre);

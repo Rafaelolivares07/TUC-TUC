@@ -171,6 +171,7 @@ const OMNI_MEDIA = {{ omni_media|default('')|tojson }};
 const OMNI_EMPTY = {{ omni_empty|default('No se encontraron resultados para "{q}".')|tojson }};
 const OMNI_BTN_TITLE = {{ omni_btn_title|default('Reproducir')|tojson }};
 const OMNI_RESOLVER = {{ omni_resolver|default('/rockola/yt-resolver')|tojson }};
+const OMNI_LISTAS = {% if omni_listas == '1' %}true{% else %}false{% endif %};
 let busquedaOmniTimeout = null;
 
 function onInputRockolaOmni(val) {
@@ -447,6 +448,17 @@ async function ejecutarBusquedaOmni(query) {
     const actual = (document.getElementById(OMNI_ID + '-search-input')?.value || '').trim();
     if (actual !== q) return; // Si la búsqueda cambió mientras esperábamos
 
+    let omniListas = [];
+    if (OMNI_LISTAS && omniListasOn()) {
+      try {
+        const dev = (typeof getDeviceId === 'function') ? getDeviceId() : '';
+        const rl = await fetch('/rockola/listas?q=' + encodeURIComponent(q) + '&device_id=' + encodeURIComponent(dev));
+        const dl = await rl.json();
+        const actual2 = (document.getElementById(OMNI_ID + '-search-input')?.value || '').trim();
+        if (actual2 === q && dl && dl.ok) omniListas = dl.listas || [];
+      } catch (e) { omniListas = []; }
+    }
+    omniListasCache = omniListas;
     const servidor = data.servidor || [];
     const usuarios = data.usuarios || [];
     const youtube = data.youtube || [];
@@ -540,12 +552,18 @@ async function ejecutarBusquedaOmni(query) {
       `;
     }
 
-    const contenido = htmlLocal + htmlServidor + htmlUsuarios + htmlYoutube;
-    if (!contenido) {
+    let htmlListasWrap = '';
+    if (OMNI_LISTAS) {
+      htmlListasWrap = `<div id="${OMNI_ID}-listas-group"></div>`;
+    }
+    const hayCanciones = htmlLocal + htmlServidor + htmlUsuarios + htmlYoutube;
+    const contenido = htmlListasWrap + hayCanciones;
+    if (!hayCanciones && !omniListasCache.length) {
       box.innerHTML = `<div class="global-empty-msg">${OMNI_EMPTY.split('{q}').join(escapeHtml(q))}</div>`;
     } else {
       box.innerHTML = contenido;
       omniProbarDuraciones(box);
+      if (OMNI_LISTAS) omniPintarListas();
     }
   } catch (err) {
     console.error("Error en búsqueda omni:", err);
@@ -556,6 +574,61 @@ async function ejecutarBusquedaOmni(query) {
       omniProbarDuraciones(box);
     }
   }
+}
+
+let omniListasCache = [];
+let omniListasAbiertas = {};
+function omniListasOn() {
+  try { const v = localStorage.getItem('rockola_listas_en_buscador'); return v === null ? true : v === '1'; }
+  catch (e) { return true; }
+}
+function omniToggleListasOn() {
+  try { localStorage.setItem('rockola_listas_en_buscador', omniListasOn() ? '0' : '1'); } catch (e) {}
+  const inp = document.getElementById(OMNI_ID + '-search-input');
+  if (inp) ejecutarBusquedaOmni(inp.value || '');
+}
+function omniToggleLista(i) {
+  const l = omniListasCache[i];
+  if (!l) return;
+  omniListasAbiertas[l.lista_id] = !omniListasAbiertas[l.lista_id];
+  omniPintarListas();
+}
+function omniPintarListas() {
+  const g = document.getElementById(OMNI_ID + '-listas-group');
+  if (!g) return;
+  const on = omniListasOn();
+  let h = `
+    <div class="global-result-row" onclick="omniToggleListasOn()">
+      <div class="global-result-info">
+        <div class="global-result-title">Listas ${on ? 'on' : 'off'}</div>
+        <div class="global-result-meta">compartidas en el buscador</div>
+      </div>
+      <span style="font-size:18px;">${on ? '✓' : '○'}</span>
+    </div>`;
+  if (on) {
+    h += omniListasCache.map((l, i) => {
+      const abierta = !!omniListasAbiertas[l.lista_id];
+      const songs = (l.canciones || []).slice(0, 8);
+      return `
+      <div class="global-result-row" onclick="omniToggleLista(${i})">
+        <div class="global-result-info">
+          <div class="global-result-title">${escapeHtml(l.nombre)}</div>
+          <div class="global-result-meta">${(l.canciones || []).length} · ${escapeHtml(l.dueno || '')} ${abierta ? '▾' : '▸'}</div>
+        </div>
+        <button class="btn-play-action" onclick="event.stopPropagation(); omniListaPonerToda(${i})" title="Encolar toda">
+          <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+      </div>
+      ${abierta ? songs.map(s => `
+        <div class="global-result-row" style="padding-left:26px;">
+          <div class="global-result-info">
+            <div class="global-result-title" style="font-size:14px;">${escapeHtml(s.titulo)}${s.youtube_url ? '' : ' <small>(solo en su aparato)</small>'}</div>
+          </div>
+          ${s.youtube_url ? `<button class="btn-play-action" onclick="event.stopPropagation(); omniListaPonerUna('${escapeJs(s.youtube_url)}', '${escapeJs(s.titulo)}')" title="Encolar"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>` : ''}
+        </div>`).join('') : ''}`;
+    }).join('');
+  }
+  g.innerHTML = h;
 }
 
 // Clic fuera para cerrar los resultados del buscador omni

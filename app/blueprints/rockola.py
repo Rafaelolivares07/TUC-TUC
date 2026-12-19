@@ -3119,6 +3119,27 @@ def _lista_acceso(conn, lista_id, tid, device_id):
     return None
 
 
+def _fusionar_listas(listas):
+    """Junta repetidas de verdad (mismo nombre + mismas canciones) no-mias."""
+    vistas = {}
+    sal = []
+    for l in listas:
+        if l.get('acceso') == 'mia':
+            l['aparatos'] = 1
+            sal.append(l)
+            continue
+        clave = (_norm_txt(l.get('nombre')), frozenset(s.get('cancion_id') for s in l.get('canciones', [])))
+        if clave in vistas:
+            vistas[clave]['aparatos'] += 1
+            vistas[clave].setdefault('lista_ids', [vistas[clave]['lista_id']]).append(l['lista_id'])
+            continue
+        l['aparatos'] = 1
+        l['lista_ids'] = [l['lista_id']]
+        vistas[clave] = l
+        sal.append(l)
+    return sal
+
+
 @bp.route('/listas')
 def listas_visibles():
     """Listas visibles: mias + publicas + compartidas conmigo."""
@@ -3191,9 +3212,24 @@ def listas_visibles():
                     l['compartida_con'] = por_s.get(l['lista_id'], [])
         q = _norm_txt(request.args.get('q'))
         if q:
-            listas = [l for l in listas
-                      if q in _norm_txt(l['nombre'])
-                      or any(q in _norm_txt(s.get('titulo')) for s in l['canciones'])][:10]
+            nom, can = [], []
+            for l in listas:
+                if q in _norm_txt(l['nombre']):
+                    l['coincide'] = 'nombre'
+                    l['trae'] = []
+                    nom.append(l)
+                    continue
+                trae = [s.get('titulo') for s in l['canciones'] if q in _norm_txt(s.get('titulo'))][:3]
+                if trae:
+                    l['coincide'] = 'cancion'
+                    l['trae'] = trae
+                    can.append(l)
+            listas = (nom + can)[:10]
+        else:
+            for l in listas:
+                l['coincide'] = 'nombre'
+                l['trae'] = []
+        listas = _fusionar_listas(listas)
         return jsonify(ok=True, listas=listas)
     finally:
         conn.close()

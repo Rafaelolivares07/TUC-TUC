@@ -4841,7 +4841,7 @@ function pintarListasCompartidas() {
     <li class="library-item">
       <div class="library-name" title="${escapeHtml(l.nombre)}">
         🌐 ${escapeHtml(l.nombre)}
-        <div class="local-meta">${(l.canciones || []).length} cancion(es) · de ${escapeHtml(l.dueno || '')}</div>
+        <div class="local-meta">${(l.canciones || []).length} cancion(es) · ${(l.aparatos || 1) > 1 ? 'en ' + l.aparatos + ' aparatos' : 'de ' + escapeHtml(l.dueno || '')}</div>
       </div>
       <div class="playlist-actions">
         <button class="playlist-mini" onclick="ponerListaCompartida('${l.lista_id}')" title="Poner en cola">+ Cola</button>

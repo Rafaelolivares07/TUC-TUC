@@ -613,7 +613,8 @@ function omniPintarListas() {
       <div class="global-result-row" style="background:rgba(0,212,255,0.07);" onclick="omniToggleLista(${i})">
         <div class="global-result-info">
           <div class="global-result-title">📋 ${escapeHtml(l.nombre)} <span style="font-size:10px;font-weight:800;color:#00131c;background:#00d4ff;border-radius:5px;padding:1px 6px;vertical-align:2px;">LISTA</span></div>
-          <div class="global-result-meta">${(l.canciones || []).length} canciones · de ${escapeHtml(l.dueno || '')} ${abierta ? '▾' : '▸'}</div>
+          <div class="global-result-meta">${(l.canciones || []).length} canciones${(l.aparatos || 1) > 1 ? ' · en ' + l.aparatos + ' aparatos' : ' · de ' + escapeHtml(l.dueno || '')} ${abierta ? '▾' : '▸'}</div>
+          ${l.coincide === 'cancion' && (l.trae || []).length ? `<div class="global-result-meta">trae: ${escapeHtml(l.trae.join(', '))}</div>` : ''}
         </div>
         <button class="btn-play-action" onclick="event.stopPropagation(); omniListaPonerToda(${i})" title="Encolar toda">
           <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>

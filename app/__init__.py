@@ -187,7 +187,8 @@ def create_app():
             RUTAS_FIJAS_ROCKOLA = {
                 'verificar-telefono', 'identificar', 'actualizar-perfil', 'salas',
                 'pwa', 'compartir', 'catalogo', 'admin', 'chat', 'chat2',
-                'buscar-terceros', 'registro-rapido', 'c', 'peticiones', 'api'
+                'buscar-terceros', 'registro-rapido', 'c', 'peticiones', 'api',
+                'listas', 'apodo', 'yt-duracion', 'yt-resolver', 'cliente', 'reproductor'
             }
 
             if partes[0] == 'c' and len(partes) >= 2:

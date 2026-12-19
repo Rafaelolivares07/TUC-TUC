@@ -452,7 +452,8 @@ async function ejecutarBusquedaOmni(query) {
     if (OMNI_LISTAS && omniListasOn()) {
       try {
         const dev = (typeof getDeviceId === 'function') ? getDeviceId() : '';
-        const rl = await fetch('/rockola/listas?q=' + encodeURIComponent(q) + '&device_id=' + encodeURIComponent(dev));
+        const salaQ = (typeof SALA !== 'undefined' && SALA) ? '&sala_id=' + encodeURIComponent(SALA) : '';
+        const rl = await fetch('/rockola/listas?q=' + encodeURIComponent(q) + '&device_id=' + encodeURIComponent(dev) + salaQ);
         const dl = await rl.json();
         const actual2 = (document.getElementById(OMNI_ID + '-search-input')?.value || '').trim();
         if (actual2 === q && dl && dl.ok) omniListas = dl.listas || [];
@@ -634,7 +635,8 @@ function accionCancionLista(i, j) {
   const s = l && (l.canciones || [])[j];
   if (!s) return;
   if (s.youtube_url && typeof omniListaPonerUna === 'function') { omniListaPonerUna(s.youtube_url, s.titulo); return; }
-  if (s.suena) pedirCancionLista(s.cancion_id, s.titulo);
+  if (s.suena) { pedirCancionLista(s.cancion_id, s.titulo); return; }
+  omniMsgLista('Esa no está en ningún aparato conectado', false);
 }
 function omniPintarListas() {
   const g = document.getElementById(OMNI_ID + '-listas-group');

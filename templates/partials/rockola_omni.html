@@ -707,6 +707,7 @@ function omniPintarListas() {
 
 // Clic fuera para cerrar los resultados del buscador omni
 document.addEventListener('click', function(e) {
+  if (!e.target || e.target.isConnected === false) return; // re-render mato el nodo: el toque fue dentro
   const searchContainer = document.getElementById(OMNI_ID + '-search-container');
   const resultsBox = document.getElementById(OMNI_ID + '-search-results');
   if (searchContainer && resultsBox && !searchContainer.contains(e.target)) {

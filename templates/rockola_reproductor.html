@@ -2134,6 +2134,7 @@ let salaDisponible = false;
 let cancionesLocales = [];
 let playlistsLocales = [];
 let localObjectUrl = null;
+let ultimoLocalIdUsado = null;
 let playlistActualId = null;
 let ytPlayer1 = null;
 let ytPlayer2 = null;
@@ -2637,12 +2638,14 @@ async function obtenerUrlDeAudio(c) {
   }
   
   if (local) {
-    if (local.blob) {
+    if (local.blob && local.blob.size > 0) {
+      ultimoLocalIdUsado = local.id;
       return { url: URL.createObjectURL(local.blob), esLocal: true };
     }
     if (window.AndroidBridge && typeof window.AndroidBridge.obtenerRutaLocal === 'function') {
       const localPath = window.AndroidBridge.obtenerRutaLocal(local.nombre || local.id);
       if (localPath) {
+        ultimoLocalIdUsado = local.id;
         return { url: localPath, esLocal: true };
       }
     }
@@ -2653,13 +2656,18 @@ async function obtenerUrlDeAudio(c) {
         try {
           const fileHandle = await dirHandle.getFileHandle(local.nombre);
           const file = await fileHandle.getFile();
+          ultimoLocalIdUsado = local.id;
           return { url: URL.createObjectURL(file), esLocal: true };
         } catch(err) {
           console.warn('No pude leer el archivo fisico:', err);
+          purgarCancionLocalFantasma(local.id).catch(()=>{});
         }
       } else if (dirHandle && !permiso) {
         mostrarBannerPermiso(true);
       }
+    }
+    if (!local.esFisico && !local.esAndroidFisico) {
+      purgarCancionLocalFantasma(local.id).catch(()=>{});
     }
   }
   return { url: `/rockola/${SALA}/archivo/${c.id}`, esLocal: false };
@@ -3219,6 +3227,7 @@ async function intentarReproducir(c) {
     dibujarIdle('visualizer-canvas');
     actualizarPlayPauseBtn(false);
     if (err.name === 'NotSupportedError' || fallosPlay >= 3) {
+      if (err.name === 'NotSupportedError' && localObjectUrl && ultimoLocalIdUsado) purgarCancionLocalFantasma(ultimoLocalIdUsado).catch(()=>{});
       nombreEl.textContent = 'Cancion no disponible — saltando...';
       setTimeout(() => {
         if (!reproduciendo && cancionActual === c.id) {
@@ -4358,6 +4367,7 @@ async function cargarBibliotecaLocal() {
     });
     db.close();
     cancionesLocales.sort((a, b) => (b.actualizado || 0) - (a.actualizado || 0));
+    for (const f of cancionesLocales.filter(c => !(c.blob && c.blob.size > 0) && !c.esFisico && !c.esAndroidFisico)) await purgarCancionLocalFantasma(f.id, true).catch(()=>{});
     renderBibliotecaLocal();
     sincronizarCatalogoLocal();
   } catch(e) {
@@ -4463,6 +4473,24 @@ function renderBibliotecaLocal() {
   }).join('');
 }
 
+async function purgarCancionLocalFantasma(id, diferir) {
+  if (!id) return;
+  try {
+    const db = await abrirDbLocal();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('songs', 'readwrite');
+      tx.objectStore('songs').delete(id);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch(e) {}
+  cancionesLocales = (cancionesLocales || []).filter(c => c.id !== id);
+  if (!diferir) {
+    try { renderBibliotecaLocal(); } catch(e) {}
+    try { sincronizarCatalogoLocal(); } catch(e) {}
+  }
+}
 async function eliminarCancionLocal(id, nombre) {
   if (!confirm(`¿Eliminar solo esta copia de "${nombre}"?\n\n(Si tienes copias repetidas de esta canción, las demás copias se mantendrán a salvo)`)) return;
   try {

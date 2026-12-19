@@ -3110,6 +3110,11 @@ def sincronizar_catalogo_local():
                         (lista_id, cancion_id, posicion),
                     )
 
+            if len(canciones) <= 1000:
+                conn.execute(
+                    "DELETE FROM rockola_dispositivo_canciones WHERE dispositivo_id = %s AND NOT (local_id = ANY(%s))",
+                    (dispositivo_id, list(canciones_validas.keys())),
+                )
             conn.commit()
     finally:
         conn.close()

@@ -121,6 +121,15 @@ ALTER TABLE rockola_cola ADD COLUMN IF NOT EXISTS lista_envio_posicion INTEGER;
 ALTER TABLE rockola_biblioteca ADD COLUMN IF NOT EXISTS duracion TEXT NOT NULL DEFAULT '';
 ALTER TABLE rockola_compartidos ADD COLUMN IF NOT EXISTS duracion TEXT NOT NULL DEFAULT '';
 ALTER TABLE rockola_biblioteca ADD COLUMN IF NOT EXISTS canon TEXT;
+ALTER TABLE rockola_listas ADD COLUMN IF NOT EXISTS publica BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS sesion_escucha_en TIMESTAMP;
+ALTER TABLE rockola_canciones ADD COLUMN IF NOT EXISTS youtube_url TEXT;
+CREATE TABLE IF NOT EXISTS rockola_lista_usuarios (
+    lista_id TEXT NOT NULL REFERENCES rockola_listas(lista_id) ON DELETE CASCADE,
+    tercero_id INTEGER NOT NULL REFERENCES terceros(id) ON DELETE CASCADE,
+    creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (lista_id, tercero_id)
+);
 CREATE TABLE IF NOT EXISTS rockola_puestas (
     canon      TEXT NOT NULL,
     tercero_id INTEGER NOT NULL REFERENCES terceros(id) ON DELETE CASCADE,
@@ -203,6 +212,9 @@ def _ensure_db():
             conn.execute("ALTER TABLE rockola_cola ADD COLUMN IF NOT EXISTS youtube_url TEXT;")
             conn.execute("ALTER TABLE rockola_biblioteca ADD COLUMN IF NOT EXISTS youtube_url TEXT;")
             conn.execute("ALTER TABLE rockola_biblioteca ADD COLUMN IF NOT EXISTS canon TEXT;")
+            conn.execute("ALTER TABLE rockola_listas ADD COLUMN IF NOT EXISTS publica BOOLEAN NOT NULL DEFAULT TRUE;")
+            conn.execute("ALTER TABLE rockola_canciones ADD COLUMN IF NOT EXISTS youtube_url TEXT;")
+            conn.execute("ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS sesion_escucha_en TIMESTAMP;")
             conn.execute("ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS fundido_cruzado BOOLEAN DEFAULT TRUE;")
             conn.execute("ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS fundido_segundos INTEGER DEFAULT 12;")
             conn.execute("ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS fundido_duracion INTEGER DEFAULT 5;")
@@ -3052,6 +3064,318 @@ def sincronizar_catalogo_local():
         conn.close()
 
     return jsonify(ok=True, canciones=len(canciones), listas=len(listas))
+
+
+def _tercero_de_dispositivo(conn, device_id):
+    if not device_id:
+        return None
+    try:
+        r = conn.execute(
+            "SELECT tercero_id FROM rockola_dispositivos WHERE dispositivo_id = %s",
+            (device_id,),
+        ).fetchone()
+        return _row_dict(r).get('tercero_id') if r else None
+    except Exception:
+        return None
+
+
+def _lista_acceso(conn, lista_id, tid, device_id):
+    """'dueno'|'dispositivo'|None: quien puede operar la lista."""
+    row = conn.execute(
+        """SELECT l.dispositivo_id, d.tercero_id FROM rockola_listas l
+           LEFT JOIN rockola_dispositivos d ON d.dispositivo_id = l.dispositivo_id
+           WHERE l.lista_id = %s""",
+        (lista_id,),
+    ).fetchone()
+    if not row:
+        return None
+    d = _row_dict(row)
+    if tid and d.get('tercero_id') and int(d['tercero_id']) == int(tid):
+        return 'dueno'
+    if not d.get('tercero_id') and device_id and d.get('dispositivo_id') == device_id:
+        return 'dispositivo'
+    return None
+
+
+@bp.route('/listas')
+def listas_visibles():
+    """Listas visibles: mias + publicas + compartidas conmigo."""
+    device_id = (request.args.get('device_id') or '').strip()
+    conn = _connect()
+    try:
+        tid = session.get('usuario_id')
+        if not tid:
+            tid = _tercero_de_dispositivo(conn, device_id)
+        tid = _validar_tercero_id(conn, tid)
+        yo = tid if tid else -1
+        rows = conn.execute(
+            """
+            SELECT l.lista_id, l.nombre, l.publica, l.dispositivo_id,
+                   d.nombre AS aparato, d.tercero_id, t.nombre AS dueno,
+                   CASE WHEN d.tercero_id = %s OR l.dispositivo_id = %s THEN 'mia'
+                        WHEN EXISTS (SELECT 1 FROM rockola_lista_usuarios u
+                                     WHERE u.lista_id = l.lista_id AND u.tercero_id = %s) THEN 'compartida'
+                        ELSE 'publica' END AS acceso
+            FROM rockola_listas l
+            LEFT JOIN rockola_dispositivos d ON d.dispositivo_id = l.dispositivo_id
+            LEFT JOIN terceros t ON t.id = d.tercero_id
+            WHERE l.publica = TRUE OR d.tercero_id = %s OR l.dispositivo_id = %s
+               OR EXISTS (SELECT 1 FROM rockola_lista_usuarios u
+                          WHERE u.lista_id = l.lista_id AND u.tercero_id = %s)
+            ORDER BY l.actualizado_en DESC
+            """,
+            (yo, device_id or '', yo, yo, device_id or '', yo),
+        ).fetchall()
+        listas = []
+        ids = []
+        for r in rows:
+            d = _row_dict(r)
+            ids.append(d['lista_id'])
+            listas.append({
+                'lista_id': d['lista_id'], 'nombre': d['nombre'],
+                'publica': bool(d['publica']), 'acceso': d['acceso'],
+                'dueno': d['dueno'] or d['aparato'] or 'Aparato',
+                'canciones': [], 'compartida_con': [],
+            })
+        if ids:
+            mem = conn.execute(
+                """SELECT lc.lista_id, c.cancion_id, c.titulo, c.youtube_url
+                   FROM rockola_lista_canciones lc
+                   JOIN rockola_canciones c ON c.cancion_id = lc.cancion_id
+                   WHERE lc.lista_id = ANY(%s) ORDER BY lc.posicion""",
+                (ids,),
+            ).fetchall()
+            por = {}
+            for m in mem:
+                md = _row_dict(m)
+                por.setdefault(md['lista_id'], []).append({
+                    'cancion_id': md['cancion_id'], 'titulo': md['titulo'],
+                    'youtube_url': md['youtube_url'] or ''})
+            for l in listas:
+                l['canciones'] = por.get(l['lista_id'], [])
+            mias = [l['lista_id'] for l in listas if l['acceso'] == 'mia']
+            if mias:
+                sh = conn.execute(
+                    """SELECT u.lista_id, t.nombre, t.telefono FROM rockola_lista_usuarios u
+                       JOIN terceros t ON t.id = u.tercero_id WHERE u.lista_id = ANY(%s)""",
+                    (mias,),
+                ).fetchall()
+                por_s = {}
+                for s in sh:
+                    sd = _row_dict(s)
+                    por_s.setdefault(sd['lista_id'], []).append({
+                        'nombre': sd['nombre'], 'telefono': sd['telefono']})
+                for l in listas:
+                    l['compartida_con'] = por_s.get(l['lista_id'], [])
+        return jsonify(ok=True, listas=listas)
+    finally:
+        conn.close()
+
+
+@bp.route('/listas/<lista_id>/publica', methods=['POST'])
+def lista_publica(lista_id):
+    """Interruptor: publica (todos) o privada (solo dueno + puntuales)."""
+    data = request.get_json(silent=True) or {}
+    conn = _connect()
+    try:
+        tid = _validar_tercero_id(conn, session.get('usuario_id'))
+        device_id = (data.get('device_id') or '').strip()
+        if not _lista_acceso(conn, lista_id, tid, device_id):
+            return jsonify(ok=False, error='Solo el dueno cambia esto'), 403
+        pub = bool(data.get('publica', True))
+        conn.execute(
+            "UPDATE rockola_listas SET publica = %s, actualizado_en = CURRENT_TIMESTAMP WHERE lista_id = %s",
+            (pub, lista_id))
+        conn.commit()
+        return jsonify(ok=True, publica=pub)
+    finally:
+        conn.close()
+
+
+@bp.route('/listas/<lista_id>/compartir', methods=['POST'])
+def lista_compartir(lista_id):
+    """Comparte puntual con un usuario por telefono (publica o no)."""
+    data = request.get_json(silent=True) or {}
+    telefono = ''.join(c for c in (data.get('telefono') or '') if c.isdigit())
+    if len(telefono) < 7:
+        return jsonify(ok=False, error='Telefono invalido'), 400
+    conn = _connect()
+    try:
+        tid = _validar_tercero_id(conn, session.get('usuario_id'))
+        device_id = (data.get('device_id') or '').strip()
+        if not _lista_acceso(conn, lista_id, tid, device_id):
+            return jsonify(ok=False, error='Solo el dueno comparte'), 403
+        dest = conn.execute(
+            "SELECT id, nombre FROM terceros WHERE REGEXP_REPLACE(COALESCE(telefono, ''), '[^0-9]', '', 'g') = %s LIMIT 1",
+            (telefono,)).fetchone()
+        if not dest:
+            return jsonify(ok=False, error='Ese telefono no esta registrado'), 404
+        dd = _row_dict(dest)
+        conn.execute(
+            "INSERT INTO rockola_lista_usuarios (lista_id, tercero_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (lista_id, dd['id']))
+        conn.commit()
+        return jsonify(ok=True, tercero_id=dd['id'], nombre=dd['nombre'])
+    finally:
+        conn.close()
+
+
+@bp.route('/listas/<lista_id>/compartir', methods=['DELETE'])
+def lista_descompartir(lista_id):
+    data = request.get_json(silent=True) or {}
+    telefono = ''.join(c for c in (data.get('telefono') or '') if c.isdigit())
+    conn = _connect()
+    try:
+        tid = _validar_tercero_id(conn, session.get('usuario_id'))
+        device_id = (data.get('device_id') or '').strip()
+        if not _lista_acceso(conn, lista_id, tid, device_id):
+            return jsonify(ok=False, error='Solo el dueno cambia esto'), 403
+        dest = conn.execute(
+            "SELECT id FROM terceros WHERE REGEXP_REPLACE(COALESCE(telefono, ''), '[^0-9]', '', 'g') = %s LIMIT 1",
+            (telefono,)).fetchone()
+        if dest:
+            conn.execute("DELETE FROM rockola_lista_usuarios WHERE lista_id = %s AND tercero_id = %s",
+                         (lista_id, _row_dict(dest)['id']))
+            conn.commit()
+        return jsonify(ok=True)
+    finally:
+        conn.close()
+
+
+@bp.route('/<sala_id>/cola/guardar-lista', methods=['POST'])
+def guardar_cola_como_lista(sala_id):
+    """La cola en curso (se va borrando) se guarda como lista propia."""
+    data = request.get_json(silent=True) or {}
+    nombre = (data.get('nombre') or '').strip()[:180]
+    device_id = (data.get('device_id') or '').strip()[:64]
+    if len(nombre) < 2:
+        return jsonify(ok=False, error='Nombre muy corto'), 400
+    if not device_id:
+        return jsonify(ok=False, error='Dispositivo requerido'), 400
+    import hashlib
+    conn = _connect()
+    try:
+        with _lock:
+            ses = conn.execute("SELECT sesion_escucha_en FROM rockola_salas WHERE sala_id = %s", (sala_id,)).fetchone()
+            marca = _row_dict(ses).get('sesion_escucha_en') if ses else None
+            sonadas = conn.execute(
+                """SELECT id, nombre, youtube_url FROM rockola_cola WHERE sala_id = %s AND reproducida = TRUE
+                   AND reproducida_en >= COALESCE(%s, CURRENT_TIMESTAMP - INTERVAL '24 hours')
+                   ORDER BY reproducida_en""",
+                (sala_id, marca)).fetchall()
+            pendientes = conn.execute(
+                "SELECT id, nombre, youtube_url FROM rockola_cola WHERE sala_id = %s AND reproducida = FALSE ORDER BY posicion",
+                (sala_id,)).fetchall()
+            items = list(sonadas) + list(pendientes)
+            if not items:
+                return jsonify(ok=False, error='La cola esta vacia'), 400
+            lista_id = 'plist-%s-snap-%s' % (device_id, hashlib.md5(nombre.lower().encode('utf-8')).hexdigest()[:10])
+            conn.execute(
+                """INSERT INTO rockola_dispositivos (dispositivo_id, actualizado_en) VALUES (%s, CURRENT_TIMESTAMP)
+                   ON CONFLICT (dispositivo_id) DO UPDATE SET actualizado_en = CURRENT_TIMESTAMP""",
+                (device_id,))
+            conn.execute(
+                """INSERT INTO rockola_listas (lista_id, dispositivo_id, nombre, actualizado_en)
+                   VALUES (%s, %s, %s, CURRENT_TIMESTAMP)
+                   ON CONFLICT (lista_id) DO UPDATE SET nombre = EXCLUDED.nombre, actualizado_en = CURRENT_TIMESTAMP""",
+                (lista_id, device_id, nombre))
+            conn.execute("DELETE FROM rockola_lista_canciones WHERE lista_id = %s", (lista_id,))
+            n = 0
+            for pos, it in enumerate(items):
+                d = _row_dict(it)
+                yt = (d.get('youtube_url') or '').strip()
+                canon = _canon_youtube(yt) if yt else None
+                if canon:
+                    cid = 'snap-' + canon.replace('yt:', '')
+                else:
+                    cid = 'snap-' + hashlib.md5(('n:' + (d.get('nombre') or '').strip().lower()).encode('utf-8')).hexdigest()[:16]
+                conn.execute(
+                    """INSERT INTO rockola_canciones (cancion_id, titulo, youtube_url, actualizado_en)
+                       VALUES (%s, %s, %s, CURRENT_TIMESTAMP)
+                       ON CONFLICT (cancion_id) DO UPDATE SET titulo = EXCLUDED.titulo,
+                           youtube_url = COALESCE(EXCLUDED.youtube_url, rockola_canciones.youtube_url),
+                           actualizado_en = CURRENT_TIMESTAMP""",
+                    (cid, (d.get('nombre') or 'Cancion')[:240], yt or None))
+                conn.execute(
+                    "INSERT INTO rockola_lista_canciones (lista_id, cancion_id, posicion) VALUES (%s, %s, %s) ON CONFLICT (lista_id, cancion_id) DO UPDATE SET posicion = EXCLUDED.posicion",
+                    (lista_id, cid, pos))
+                n += 1
+            conn.commit()
+            return jsonify(ok=True, lista_id=lista_id, canciones=n, sonadas=len(sonadas), en_cola=len(pendientes))
+    finally:
+        conn.close()
+
+
+@bp.route('/<sala_id>/sesion-escucha', methods=['POST'])
+def sesion_escucha(sala_id):
+    """El reproductor avisa al abrir: marca desde donde va la escucha."""
+    conn = _connect()
+    try:
+        _get_sala(conn, sala_id)
+        conn.execute("UPDATE rockola_salas SET sesion_escucha_en = CURRENT_TIMESTAMP WHERE sala_id = %s", (sala_id,))
+        conn.commit()
+        return jsonify(ok=True)
+    finally:
+        conn.close()
+
+
+@bp.route('/listas/<lista_id>/canciones', methods=['POST'])
+def lista_editar_canciones(lista_id):
+    """Edicion: quitar canciones + agregar desde buscador. Solo dueno."""
+    import hashlib
+    data = request.get_json(silent=True) or {}
+    conn = _connect()
+    try:
+        tid = _validar_tercero_id(conn, session.get('usuario_id'))
+        device_id = (data.get('device_id') or '').strip()
+        if not _lista_acceso(conn, lista_id, tid, device_id):
+            return jsonify(ok=False, error='Solo el dueno edita'), 403
+        with _lock:
+            for cid in (data.get('quitar') or [])[:200]:
+                conn.execute("DELETE FROM rockola_lista_canciones WHERE lista_id = %s AND cancion_id = %s",
+                             (lista_id, cid))
+            brow = conn.execute(
+                "SELECT COALESCE(MAX(posicion), -1) AS m FROM rockola_lista_canciones WHERE lista_id = %s",
+                (lista_id,)).fetchone()
+            try:
+                pos = int(_row_dict(brow).get('m') or -1) + 1
+            except Exception:
+                pos = int(brow[0] or -1) + 1
+            for it in (data.get('agregar') or [])[:200]:
+                cid = (it.get('cancion_id') or '').strip()
+                yt = (it.get('youtube_url') or '').strip()
+                tit = (it.get('titulo') or it.get('nombre') or 'Cancion').strip()[:240]
+                if cid:
+                    ex = conn.execute("SELECT 1 FROM rockola_canciones WHERE cancion_id = %s", (cid,)).fetchone()
+                    if not ex:
+                        continue
+                else:
+                    canon = _canon_youtube(yt) if yt else None
+                    if canon:
+                        cid = 'snap-' + canon.replace('yt:', '')
+                    else:
+                        cid = 'snap-' + hashlib.md5(('n:' + tit.lower()).encode('utf-8')).hexdigest()[:16]
+                    conn.execute(
+                        """INSERT INTO rockola_canciones (cancion_id, titulo, youtube_url, actualizado_en)
+                           VALUES (%s, %s, %s, CURRENT_TIMESTAMP)
+                           ON CONFLICT (cancion_id) DO UPDATE SET titulo = EXCLUDED.titulo,
+                               youtube_url = COALESCE(EXCLUDED.youtube_url, rockola_canciones.youtube_url),
+                               actualizado_en = CURRENT_TIMESTAMP""",
+                        (cid, tit, yt or None))
+                conn.execute(
+                    "INSERT INTO rockola_lista_canciones (lista_id, cancion_id, posicion) VALUES (%s, %s, %s) ON CONFLICT (lista_id, cancion_id) DO NOTHING",
+                    (lista_id, cid, pos))
+                pos += 1
+            tot = conn.execute("SELECT count(*) AS n FROM rockola_lista_canciones WHERE lista_id = %s",
+                               (lista_id,)).fetchone()
+            try:
+                n = int(_row_dict(tot).get('n') or 0)
+            except Exception:
+                n = int(tot[0] or 0)
+            conn.commit()
+            return jsonify(ok=True, canciones=n)
+    finally:
+        conn.close()
 
 
 @bp.route('/<sala_id>/cola')

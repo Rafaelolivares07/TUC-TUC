@@ -1516,6 +1516,7 @@ input:checked + .slider:before {
         </div>
         <div style="display:flex; gap:6px; align-items:center;">
           <button type="button" class="btn-control" id="btn-vaciar-queue" style="padding:3px 8px; font-size:10px; border-radius:6px; line-height:1.2; color:#ff4d6d; border-color:rgba(255,77,109,0.35); background:rgba(255,77,109,0.06);" onclick="event.stopPropagation(); vaciarColaCompleta();" title="Vaciar toda la lista en reproducción">Vaciar</button>
+          <button type="button" class="btn-control" id="btn-guardar-queue" style="padding:3px 8px; font-size:10px; border-radius:6px; line-height:1.2; color:#4ade80; border-color:rgba(74,222,128,0.35); background:rgba(74,222,128,0.06);" onclick="event.stopPropagation(); guardarColaComoLista();" title="Guardar la cola en curso como una de mis listas">Guardar</button>
           <span class="accordion-arrow" id="acc-arrow-queue">▾</span>
         </div>
       </div>
@@ -1597,6 +1598,13 @@ input:checked + .slider:before {
         <ul class="library-list" id="lista-playlists">
           <li class="library-empty">Cargando listas...</li>
         </ul>
+        <div style="display:flex; align-items:center; gap:8px; margin:14px 0 10px;">
+          <span class="accordion-title" style="font-size:14px;">🌐 Listas compartidas</span>
+          <button class="playlist-mini" onclick="cargarListasCompartidas()" title="Actualizar">↻</button>
+        </div>
+        <ul class="library-list" id="lista-compartidas">
+          <li class="library-empty">Cargando compartidas...</li>
+        </ul>
       </div>
     </div>
 
@@ -1669,6 +1677,25 @@ input:checked + .slider:before {
   <div id="debug-info"></div>
 </div>
 
+<div class="playlist-screen" id="lista-srv-screen" style="display:none;">
+  <div class="playlist-shell">
+    <div class="playlist-header">
+      <span class="playlist-title" id="lista-srv-titulo">Editar lista</span>
+      <button class="playlist-mini" onclick="cerrarEditorListaSrv()">X</button>
+    </div>
+    <div class="playlist-section">
+      <div class="playlist-create">
+        <input class="playlist-input" id="lista-srv-buscar" type="text" placeholder="Buscar cancion para agregar...">
+        <button class="btn-control" onclick="buscarAgregarListaSrv()">Buscar</button>
+      </div>
+      <ul class="playlist-list scrollable" id="lista-srv-resultados"></ul>
+    </div>
+    <div class="playlist-section">
+      <p class="playlist-section-title">Canciones de la lista</p>
+      <ul class="playlist-list scrollable" id="lista-srv-canciones"></ul>
+    </div>
+  </div>
+</div>
 <div class="playlist-screen" id="playlist-screen">
   <div class="playlist-shell">
     <div class="playlist-header">
@@ -2346,6 +2373,7 @@ async function activar(skipUnlock = false) {
   }
   
   if (!(await vincularEsteReproductor())) return;
+  marcarSesionEscucha();
 
   const pantActivar = document.getElementById('pantalla-activar');
   const pantPrincipal = document.getElementById('pantalla-principal');
@@ -4581,6 +4609,7 @@ async function cargarListasLocales() {
     playlistsLocales.sort((a, b) => (b.actualizado || 0) - (a.actualizado || 0));
     renderListasLocales();
     sincronizarCatalogoLocal();
+    cargarListasCompartidas();
   } catch(e) {
     listaPlaylists.innerHTML = '<li class="library-empty">No pude abrir las listas de este dispositivo.</li>';
   }
@@ -4672,10 +4701,183 @@ function renderListasLocales() {
           <button class="playlist-btn-ver" onclick="abrirEditorLista('${p.id}')" title="Ver canciones de esta carpeta/lista">Ver</button>
           <button class="library-btn" onclick="ponerListaAhora('${p.id}')" title="Reproducir esta lista ahora">▶ Ahora</button>
           <button class="playlist-mini" onclick="ponerLista('${p.id}')" title="Añadir canciones a la cola">+ Cola</button>
+          <label class="playlist-mini" title="Compartida con todos"><input type="checkbox" ${estadoListaSrv[p.id] === false ? '' : 'checked'} onchange="toggleListaPublica('${p.id}', this.checked)"> 🌐</label>
+          <button class="playlist-mini" onclick="compartirLista('${p.id}')" title="Compartir con un usuario">↗</button>
+          <button class="playlist-mini" onclick="abrirEditorListaSrv('${p.id}')" title="Editar: quitar o agregar con buscador">✎</button>
         </div>
       </li>
     `;
   }).join('');
+}
+
+function marcarSesionEscucha() {
+  try { fetch('/rockola/' + SALA + '/sesion-escucha', { method: 'POST' }); } catch(e) {}
+}
+
+let listaSrvEditando = null;
+let listaSrvCanciones = [];
+let listasMiasSrv = [];
+
+async function abrirEditorListaSrv(listaId) {
+  const l = listasMiasSrv.concat(listasCompartidasSrv).find(x => x.lista_id === listaId);
+  if (!l) { mostrarMensaje('Aun no sube al servidor, espera tantico', 'error'); return; }
+  listaSrvEditando = listaId;
+  listaSrvCanciones = (l.canciones || []).slice();
+  document.getElementById('lista-srv-titulo').textContent = l.nombre;
+  pintarEditorListaSrv();
+  document.getElementById('lista-srv-resultados').innerHTML = '';
+  document.getElementById('lista-srv-buscar').value = '';
+  document.getElementById('lista-srv-screen').style.display = 'block';
+}
+
+function cerrarEditorListaSrv() {
+  document.getElementById('lista-srv-screen').style.display = 'none';
+  listaSrvEditando = null;
+}
+
+function pintarEditorListaSrv() {
+  const ul = document.getElementById('lista-srv-canciones');
+  ul.innerHTML = listaSrvCanciones.length ? listaSrvCanciones.map(s => `
+    <li class="playlist-row">
+      <span class="playlist-song">${escapeHtml(s.titulo || '')}</span>
+      <button class="playlist-mini" onclick="quitarCancionListaSrv('${s.cancion_id}')">X</button>
+    </li>`).join('') : '<li class="playlist-empty">Sin canciones.</li>';
+}
+
+async function quitarCancionListaSrv(cancionId) {
+  const r = await fetch('/rockola/listas/' + encodeURIComponent(listaSrvEditando) + '/canciones', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ quitar: [cancionId], device_id: getDeviceId() }) });
+  const d = await r.json();
+  if (!d.ok) { mostrarMensaje(d.error || 'No se pudo', 'error'); return; }
+  listaSrvCanciones = listaSrvCanciones.filter(s => s.cancion_id !== cancionId);
+  pintarEditorListaSrv();
+  cargarListasCompartidas();
+}
+
+async function buscarAgregarListaSrv() {
+  const q = document.getElementById('lista-srv-buscar').value.trim();
+  if (q.length < 2) return;
+  const r = await fetch('/rockola/' + SALA + '/buscar-global?q=' + encodeURIComponent(q));
+  const d = await r.json();
+  const items = [];
+  (d.servidor || []).forEach(s => items.push({ titulo: s.nombre, youtube_url: s.youtube_url || '', cancion_id: '' }));
+  (d.usuarios || []).forEach(s => items.push({ titulo: s.nombre, youtube_url: '', cancion_id: s.id }));
+  (d.youtube || []).forEach(s => items.push({ titulo: s.nombre, youtube_url: s.youtube_url || '', cancion_id: '' }));
+  const ul = document.getElementById('lista-srv-resultados');
+  ul.innerHTML = items.length ? items.slice(0, 20).map((s, i) => `
+    <li class="playlist-row">
+      <span class="playlist-song">${escapeHtml(s.titulo)}</span>
+      <button class="playlist-mini" onclick="agregarCancionListaSrv(${i})">+</button>
+    </li>`).join('') : '<li class="playlist-empty">Sin resultados.</li>';
+  ul._items = items;
+}
+
+async function agregarCancionListaSrv(i) {
+  const s = document.getElementById('lista-srv-resultados')._items[i];
+  const r = await fetch('/rockola/listas/' + encodeURIComponent(listaSrvEditando) + '/canciones', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ agregar: [s], device_id: getDeviceId() }) });
+  const d = await r.json();
+  if (!d.ok) { mostrarMensaje(d.error || 'No se pudo', 'error'); return; }
+  mostrarMensaje('Agregada', 'ok');
+  cargarListasCompartidas();
+  setTimeout(() => abrirEditorListaSrv(listaSrvEditando), 600);
+}
+
+let estadoListaSrv = {};
+let listasCompartidasSrv = [];
+
+async function cargarListasCompartidas() {
+  try {
+    const r = await fetch('/rockola/listas?device_id=' + encodeURIComponent(getDeviceId()));
+    const d = await r.json();
+    if (!d.ok) return;
+    estadoListaSrv = {};
+    (d.listas || []).forEach(l => {
+      if (l.acceso === 'mia') estadoListaSrv[l.lista_id] = !!l.publica;
+    });
+    listasCompartidasSrv = (d.listas || []).filter(l => l.acceso !== 'mia');
+    listasMiasSrv = (d.listas || []).filter(l => l.acceso === 'mia');
+    renderListasLocales();
+    pintarListasCompartidas();
+  } catch(e) { console.warn('listas compartidas', e); }
+}
+
+async function toggleListaPublica(listaId, publica) {
+  try {
+    const r = await fetch('/rockola/listas/' + encodeURIComponent(listaId) + '/publica', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ publica, device_id: getDeviceId() })
+    });
+    const d = await r.json();
+    if (!d.ok) { mostrarMensaje(d.error || 'No se pudo', 'error'); cargarListasCompartidas(); return; }
+    estadoListaSrv[listaId] = !!d.publica;
+    mostrarMensaje(d.publica ? 'Lista compartida con todos' : 'Lista privada', 'ok');
+  } catch(e) { mostrarMensaje('Error de red', 'error'); }
+}
+
+async function compartirLista(listaId) {
+  const tel = prompt('Telefono del usuario con quien compartes esta lista:');
+  if (!tel) return;
+  try {
+    const r = await fetch('/rockola/listas/' + encodeURIComponent(listaId) + '/compartir', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ telefono: tel, device_id: getDeviceId() })
+    });
+    const d = await r.json();
+    mostrarMensaje(d.ok ? ('Compartida con ' + d.nombre) : (d.error || 'No se pudo'), d.ok ? 'ok' : 'error');
+  } catch(e) { mostrarMensaje('Error de red', 'error'); }
+}
+
+function pintarListasCompartidas() {
+  const ul = document.getElementById('lista-compartidas');
+  if (!ul) return;
+  if (!listasCompartidasSrv.length) {
+    ul.innerHTML = '<li class="library-empty">Nadie ha compartido listas todavia.</li>';
+    return;
+  }
+  ul.innerHTML = listasCompartidasSrv.map(l => `
+    <li class="library-item">
+      <div class="library-name" title="${escapeHtml(l.nombre)}">
+        🌐 ${escapeHtml(l.nombre)}
+        <div class="local-meta">${(l.canciones || []).length} cancion(es) · de ${escapeHtml(l.dueno || '')}</div>
+      </div>
+      <div class="playlist-actions">
+        <button class="playlist-mini" onclick="ponerListaCompartida('${l.lista_id}')" title="Poner en cola">+ Cola</button>
+      </div>
+    </li>`).join('');
+}
+
+async function ponerListaCompartida(listaId) {
+  const l = listasCompartidasSrv.find(x => x.lista_id === listaId);
+  if (!l) return;
+  let ok = 0, fuera = 0;
+  for (const s of (l.canciones || [])) {
+    if (s.youtube_url) {
+      try {
+        const r = await fetch(`/rockola/${SALA}/youtube`, { method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ url: s.youtube_url }) });
+        if ((await r.json()).ok) ok++; else fuera++;
+      } catch(e) { fuera++; }
+    } else { fuera++; }
+  }
+  mostrarMensaje(ok ? (ok + ' a la cola' + (fuera ? ', ' + fuera + ' solo en su aparato' : '')) : 'Nada disponible aqui', ok ? 'ok' : 'error');
+  if (typeof cargarCola === 'function') cargarCola();
+}
+
+async function guardarColaComoLista() {
+  const nombre = prompt('Nombre para guardar la cola en curso:');
+  if (!nombre || nombre.trim().length < 2) return;
+  try {
+    const r = await fetch(`/rockola/${SALA}/cola/guardar-lista`, { method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ nombre: nombre.trim(), device_id: getDeviceId() }) });
+    const d = await r.json();
+    mostrarMensaje(d.ok ? ('Lista guardada: ' + d.sonadas + ' sonadas + ' + d.en_cola + ' en cola') : (d.error || 'No se pudo'), d.ok ? 'ok' : 'error');
+    if (d.ok) cargarListasCompartidas();
+  } catch(e) { mostrarMensaje('Error de red', 'error'); }
 }
 
 function listaActual() {
@@ -8038,6 +8240,7 @@ function tvDiag(msg) {
 }
 async function tvEmpezar() {
   document.getElementById('tv-start').classList.remove('visible');
+  marcarSesionEscucha();
   if (typeof reclamarReproductor === 'undefined' || typeof SALA === 'undefined') {
     tvDiag('MOTOR NO CARGO: el navegador del TV no soporta el reproductor');
     try { tvCargarCola(); } catch (e0) {}

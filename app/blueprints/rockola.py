@@ -1448,6 +1448,8 @@ def _buscar_youtube_en_vivo(query, max_results=5):
                 vid_id = e.get('id')
                 if not vid_id:
                     continue
+                if not _yt_cabe_10min(e):
+                    continue
                 items.append({
                     'id': vid_id,
                     'nombre': e.get('title') or 'Video de YouTube',
@@ -2641,6 +2643,26 @@ def _titulo_youtube(url):
         return 'Video de YouTube'
 
 
+def _norm_txt(s):
+    """Minusculas + sin tildes + espacios simples: match facil."""
+    import re
+    import unicodedata
+    t = unicodedata.normalize('NFD', (s or ''))
+    t = ''.join(c for c in t if unicodedata.category(c) != 'Mn')
+    return re.sub(r'\s+', ' ', t.strip().lower())
+
+
+def _yt_cabe_10min(entry):
+    """True si el video dura <= 10 min (desconocida pasa)."""
+    try:
+        d = (entry or {}).get('duration')
+        if d is None:
+            return True
+        return float(d) <= 600
+    except (TypeError, ValueError):
+        return True
+
+
 def _canon_youtube(url):
     """Video ID canonico ('yt:ID') o None si no es URL YouTube."""
     import urllib.parse
@@ -3167,11 +3189,11 @@ def listas_visibles():
                         'nombre': sd['nombre'], 'telefono': sd['telefono']})
                 for l in listas:
                     l['compartida_con'] = por_s.get(l['lista_id'], [])
-        q = (request.args.get('q') or '').strip().lower()
+        q = _norm_txt(request.args.get('q'))
         if q:
             listas = [l for l in listas
-                      if q in (l['nombre'] or '').lower()
-                      or any(q in (s.get('titulo') or '').lower() for s in l['canciones'])][:10]
+                      if q in _norm_txt(l['nombre'])
+                      or any(q in _norm_txt(s.get('titulo')) for s in l['canciones'])][:10]
         return jsonify(ok=True, listas=listas)
     finally:
         conn.close()

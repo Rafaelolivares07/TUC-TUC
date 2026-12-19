@@ -557,7 +557,7 @@ async function ejecutarBusquedaOmni(query) {
       htmlListasWrap = `<div id="${OMNI_ID}-listas-group"></div>`;
     }
     const hayCanciones = htmlLocal + htmlServidor + htmlUsuarios + htmlYoutube;
-    const contenido = htmlListasWrap + hayCanciones;
+    const contenido = hayCanciones + htmlListasWrap;
     if (!hayCanciones && !omniListasCache.length) {
       box.innerHTML = `<div class="global-empty-msg">${OMNI_EMPTY.split('{q}').join(escapeHtml(q))}</div>`;
     } else {
@@ -597,39 +597,62 @@ function omniPintarListas() {
   const g = document.getElementById(OMNI_ID + '-listas-group');
   if (!g) return;
   const on = omniListasOn();
-  let h = `
+  if (!on) {
+    g.innerHTML = `
     <div class="global-result-row" onclick="omniToggleListasOn()">
       <div class="global-result-info">
-        <div class="global-result-title">Listas ${on ? 'on' : 'off'}</div>
-        <div class="global-result-meta">compartidas en el buscador</div>
+        <div class="global-result-title">Listas off</div>
+        <div class="global-result-meta">toca para mostrar compartidas</div>
       </div>
-      <span style="font-size:18px;">${on ? '✓' : '○'}</span>
+      <span style="font-size:18px;">○</span>
     </div>`;
-  if (on) {
-    h += omniListasCache.map((l, i) => {
-      const abierta = !!omniListasAbiertas[l.lista_id];
-      const songs = (l.canciones || []).slice(0, 8);
-      return `
-      <div class="global-result-row" style="background:rgba(0,212,255,0.07);" onclick="omniToggleLista(${i})">
-        <div class="global-result-info">
-          <div class="global-result-title">📋 ${escapeHtml(l.nombre)} <span style="font-size:10px;font-weight:800;color:#00131c;background:#00d4ff;border-radius:5px;padding:1px 6px;vertical-align:2px;">LISTA</span></div>
-          <div class="global-result-meta">${(l.canciones || []).length} canciones${(l.aparatos || 1) > 1 ? ' · en ' + l.aparatos + ' aparatos' : ' · de ' + escapeHtml(l.dueno || '')} ${abierta ? '▾' : '▸'}</div>
-          ${l.coincide === 'cancion' && (l.trae || []).length ? `<div class="global-result-meta">trae: ${escapeHtml(l.trae.join(', '))}</div>` : ''}
-        </div>
-        <button class="btn-play-action" onclick="event.stopPropagation(); omniListaPonerToda(${i})" title="Encolar toda">
-          <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-        </button>
-      </div>
-      ${abierta ? songs.map(s => `
-        <div class="global-result-row" style="padding-left:26px;">
-          <div class="global-result-info">
-            <div class="global-result-title" style="font-size:14px;">${escapeHtml(s.titulo)}${s.youtube_url ? '' : ' <small>(solo en su aparato)</small>'}</div>
-          </div>
-          ${s.youtube_url ? `<button class="btn-play-action" onclick="event.stopPropagation(); omniListaPonerUna('${escapeJs(s.youtube_url)}', '${escapeJs(s.titulo)}')" title="Encolar"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>` : ''}
-        </div>`).join('') : ''}`;
-    }).join('');
+    return;
   }
-  g.innerHTML = h;
+  if (!omniListasCache.length) {
+    g.innerHTML = `
+    <div class="global-result-row" onclick="omniToggleListasOn()">
+      <div class="global-result-info">
+        <div class="global-result-title">Listas on</div>
+        <div class="global-result-meta">sin coincidencias · toca para ocultar</div>
+      </div>
+      <span style="font-size:18px;">✓</span>
+    </div>`;
+    return;
+  }
+  const filas = omniListasCache.map((l, i) => {
+    const abierta = !!omniListasAbiertas[l.lista_id];
+    const songs = (l.canciones || []).slice(0, 8);
+    const suena = (l.canciones || []).some(s => s.youtube_url);
+    return `
+    <div class="global-result-row" onclick="omniToggleLista(${i})">
+      <div class="global-result-info">
+        <div class="global-result-title">📋 ${escapeHtml(l.nombre)} <span style="font-size:10px;font-weight:800;color:#00131c;background:#00d4ff;border-radius:5px;padding:1px 6px;vertical-align:2px;">LISTA</span></div>
+        <div class="global-result-meta">${(l.canciones || []).length} canciones${(l.aparatos || 1) > 1 ? ' · en ' + l.aparatos + ' aparatos' : ' · de ' + escapeHtml(l.dueno || '')} ${abierta ? '▾' : '▸'}</div>
+        ${l.coincide === 'cancion' && (l.trae || []).length ? `<div class="global-result-meta">trae: ${escapeHtml(l.trae.join(', '))}</div>` : ''}
+      </div>
+      ${suena ? `<button class="btn-play-action" onclick="event.stopPropagation(); omniListaPonerToda(${i})" title="Encolar las que suenan">
+        <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      </button>` : '<span style="font-size:11px;color:var(--muted2);white-space:nowrap;" title="Sus archivos viven en su aparato">solo en su aparato</span>'}
+    </div>
+    ${abierta ? songs.map(s => `
+      <div class="global-result-row" style="padding-left:26px;">
+        <div class="global-result-info">
+          <div class="global-result-title" style="font-size:14px;">${escapeHtml(s.titulo)}${s.youtube_url ? '' : ' <small>(solo en su aparato)</small>'}</div>
+        </div>
+        ${s.youtube_url ? `<button class="btn-play-action" onclick="event.stopPropagation(); omniListaPonerUna('${escapeJs(s.youtube_url)}', '${escapeJs(s.titulo)}')" title="Encolar"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>` : ''}
+      </div>`).join('') : ''}`;
+  }).join('');
+  g.innerHTML = `
+  <div style="margin:10px 8px 4px;border:1px solid var(--border);border-radius:12px;background:rgba(0,212,255,0.05);overflow:hidden;">
+    <div class="global-result-row" style="background:transparent;" onclick="omniToggleListasOn()">
+      <div class="global-result-info">
+        <div class="global-result-title">📋 Listas compartidas</div>
+        <div class="global-result-meta">${omniListasCache.length} coinciden · toca para ocultar</div>
+      </div>
+      <span style="font-size:18px;">✓</span>
+    </div>
+    ${filas}
+  </div>`;
 }
 
 // Clic fuera para cerrar los resultados del buscador omni

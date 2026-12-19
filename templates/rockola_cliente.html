@@ -348,7 +348,9 @@ async function omniListaPonerToda(i) {
       if ((await r.json()).ok) ok++; else fuera++;
     } catch (e) { fuera++; }
   }
-  msgCli(ok ? (ok + ' a la cola' + (fuera ? ', ' + fuera + ' no disponibles' : '')) : 'Nada disponible aqui', ok ? 'ok' : 'err');
+  const pedibles = (l.canciones || []).filter(s => !s.youtube_url && s.suena).length;
+  const nodisp = fuera - pedibles;
+  msgCli(ok ? (ok + ' a la cola' + (pedibles ? ', ' + pedibles + ' se piden aparte' : '') + (nodisp > 0 ? ', ' + nodisp + ' no disponibles' : '')) : 'Nada disponible aqui', ok ? 'ok' : 'err');
   cargarCola();
 }
 async function encolarCliente(tipo, idOUrl, nombre, duracion) {
@@ -380,9 +382,77 @@ async function encolarCliente(tipo, idOUrl, nombre, duracion) {
     msgCli('Sin conexión', 'err');
   }
 }
+const SUBIDAS_VISTAS_KEY = 'rockola_subidas_vistas';
+let subiendoAhora = {};
+function hashTextoCli(texto) {
+  let hash = 0;
+  for (let i = 0; i < texto.length; i++) {
+    hash = ((hash << 5) - hash) + texto.charCodeAt(i);
+    hash |= 0;
+  }
+  return Math.abs(hash).toString(36);
+}
+async function buscarBlobCli(cancionId) {
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open('rockola_local_library_v1', 3);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  try {
+    const all = await new Promise((resolve, reject) => {
+      const tx = db.transaction('songs', 'readonly');
+      const q = tx.objectStore('songs').getAll();
+      q.onsuccess = () => resolve(q.result || []);
+      q.onerror = () => reject(q.error);
+    });
+    for (const c of all) {
+      const h = 'song-' + hashTextoCli([(c.nombre || '').replace(/\.[^.]+$/, '').toLowerCase(), c.size || 0, c.tipo || ''].join('|'));
+      if (h === cancionId && c.blob) return c.blob;
+    }
+    return null;
+  } finally {
+    try { db.close(); } catch (e) {}
+  }
+}
+async function subirPedido(p) {
+  if (!p || subiendoAhora[p.subida_id]) return;
+  subiendoAhora[p.subida_id] = true;
+  try {
+    const blob = await buscarBlobCli(p.cancion_id).catch(() => null);
+    if (!blob || blob.size > 50 * 1024 * 1024) {
+      await fetch('/rockola/subidas/' + encodeURIComponent(p.subida_id) + '/falta', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ device_id: getDeviceId() }) }).catch(() => {});
+      return;
+    }
+    const fd = new FormData();
+    fd.append('device_id', getDeviceId());
+    fd.append('audio', blob, 'audio.mp3');
+    await fetch('/rockola/subidas/' + encodeURIComponent(p.subida_id) + '/archivo', { method: 'POST', body: fd }).catch(() => {});
+  } finally {
+    delete subiendoAhora[p.subida_id];
+  }
+}
+async function procesarSubidasCola(data) {
+  try {
+    const mias = (data && data.mis_subidas) || [];
+    let vistas = [];
+    try { vistas = JSON.parse(localStorage.getItem(SUBIDAS_VISTAS_KEY) || '[]'); } catch (e) {}
+    const setV = new Set(vistas);
+    for (const m of mias) {
+      if (setV.has(m.subida_id)) continue;
+      setV.add(m.subida_id);
+      if (m.estado === 'lista') msgCli('Listo: ' + (m.titulo || 'tu pedido') + ' a la cola', 'ok');
+      else msgCli('No se pudo: ' + (m.titulo || 'tu pedido'), 'err');
+    }
+    try { localStorage.setItem(SUBIDAS_VISTAS_KEY, JSON.stringify([...setV].slice(-40))); } catch (e) {}
+    const pends = (data && data.subidas_pendientes) || [];
+    for (const p of pends) subirPedido(p);
+  } catch (e) {}
+}
 async function cargarCola() {
   try {
-    const res = await fetch(`/rockola/${encodeURIComponent(SALA)}/cola`);
+    const res = await fetch(`/rockola/${encodeURIComponent(SALA)}/cola?device_id=${encodeURIComponent(getDeviceId())}`);
     const data = await res.json();
     const items = (data && data.cola) || [];
     document.getElementById('sonando-nombre').textContent = items.length ? items[0].nombre : '—';
@@ -416,6 +486,7 @@ async function cargarCola() {
       ul.appendChild(li);
     });
     renderEncolando();
+    procesarSubidasCola(data);
   } catch (e) {}
 }
 function urlSala() {

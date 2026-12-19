@@ -3400,7 +3400,7 @@ async function verificarCola() {
   }
 
   try {
-    const res  = await fetch(`/rockola/${SALA}/cola`);
+    const res  = await fetch(`/rockola/${SALA}/cola?device_id=${encodeURIComponent(getDeviceId())}`);
     if (!res.ok) throw new Error('Servidor no disponible');
     const data = await res.json();
     actualizarEstadoModoLocal(false);
@@ -4790,7 +4790,7 @@ let listasCompartidasSrv = [];
 
 async function cargarListasCompartidas() {
   try {
-    const r = await fetch('/rockola/listas?device_id=' + encodeURIComponent(getDeviceId()));
+    const r = await fetch('/rockola/listas?device_id=' + encodeURIComponent(getDeviceId()) + '&sala_id=' + encodeURIComponent(SALA));
     const d = await r.json();
     if (!d.ok) return;
     estadoListaSrv = {};

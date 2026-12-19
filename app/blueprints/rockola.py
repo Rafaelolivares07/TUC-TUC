@@ -143,6 +143,25 @@ DO $$ BEGIN
         ALTER TABLE rockola_biblioteca ADD CONSTRAINT uq_biblioteca_sala_canon UNIQUE (sala_id, canon);
     END IF;
 END $$;
+CREATE TABLE IF NOT EXISTS rockola_presencia (
+    sala_id TEXT NOT NULL,
+    dispositivo_id TEXT NOT NULL,
+    rol TEXT NOT NULL DEFAULT 'cliente',
+    visto_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (sala_id, dispositivo_id)
+);
+CREATE TABLE IF NOT EXISTS rockola_subidas (
+    subida_id TEXT PRIMARY KEY,
+    sala_id TEXT NOT NULL,
+    cancion_id TEXT NOT NULL,
+    titulo TEXT NOT NULL DEFAULT '',
+    dispositivo_id TEXT NOT NULL,
+    pide_dispositivo_id TEXT NOT NULL DEFAULT '',
+    tercero_id INTEGER,
+    estado TEXT NOT NULL DEFAULT 'pedida',
+    creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    listo_en TIMESTAMP
+);
 """
 
 _lock = threading.Lock()
@@ -1539,7 +1558,7 @@ def _evaluar_validacion(sonados_seg, duracion_seg, evento):
     return ratio, ratio >= 0.30
 
 
-def _nucleo_busqueda_rockola(conn, q):
+def _nucleo_busqueda_rockola(conn, q, sala_id=None):
     """Núcleo ÚNICO del buscador rockola: Servidor + Catálogo + YouTube con dedupe.
 
     Lo usan buscar-global (reproductor) y sugerencias (vinilo WhatsApp).
@@ -1553,7 +1572,7 @@ def _nucleo_busqueda_rockola(conn, q):
             WHERE (archivo_id IS NOT NULL AND archivo_id != '') OR (youtube_url IS NOT NULL AND youtube_url != '')
             UNION
             SELECT nombre, origen, archivo_id, youtube_url, duracion FROM rockola_biblioteca
-            WHERE (archivo_id IS NOT NULL AND archivo_id != '') OR (youtube_url IS NOT NULL AND youtube_url != '')
+            WHERE ((archivo_id IS NOT NULL AND archivo_id != '') OR (youtube_url IS NOT NULL AND youtube_url != '')) AND origen <> 'local'
         ) s
         WHERE nombre ILIKE %s
         LIMIT 10
@@ -1570,12 +1589,22 @@ def _nucleo_busqueda_rockola(conn, q):
         })
 
     # 2. Catálogo de otros usuarios indexados (sin repetir servidor)
-    rows_usuarios = conn.execute("""
-        SELECT cancion_id, titulo as nombre FROM rockola_canciones
-        WHERE titulo ILIKE %s OR archivo_nombre ILIKE %s
-        ORDER BY titulo ASC
-        LIMIT 10
-    """, (q_like, q_like)).fetchall()
+    if sala_id:
+        _conectados = _dispositivos_conectados(conn, sala_id)
+        rows_usuarios = conn.execute("""
+            SELECT cancion_id, titulo as nombre FROM rockola_canciones
+            WHERE (titulo ILIKE %s OR archivo_nombre ILIKE %s)
+              AND cancion_id IN (SELECT cancion_id FROM rockola_dispositivo_canciones WHERE dispositivo_id = ANY(%s))
+            ORDER BY titulo ASC
+            LIMIT 10
+        """, (q_like, q_like, _conectados)).fetchall()
+    else:
+        rows_usuarios = conn.execute("""
+            SELECT cancion_id, titulo as nombre FROM rockola_canciones
+            WHERE titulo ILIKE %s OR archivo_nombre ILIKE %s
+            ORDER BY titulo ASC
+            LIMIT 10
+        """, (q_like, q_like)).fetchall()
 
     usuarios_items = []
     for r in rows_usuarios:
@@ -1603,7 +1632,7 @@ def buscar_global(sala_id):
 
     conn = _connect()
     try:
-        servidor_items, usuarios_items, youtube_items = _nucleo_busqueda_rockola(conn, q)
+        servidor_items, usuarios_items, youtube_items = _nucleo_busqueda_rockola(conn, q, sala_id)
 
         return jsonify(
             ok=True,
@@ -3140,6 +3169,56 @@ def _fusionar_listas(listas):
     return sal
 
 
+PRESENCIA_TTL_SEG = 180
+SUBIDA_TTL_SEG = 600
+
+
+def _dispositivos_conectados(conn, sala_id):
+    """Aparatos con latido fresco en la sala."""
+    rows = conn.execute(
+        "SELECT dispositivo_id FROM rockola_presencia WHERE sala_id = %s AND visto_en > CURRENT_TIMESTAMP - MAKE_INTERVAL(secs => %s)",
+        (sala_id, PRESENCIA_TTL_SEG)).fetchall()
+    return [_row_dict(r).get('dispositivo_id') for r in rows]
+
+
+def _anotar_presencia(conn, sala, sala_id, device_id):
+    if not device_id:
+        return
+    rol = 'reproductor' if (sala.get('dispositivo_reproductor_id') or '') == device_id else 'cliente'
+    conn.execute(
+        """INSERT INTO rockola_presencia (sala_id, dispositivo_id, rol, visto_en)
+           VALUES (%s, %s, %s, CURRENT_TIMESTAMP)
+           ON CONFLICT (sala_id, dispositivo_id) DO UPDATE SET rol = EXCLUDED.rol, visto_en = CURRENT_TIMESTAMP""",
+        (sala_id, device_id, rol))
+
+
+def _vencer_subidas(conn):
+    conn.execute(
+        "UPDATE rockola_subidas SET estado = 'vencida' WHERE estado = 'pedida' AND creado_en < CURRENT_TIMESTAMP - MAKE_INTERVAL(secs => %s)",
+        (SUBIDA_TTL_SEG,))
+
+
+def _clave_subida(cancion_id):
+    import hashlib
+    return 'sub-' + hashlib.md5((cancion_id or '').encode('utf-8')).hexdigest()[:16]
+
+
+def _dir_subidas():
+    import os
+    base = os.path.join(os.path.dirname(__file__), '..', '..', 'static', 'rockola_tmp', '_subidas')
+    os.makedirs(base, exist_ok=True)
+    return base
+
+
+def _disco_subido(cancion_id):
+    """Audio ya subido (canonico) o None."""
+    import glob
+    import os
+    hits = [h for h in glob.glob(os.path.join(_dir_subidas(), _clave_subida(cancion_id) + '.*'))
+            if os.path.getsize(h) > 0]
+    return hits[0] if hits else None
+
+
 @bp.route('/listas')
 def listas_visibles():
     """Listas visibles: mias + publicas + compartidas conmigo."""
@@ -3169,6 +3248,18 @@ def listas_visibles():
             """,
             (yo, device_id or '', yo, yo, device_id or '', yo),
         ).fetchall()
+        sala_id = (request.args.get('sala_id') or '').strip()
+        catalogo_ok = None
+        if sala_id:
+            _conectados = set(_dispositivos_conectados(conn, sala_id))
+            rows = [r for r in rows
+                    if '-snap-' in (_row_dict(r).get('lista_id') or '')
+                    or (_row_dict(r).get('dispositivo_id') or '') in _conectados]
+            if _conectados:
+                _cat = conn.execute("SELECT cancion_id FROM rockola_dispositivo_canciones WHERE dispositivo_id = ANY(%s)", (list(_conectados),)).fetchall()
+                catalogo_ok = set(_row_dict(x).get('cancion_id') for x in _cat)
+            else:
+                catalogo_ok = set()
         listas = []
         ids = []
         for r in rows:
@@ -3193,7 +3284,9 @@ def listas_visibles():
                 md = _row_dict(m)
                 por.setdefault(md['lista_id'], []).append({
                     'cancion_id': md['cancion_id'], 'titulo': md['titulo'],
-                    'youtube_url': md['youtube_url'] or ''})
+                    'youtube_url': md['youtube_url'] or '',
+                    'suena': bool((md['youtube_url'] or '').strip()) if catalogo_ok is None else (
+                        bool((md['youtube_url'] or '').strip()) or md['cancion_id'] in catalogo_ok)})
             for l in listas:
                 l['canciones'] = por.get(l['lista_id'], [])
             mias = [l['lista_id'] for l in listas if l['acceso'] == 'mia']
@@ -3441,12 +3534,142 @@ def lista_editar_canciones(lista_id):
         conn.close()
 
 
+@bp.route('/<sala_id>/pedir-subida', methods=['POST'])
+def pedir_subida(sala_id):
+    """Pide un archivo de aparato: disco > player-directo > subida > 409."""
+    import os
+    import shutil
+    data = request.get_json(silent=True) or {}
+    cancion_id = (data.get('cancion_id') or '').strip()
+    pide = (data.get('device_id') or '').strip()
+    if not cancion_id or not pide:
+        return jsonify(ok=False, error='Faltan datos'), 400
+    conn = _connect()
+    try:
+        with _lock:
+            sala = _get_sala(conn, sala_id)
+            tit = conn.execute("SELECT titulo FROM rockola_canciones WHERE cancion_id = %s", (cancion_id,)).fetchone()
+            titulo = _row_dict(tit).get('titulo') if tit else 'Cancion'
+            tid = _validar_tercero_id(conn, session.get('usuario_id'))
+            hit = _disco_subido(cancion_id)
+            if hit:
+                item_id = 'sub-' + uuid.uuid4().hex[:12]
+                shutil.copyfile(hit, os.path.join(_upload_dir(sala_id), item_id + os.path.splitext(hit)[1]))
+                _recordar_cancion(conn, sala_id, item_id, titulo, tid, 'subida')
+                _agregar_a_cola(conn, sala_id, item_id, titulo, tid)
+                conn.commit()
+                return jsonify(ok=True, modo='directa')
+            holders = [_row_dict(r) for r in conn.execute(
+                "SELECT dispositivo_id, local_id FROM rockola_dispositivo_canciones WHERE cancion_id = %s",
+                (cancion_id,)).fetchall()]
+            conectados = _dispositivos_conectados(conn, sala_id)
+            player = sala.get('dispositivo_reproductor_id') or ''
+            for h in holders:
+                if h['dispositivo_id'] == player and player in conectados and h.get('local_id'):
+                    _agregar_a_cola(conn, sala_id, h['local_id'], titulo, tid)
+                    conn.commit()
+                    return jsonify(ok=True, modo='directa')
+            dueno = next((h['dispositivo_id'] for h in holders if h['dispositivo_id'] in conectados), None)
+            if not dueno:
+                return jsonify(ok=False, error='Nadie conectado la tiene'), 409
+            ex = conn.execute(
+                "SELECT subida_id FROM rockola_subidas WHERE sala_id = %s AND cancion_id = %s AND estado = 'pedida' ORDER BY creado_en DESC LIMIT 1",
+                (sala_id, cancion_id)).fetchone()
+            if ex:
+                return jsonify(ok=True, modo='subida', subida_id=_row_dict(ex)['subida_id'], dueno='')
+            subida_id = 'sb-' + uuid.uuid4().hex[:12]
+            conn.execute(
+                """INSERT INTO rockola_subidas (subida_id, sala_id, cancion_id, titulo, dispositivo_id, pide_dispositivo_id, tercero_id)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                (subida_id, sala_id, cancion_id, titulo[:240], dueno, pide, tid))
+            conn.commit()
+            nom = conn.execute("SELECT nombre FROM rockola_dispositivos WHERE dispositivo_id = %s", (dueno,)).fetchone()
+            nom_dueno = 'tu aparato' if dueno == pide else (_row_dict(nom).get('nombre') or 'el aparato' if nom else 'el aparato')
+            return jsonify(ok=True, modo='subida', subida_id=subida_id, dueno=nom_dueno)
+    finally:
+        conn.close()
+
+
+@bp.route('/subidas/<subida_id>/archivo', methods=['POST'])
+def recibir_subida(subida_id):
+    """El aparato dueno sube el audio pedido; al llegar se encola."""
+    import os
+    import shutil
+    f = request.files.get('audio')
+    dev = (request.form.get('device_id') or '').strip()
+    if f is None or not dev:
+        return jsonify(ok=False, error='Faltan datos'), 400
+    conn = _connect()
+    try:
+        with _lock:
+            r = conn.execute("SELECT * FROM rockola_subidas WHERE subida_id = %s AND estado = 'pedida'", (subida_id,)).fetchone()
+            if not r:
+                return jsonify(ok=False, error='Pedido vencido o inexistente'), 409
+            sub = _row_dict(r)
+            if sub['dispositivo_id'] != dev:
+                return jsonify(ok=False, error='No eres el dueno'), 403
+            mt = (f.mimetype or '').lower()
+            ext = {'audio/mpeg': '.mp3', 'audio/mp3': '.mp3', 'audio/mp4': '.m4a', 'audio/x-m4a': '.m4a',
+                   'audio/ogg': '.ogg', 'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/webm': '.webm'}.get(mt, '.mp3')
+            canon = os.path.join(_dir_subidas(), _clave_subida(sub['cancion_id']) + ext)
+            f.save(canon)
+            if os.path.getsize(canon) > 50 * 1024 * 1024:
+                os.remove(canon)
+                conn.execute("UPDATE rockola_subidas SET estado = 'fallida' WHERE subida_id = %s", (subida_id,))
+                conn.commit()
+                return jsonify(ok=False, error='Muy pesado (50MB)'), 413
+            item_id = 'sub-' + uuid.uuid4().hex[:12]
+            shutil.copyfile(canon, os.path.join(_upload_dir(sub['sala_id']), item_id + ext))
+            _recordar_cancion(conn, sub['sala_id'], item_id, sub['titulo'], sub['tercero_id'], 'subida')
+            _agregar_a_cola(conn, sub['sala_id'], item_id, sub['titulo'], sub['tercero_id'])
+            conn.execute("UPDATE rockola_subidas SET estado = 'lista', listo_en = CURRENT_TIMESTAMP WHERE subida_id = %s", (subida_id,))
+            conn.commit()
+            return jsonify(ok=True)
+    finally:
+        conn.close()
+
+
+@bp.route('/subidas/<subida_id>/falta', methods=['POST'])
+def marcar_subida_falta(subida_id):
+    """El aparato ya no tiene el archivo: se marca y se poda el catalogo."""
+    data = request.get_json(silent=True) or {}
+    dev = (data.get('device_id') or '').strip()
+    conn = _connect()
+    try:
+        with _lock:
+            r = conn.execute("SELECT * FROM rockola_subidas WHERE subida_id = %s AND estado = 'pedida'", (subida_id,)).fetchone()
+            if not r:
+                return jsonify(ok=True)
+            sub = _row_dict(r)
+            if sub['dispositivo_id'] != dev:
+                return jsonify(ok=False, error='No eres el dueno'), 403
+            conn.execute("UPDATE rockola_subidas SET estado = 'fallida' WHERE subida_id = %s", (subida_id,))
+            conn.execute("DELETE FROM rockola_dispositivo_canciones WHERE dispositivo_id = %s AND cancion_id = %s",
+                         (dev, sub['cancion_id']))
+            conn.commit()
+            return jsonify(ok=True)
+    finally:
+        conn.close()
+
+
 @bp.route('/<sala_id>/cola')
 def cola(sala_id):
+    device_id = (request.args.get('device_id') or '').strip()
     conn = _connect()
     try:
         sala = _get_sala(conn, sala_id)
         items = _get_cola(conn, sala_id)
+        _vencer_subidas(conn)
+        pend, mias = [], []
+        if device_id:
+            _anotar_presencia(conn, sala, sala_id, device_id)
+            pend = [_row_dict(r) for r in conn.execute(
+                "SELECT subida_id, cancion_id, titulo FROM rockola_subidas WHERE sala_id = %s AND dispositivo_id = %s AND estado = 'pedida' ORDER BY creado_en",
+                (sala_id, device_id)).fetchall()]
+            mias = [_row_dict(r) for r in conn.execute(
+                "SELECT subida_id, titulo, estado FROM rockola_subidas WHERE sala_id = %s AND pide_dispositivo_id = %s AND estado IN ('lista', 'vencida', 'fallida') ORDER BY creado_en DESC LIMIT 10",
+                (sala_id, device_id)).fetchall()]
+        conn.commit()
     finally:
         conn.close()
 
@@ -3466,6 +3689,8 @@ def cola(sala_id):
         modo_autoplay=bool(sala.get('modo_autoplay') or False),
         modo_pausa=bool(sala.get('modo_pausa') or False),
         aviso_tv=sala.get('aviso_tv') or '',
+        subidas_pendientes=pend,
+        mis_subidas=mias,
     )
 
 

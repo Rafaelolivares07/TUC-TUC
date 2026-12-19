@@ -3167,6 +3167,11 @@ def listas_visibles():
                         'nombre': sd['nombre'], 'telefono': sd['telefono']})
                 for l in listas:
                     l['compartida_con'] = por_s.get(l['lista_id'], [])
+        q = (request.args.get('q') or '').strip().lower()
+        if q:
+            listas = [l for l in listas
+                      if q in (l['nombre'] or '').lower()
+                      or any(q in (s.get('titulo') or '').lower() for s in l['canciones'])][:10]
         return jsonify(ok=True, listas=listas)
     finally:
         conn.close()

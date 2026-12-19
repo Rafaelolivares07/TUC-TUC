@@ -120,6 +120,20 @@ ALTER TABLE rockola_cola ADD COLUMN IF NOT EXISTS lista_envio_nombre TEXT;
 ALTER TABLE rockola_cola ADD COLUMN IF NOT EXISTS lista_envio_posicion INTEGER;
 ALTER TABLE rockola_biblioteca ADD COLUMN IF NOT EXISTS duracion TEXT NOT NULL DEFAULT '';
 ALTER TABLE rockola_compartidos ADD COLUMN IF NOT EXISTS duracion TEXT NOT NULL DEFAULT '';
+ALTER TABLE rockola_biblioteca ADD COLUMN IF NOT EXISTS canon TEXT;
+CREATE TABLE IF NOT EXISTS rockola_puestas (
+    canon      TEXT NOT NULL,
+    tercero_id INTEGER NOT NULL REFERENCES terceros(id) ON DELETE CASCADE,
+    puestas    INTEGER NOT NULL DEFAULT 1,
+    primera_vez TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ultima_vez TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (canon, tercero_id)
+);
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_biblioteca_sala_canon') THEN
+        ALTER TABLE rockola_biblioteca ADD CONSTRAINT uq_biblioteca_sala_canon UNIQUE (sala_id, canon);
+    END IF;
+END $$;
 """
 
 _lock = threading.Lock()
@@ -188,6 +202,7 @@ def _ensure_db():
             conn.execute("ALTER TABLE rockola_cola ADD COLUMN IF NOT EXISTS reproducida_en TIMESTAMP;")
             conn.execute("ALTER TABLE rockola_cola ADD COLUMN IF NOT EXISTS youtube_url TEXT;")
             conn.execute("ALTER TABLE rockola_biblioteca ADD COLUMN IF NOT EXISTS youtube_url TEXT;")
+            conn.execute("ALTER TABLE rockola_biblioteca ADD COLUMN IF NOT EXISTS canon TEXT;")
             conn.execute("ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS fundido_cruzado BOOLEAN DEFAULT TRUE;")
             conn.execute("ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS fundido_segundos INTEGER DEFAULT 12;")
             conn.execute("ALTER TABLE rockola_salas ADD COLUMN IF NOT EXISTS fundido_duracion INTEGER DEFAULT 5;")
@@ -240,6 +255,7 @@ def _ensure_db():
                 conn.execute("ALTER TABLE rockola_biblioteca DROP COLUMN IF EXISTS owner;")
             except Exception:
                 pass
+            _rellenar_canon_biblioteca(conn)
             conn.commit()
             _db_ready = True
         finally:
@@ -351,19 +367,39 @@ def _validar_tercero_id(conn, tercero_id):
 
 def _recordar_cancion(conn, sala_id, archivo_id, nombre, tercero_id, origen, youtube_url=None, duracion=''):
     tid = _validar_tercero_id(conn, tercero_id)
-    conn.execute(
-        """
-        INSERT INTO rockola_biblioteca (archivo_id, sala_id, nombre, tercero_id, origen, youtube_url, duracion)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
-        ON CONFLICT (archivo_id) DO UPDATE
-        SET nombre = EXCLUDED.nombre,
-            tercero_id = EXCLUDED.tercero_id,
-            origen = EXCLUDED.origen,
-            youtube_url = EXCLUDED.youtube_url,
-            duracion = CASE WHEN EXCLUDED.duracion <> '' THEN EXCLUDED.duracion ELSE rockola_biblioteca.duracion END
-        """,
-        (archivo_id, sala_id, nombre, tid, origen, youtube_url, duracion or ''),
-    )
+    canon = _canon_cancion(youtube_url, nombre, archivo_id)
+    conn.execute("SAVEPOINT sp_recordar")
+    try:
+        conn.execute(
+            """
+            INSERT INTO rockola_biblioteca (archivo_id, sala_id, nombre, tercero_id, origen, youtube_url, duracion, canon)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (sala_id, canon) DO UPDATE
+            SET archivo_id = EXCLUDED.archivo_id,
+                nombre = EXCLUDED.nombre,
+                tercero_id = EXCLUDED.tercero_id,
+                origen = EXCLUDED.origen,
+                youtube_url = EXCLUDED.youtube_url,
+                duracion = CASE WHEN EXCLUDED.duracion <> '' THEN EXCLUDED.duracion ELSE rockola_biblioteca.duracion END
+            """,
+            (archivo_id, sala_id, nombre, tid, origen, youtube_url, duracion or '', canon),
+        )
+        conn.execute("RELEASE SAVEPOINT sp_recordar")
+    except Exception:
+        # Mismo archivo renombrado (local_id estable, otro nombre): vieja semantica
+        conn.execute("ROLLBACK TO SAVEPOINT sp_recordar")
+        conn.execute(
+            """
+            UPDATE rockola_biblioteca
+            SET sala_id = %s, nombre = %s, tercero_id = %s, origen = %s,
+                youtube_url = %s,
+                duracion = CASE WHEN %s <> '' THEN %s ELSE duracion END,
+                canon = %s
+            WHERE archivo_id = %s
+            """,
+            (sala_id, nombre, tid, origen, youtube_url, duracion or '', duracion or '', canon, archivo_id),
+        )
+        conn.execute("RELEASE SAVEPOINT sp_recordar")
 
 
 def _agregar_a_cola(conn, sala_id, archivo_id, nombre, tercero_id, lista_envio=None, modo='final', youtube_url=None):
@@ -418,6 +454,7 @@ def _agregar_a_cola(conn, sala_id, archivo_id, nombre, tercero_id, lista_envio=N
             youtube_url,
         ),
     )
+    _anotar_puesta(conn, _canon_cancion(youtube_url, nombre, archivo_id), tid)
 
 
 def _upload_dir(sala_id):
@@ -2618,6 +2655,77 @@ def _canon_youtube(url):
     return None
 
 
+def _canon_cancion(youtube_url, nombre, archivo_id=''):
+    """Clave unica de cancion: video YT canonico o nombre normalizado."""
+    try:
+        if youtube_url:
+            yt = _canon_youtube(youtube_url)
+            if yt:
+                return yt
+    except Exception:
+        pass
+    nom = re.sub(r'\s+', ' ', (nombre or '').strip().lower())
+    if nom:
+        return 'n:' + nom
+    return 'a:' + (archivo_id or '')
+
+
+def _anotar_puesta(conn, canon, tercero_id):
+    """Suma 1 puesta al contador (canon, usuario). Sin usuario no hay conteo."""
+    if not canon:
+        return
+    tid = _validar_tercero_id(conn, tercero_id)
+    if not tid:
+        return
+    conn.execute(
+        """
+        INSERT INTO rockola_puestas (canon, tercero_id, puestas, primera_vez, ultima_vez)
+        VALUES (%s, %s, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT (canon, tercero_id) DO UPDATE
+        SET puestas = rockola_puestas.puestas + 1,
+            ultima_vez = CURRENT_TIMESTAMP
+        """,
+        (canon, tid),
+    )
+
+
+def _rellenar_canon_biblioteca(conn):
+    """Backfill idempotente: canon a filas viejas; dupe rezagado se fusiona."""
+    rows = conn.execute(
+        "SELECT archivo_id, sala_id, nombre, youtube_url FROM rockola_biblioteca WHERE canon IS NULL"
+    ).fetchall()
+    for r in rows:
+        d = _row_dict(r)
+        canon = _canon_cancion(d.get('youtube_url'), d.get('nombre'), d.get('archivo_id'))
+        try:
+            conn.execute("SAVEPOINT sp_canon")
+            conn.execute(
+                "UPDATE rockola_biblioteca SET canon = %s WHERE archivo_id = %s AND canon IS NULL",
+                (canon, d.get('archivo_id')),
+            )
+            conn.execute("RELEASE SAVEPOINT sp_canon")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_canon")
+            except Exception:
+                pass
+            try:
+                conn.execute("SAVEPOINT sp_canon_del")
+                conn.execute(
+                    """DELETE FROM rockola_biblioteca a
+                       USING rockola_biblioteca b
+                       WHERE a.archivo_id = %s AND b.sala_id = a.sala_id
+                         AND b.canon = %s AND b.archivo_id <> a.archivo_id""",
+                    (d.get('archivo_id'), canon),
+                )
+                conn.execute("RELEASE SAVEPOINT sp_canon_del")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK TO SAVEPOINT sp_canon_del")
+                except Exception:
+                    pass
+
+
 def _buscar_descarga_existente(sala_id, upload_dir, canon, excluir_id):
     """Archivo ya descargado del mismo video en la sala, o None."""
     conn = _connect()
@@ -2826,6 +2934,13 @@ def agregar_local(sala_id):
         with _lock:
             if modo != 'final' and not _es_admin_sala(conn, sala_id, data):
                 modo = 'final'
+            if device_id and not tercero_id:
+                _rd = conn.execute(
+                    "SELECT tercero_id FROM rockola_dispositivos WHERE dispositivo_id = %s",
+                    (device_id,),
+                ).fetchone()
+                if _rd:
+                    tercero_id = _row_dict(_rd).get('tercero_id')
             _agregar_a_cola(conn, sala_id, local_id, nombre, tercero_id, modo=modo)
             _recordar_cancion(conn, sala_id, local_id, nombre, tercero_id, 'local')
             conn.commit()

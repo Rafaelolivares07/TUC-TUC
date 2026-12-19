@@ -4158,7 +4158,18 @@ def reordenar(sala_id):
 
 @bp.route('/<sala_id>/archivo/<nombre_id>')
 def archivo(sala_id, nombre_id):
-    return send_from_directory(_upload_dir(sala_id), nombre_id)
+    import glob
+    import os
+    d = _upload_dir(sala_id)
+    if os.path.isfile(os.path.join(d, nombre_id)):
+        return send_from_directory(d, nombre_id)
+    base = os.path.basename(nombre_id or '')
+    if base and '..' not in base and '/' not in base and '\\' not in base:
+        cands = sorted(glob.glob(os.path.join(d, base + '.*')))
+        cands = [c for c in cands if os.path.isfile(c) and os.path.getsize(c) > 0]
+        if cands:
+            return send_from_directory(d, os.path.basename(cands[0]))
+    return send_from_directory(d, nombre_id)
 
 
 @bp.route('/admin/blanquear-pin', methods=['POST'])

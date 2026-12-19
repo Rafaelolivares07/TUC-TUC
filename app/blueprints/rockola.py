@@ -3403,12 +3403,36 @@ def lista_descompartir(lista_id):
         conn.close()
 
 
+@bp.route('/<sala_id>/cola/guardar-preview')
+def guardar_preview(sala_id):
+    """Vista previa: que canciones entrarian al guardar la cola."""
+    conn = _connect()
+    try:
+        ses = conn.execute("SELECT sesion_escucha_en FROM rockola_salas WHERE sala_id = %s", (sala_id,)).fetchone()
+        marca = _row_dict(ses).get('sesion_escucha_en') if ses else None
+        sonadas = conn.execute(
+            """SELECT id, nombre, youtube_url FROM rockola_cola WHERE sala_id = %s AND reproducida = TRUE
+               AND reproducida_en >= COALESCE(%s, CURRENT_TIMESTAMP - INTERVAL '24 hours')
+               ORDER BY reproducida_en""",
+            (sala_id, marca)).fetchall()
+        pendientes = conn.execute(
+            "SELECT id, nombre, youtube_url FROM rockola_cola WHERE sala_id = %s AND reproducida = FALSE ORDER BY posicion",
+            (sala_id,)).fetchall()
+        sonadas = [_row_dict(r) for r in sonadas]
+        pendientes = [_row_dict(r) for r in pendientes]
+        slim = lambda rows: [{'id': r.get('id'), 'nombre': r.get('nombre')} for r in rows]
+        return jsonify(ok=True, sonadas=slim(sonadas), pendientes=slim(pendientes))
+    finally:
+        conn.close()
+
+
 @bp.route('/<sala_id>/cola/guardar-lista', methods=['POST'])
 def guardar_cola_como_lista(sala_id):
     """La cola en curso (se va borrando) se guarda como lista propia."""
     data = request.get_json(silent=True) or {}
     nombre = (data.get('nombre') or '').strip()[:180]
     device_id = (data.get('device_id') or '').strip()[:64]
+    excluir = set(str(x) for x in (data.get('excluir') or []) if x)
     if len(nombre) < 2:
         return jsonify(ok=False, error='Nombre muy corto'), 400
     if not device_id:
@@ -3427,7 +3451,9 @@ def guardar_cola_como_lista(sala_id):
             pendientes = conn.execute(
                 "SELECT id, nombre, youtube_url FROM rockola_cola WHERE sala_id = %s AND reproducida = FALSE ORDER BY posicion",
                 (sala_id,)).fetchall()
-            items = list(sonadas) + list(pendientes)
+            sonadas = [_row_dict(r) for r in sonadas if str(_row_dict(r).get('id')) not in excluir]
+            pendientes = [_row_dict(r) for r in pendientes if str(_row_dict(r).get('id')) not in excluir]
+            items = sonadas + pendientes
             if not items:
                 return jsonify(ok=False, error='La cola esta vacia'), 400
             lista_id = 'plist-%s-snap-%s' % (device_id, hashlib.md5(nombre.lower().encode('utf-8')).hexdigest()[:10])
@@ -3442,8 +3468,7 @@ def guardar_cola_como_lista(sala_id):
                 (lista_id, device_id, nombre))
             conn.execute("DELETE FROM rockola_lista_canciones WHERE lista_id = %s", (lista_id,))
             n = 0
-            for pos, it in enumerate(items):
-                d = _row_dict(it)
+            for pos, d in enumerate(items):
                 yt = (d.get('youtube_url') or '').strip()
                 canon = _canon_youtube(yt) if yt else None
                 if canon:

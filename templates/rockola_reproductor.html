@@ -1742,6 +1742,20 @@ input:checked + .slider:before {
   </div>
 </div>
 
+<div id="modal-guardar-lista" style="display:none; position:fixed; inset:0; z-index:200; background:rgba(0,0,0,.6); align-items:flex-end; justify-content:center;" onclick="if(event.target===this)cerrarModalGuardarLista()">
+  <div style="width:100%; max-width:440px; max-height:82vh; overflow-y:auto; background:var(--surface); border-radius:20px 20px 0 0; padding:20px 16px 28px; animation:fadeUp .2s ease;">
+    <div style="width:40px; height:4px; background:var(--muted2); border-radius:2px; margin:0 auto 14px;"></div>
+    <div style="font-size:15px; font-weight:800; color:var(--text); margin-bottom:10px; text-align:center;">Guardar cola como lista</div>
+    <input id="guardar-lista-nombre" type="text" maxlength="180" placeholder="Nombre de la lista" style="width:100%; padding:11px 12px; font-size:15px; border-radius:10px; border:1px solid var(--border); background:var(--surface2); color:var(--text); font-family:inherit; margin-bottom:12px; box-sizing:border-box;">
+    <div style="font-size:11px; font-weight:800; letter-spacing:1px; color:var(--muted); margin:6px 2px;">YA SONARON</div>
+    <ul id="guardar-lista-sonadas" style="list-style:none; margin:0 0 8px; padding:0;"></ul>
+    <div style="font-size:11px; font-weight:800; letter-spacing:1px; color:var(--muted); margin:6px 2px;">EN COLA</div>
+    <ul id="guardar-lista-pend" style="list-style:none; margin:0 0 8px; padding:0;"></ul>
+    <button id="guardar-lista-btn" onclick="confirmarGuardarLista()" style="width:100%; padding:14px; border:none; border-radius:12px; background:var(--ac-grad); color:#00101b; font-family:'Space Grotesk',sans-serif; font-weight:900; font-size:14px; cursor:pointer;">Guardar</button>
+    <button onclick="cerrarModalGuardarLista()" style="width:100%; padding:12px; border:none; border-radius:12px; background:transparent; color:var(--muted); font-family:'Space Grotesk',sans-serif; font-weight:700; font-size:13px; cursor:pointer; margin-top:4px;">Cancelar</button>
+  </div>
+</div>
+
 <div id="modal-guardar-descarga" style="display:none; position:fixed; inset:0; z-index:250; background:rgba(0,0,0,.75); align-items:flex-end; justify-content:center;" onclick="if(event.target===this)cerrarModalGuardarDescarga()">
   <div style="width:100%; max-width:440px; background:var(--surface); border:1px solid var(--border); border-radius:20px 20px 0 0; padding:20px 18px 28px; animation:fadeUp .2s ease; box-shadow:0 -10px 40px rgba(0,0,0,.6);">
     <div style="width:40px; height:4px; background:var(--muted2); border-radius:2px; margin:0 auto 16px;"></div>
@@ -4895,16 +4909,71 @@ async function ponerListaCompartida(listaId) {
   if (typeof cargarCola === 'function') cargarCola();
 }
 
+let guardarPreviewExcluidos = new Set();
 async function guardarColaComoLista() {
-  const nombre = prompt('Nombre para guardar la cola en curso:');
-  if (!nombre || nombre.trim().length < 2) return;
+  try {
+    const r = await fetch(`/rockola/${SALA}/cola/guardar-preview`);
+    const d = await r.json();
+    if (!d.ok) { mostrarMensaje(d.error || 'No se pudo', 'error'); return; }
+    const tot = (d.sonadas || []).length + (d.pendientes || []).length;
+    if (!tot) { mostrarMensaje('La cola está vacía', 'error'); return; }
+    guardarPreviewExcluidos = new Set();
+    pintarPreviewGuardar(d);
+    document.getElementById('modal-guardar-lista').style.display = 'flex';
+  } catch(e) { mostrarMensaje('Error de red', 'error'); }
+}
+function filaPreviewGuardar(s, sec) {
+  const li = document.createElement('li');
+  li.style.cssText = 'display:flex;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px;background:rgba(255,255,255,.02);font-size:13px;';
+  const nom = document.createElement('span');
+  nom.style.cssText = 'flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+  nom.textContent = s.nombre || 'Canción';
+  const x = document.createElement('button');
+  x.textContent = '✕';
+  x.title = 'Quitar de la lista';
+  x.style.cssText = 'border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:8px;padding:3px 9px;cursor:pointer;font-size:12px;';
+  x.onclick = () => quitarPreviewGuardar(String(s.id), li, x);
+  li.appendChild(nom); li.appendChild(x);
+  return li;
+}
+function pintarPreviewGuardar(d) {
+  const ulS = document.getElementById('guardar-lista-sonadas');
+  const ulP = document.getElementById('guardar-lista-pend');
+  ulS.textContent = ''; ulP.textContent = '';
+  (d.sonadas || []).forEach(s => ulS.appendChild(filaPreviewGuardar(s, 's')));
+  (d.pendientes || []).forEach(s => ulP.appendChild(filaPreviewGuardar(s, 'p')));
+  document.getElementById('guardar-lista-nombre').value = '';
+  actualizarBtnGuardarLista();
+}
+function quitarPreviewGuardar(id, li, x) {
+  if (guardarPreviewExcluidos.has(id)) {
+    guardarPreviewExcluidos.delete(id);
+    li.style.opacity = '1';
+    x.textContent = '✕';
+  } else {
+    guardarPreviewExcluidos.add(id);
+    li.style.opacity = '.35';
+    x.textContent = '+';
+  }
+  actualizarBtnGuardarLista();
+}
+function actualizarBtnGuardarLista() {
+  const n = document.querySelectorAll('#guardar-lista-sonadas li, #guardar-lista-pend li').length - guardarPreviewExcluidos.size;
+  document.getElementById('guardar-lista-btn').textContent = 'Guardar ' + n + (n === 1 ? ' canción' : ' canciones');
+}
+function cerrarModalGuardarLista() {
+  document.getElementById('modal-guardar-lista').style.display = 'none';
+}
+async function confirmarGuardarLista() {
+  const nombre = (document.getElementById('guardar-lista-nombre').value || '').trim();
+  if (nombre.length < 2) { mostrarMensaje('Ponle nombre (2+ letras)', 'error'); return; }
   try {
     const r = await fetch(`/rockola/${SALA}/cola/guardar-lista`, { method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ nombre: nombre.trim(), device_id: getDeviceId() }) });
+      body: JSON.stringify({ nombre, device_id: getDeviceId(), excluir: [...guardarPreviewExcluidos] }) });
     const d = await r.json();
     mostrarMensaje(d.ok ? ('Lista guardada: ' + d.sonadas + ' sonadas + ' + d.en_cola + ' en cola') : (d.error || 'No se pudo'), d.ok ? 'ok' : 'error');
-    if (d.ok) cargarListasCompartidas();
+    if (d.ok) { cerrarModalGuardarLista(); cargarListasCompartidas(); }
   } catch(e) { mostrarMensaje('Error de red', 'error'); }
 }
 

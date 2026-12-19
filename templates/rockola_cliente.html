@@ -465,6 +465,7 @@ async function cargarCola() {
       li.className = 'vacia';
       li.textContent = items.length ? 'Nada más encolado' : 'Cola vacía — busca y encola la primera';
       ul.appendChild(li);
+      procesarSubidasCola(data);
       return;
     }
     resto.forEach((it, i) => {

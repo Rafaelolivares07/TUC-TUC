@@ -12,8 +12,10 @@ import re
 import threading
 import urllib.parse
 import uuid
+import datetime
+from zoneinfo import ZoneInfo
 
-from flask import Blueprint, Response, jsonify, make_response, render_template, request, send_from_directory, session
+from flask import Blueprint, Response, jsonify, make_response, redirect, render_template, request, send_from_directory, session, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from app.db import get_db_connection
@@ -4229,6 +4231,419 @@ def blanquear_pin():
         conn.close()
 
     return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------------------
+# Biblioteca admin (desk/omni): ver y administrar la biblioteca rockola.
+# Solo lectura de tablas existentes + acciones puntuales con gate admin.
+# ---------------------------------------------------------------------------
+_BIBLIO_ADMIN_ROLES = ('Administrador', 'ClienteVFP', 'Tienda', 'Restaurante')
+
+
+def _biblio_admin_ok():
+    return bool(session.get('rol') in _BIBLIO_ADMIN_ROLES and session.get('usuario_id'))
+
+
+def _biblio_dir(sala_id):
+    base = os.path.join(os.path.dirname(__file__), '..', '..', 'static', 'rockola_tmp')
+    return os.path.join(base, sala_id or '')
+
+
+def _biblio_stat(sala_id, archivo_id):
+    """(tamano, mtime_epoch) del audio en servidor o (None, None).
+
+    Mismo criterio que /archivo/: exacto tal cual + glob base.* confinado.
+    Solo lectura: no crea carpetas ni toca nada.
+    """
+    import glob as _glob
+    if not archivo_id:
+        return None, None
+    d = _biblio_dir(sala_id)
+    try:
+        exacto = os.path.join(d, archivo_id)
+        if os.path.isfile(exacto):
+            return os.path.getsize(exacto), int(os.path.getmtime(exacto))
+    except OSError:
+        pass
+    base = os.path.basename(archivo_id)
+    if base and '..' not in base and '/' not in base and '\\' not in base:
+        try:
+            hits = sorted(_glob.glob(os.path.join(d, base + '.*')))
+        except OSError:
+            hits = []
+        for h in hits:
+            try:
+                if os.path.isfile(h) and os.path.getsize(h) > 0:
+                    return os.path.getsize(h), int(os.path.getmtime(h))
+            except OSError:
+                continue
+    return None, None
+
+
+def _biblio_borrar_archivo(sala_id, archivo_id):
+    """Borra exacto + glob confinado. Retorna cuantos archivos borro."""
+    import glob as _glob
+    n = 0
+    if not archivo_id:
+        return 0
+    d = _biblio_dir(sala_id)
+    cands = [os.path.join(d, archivo_id)]
+    base = os.path.basename(archivo_id)
+    if base and '..' not in base and '/' not in base and '\\' not in base:
+        try:
+            cands += sorted(_glob.glob(os.path.join(d, base + '.*')))
+        except OSError:
+            pass
+    for c in cands:
+        try:
+            if os.path.isfile(c) and not os.path.islink(c):
+                os.remove(c)
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
+def _biblio_iso(epoch):
+    try:
+        return datetime.datetime.fromtimestamp(int(epoch), ZoneInfo('America/Bogota')).isoformat()
+    except Exception:
+        return None
+
+
+def _biblio_fechas(fila):
+    for k in ('creado_en', 'ultima_vez', 'primera_vez', 'actualizado_en'):
+        v = fila.get(k)
+        fila[k] = v.isoformat() if v is not None and hasattr(v, 'isoformat') else v
+    return fila
+
+
+def _biblio_enriquecer(fila):
+    tam, mt = _biblio_stat(fila.get('sala_id'), fila.get('archivo_id'))
+    fila['en_servidor'] = tam is not None
+    fila['tamano_bytes'] = tam
+    fila['en_servidor_desde'] = _biblio_iso(mt) if mt else None
+    return _biblio_fechas(fila)
+
+
+@bp.route('/biblioteca-admin')
+def biblioteca_admin_page():
+    if 'usuario_id' not in session:
+        return redirect(url_for('auth.admin_login'))
+    if not _biblio_admin_ok():
+        return 'No autorizado', 403
+    resp = make_response(render_template('rockola_biblioteca.html'))
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    resp.headers['Pragma'] = 'no-cache'
+    resp.headers['Expires'] = '0'
+    return resp
+
+
+@bp.route('/biblioteca-admin/resumen')
+def biblioteca_admin_resumen():
+    if not _biblio_admin_ok():
+        return jsonify(ok=False, error='No autorizado'), 403
+    q = (request.args.get('q') or '').strip()
+    sala = (request.args.get('sala') or '').strip()
+    fuente = (request.args.get('fuente') or '').strip()
+    en_srv = (request.args.get('en_servidor') or '').strip()
+    dueno = (request.args.get('dueno') or '').strip()
+    try:
+        page = max(1, int(request.args.get('page') or 1))
+    except ValueError:
+        page = 1
+    try:
+        per = min(100, max(1, int(request.args.get('per') or 50)))
+    except ValueError:
+        per = 50
+    conds = []
+    params = []
+    if q:
+        esc = q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        conds.append("(b.nombre ILIKE %s ESCAPE '\\' OR b.archivo_id ILIKE %s ESCAPE '\\')")
+        params += ['%' + esc + '%'] * 2
+    if sala:
+        conds.append('b.sala_id = %s')
+        params.append(sala)
+    if fuente:
+        conds.append('b.origen = %s')
+        params.append(fuente)
+    if dueno == 'anon':
+        conds.append('b.tercero_id IS NULL')
+    elif dueno:
+        try:
+            conds.append('b.tercero_id = %s')
+            params.append(int(dueno))
+        except ValueError:
+            pass
+    where = ('WHERE ' + ' AND '.join(conds)) if conds else ''
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT b.archivo_id, b.sala_id, b.nombre, b.origen, b.youtube_url,"
+            " b.duracion, b.canon, b.creado_en, b.tercero_id,"
+            " COALESCE(t.nombre, 'Anónimo') AS dueno,"
+            " COALESCE(p.puestas, 0) AS puestas, p.ultima_vez"
+            " FROM rockola_biblioteca b"
+            " LEFT JOIN terceros t ON t.id = b.tercero_id"
+            " LEFT JOIN (SELECT canon, SUM(puestas)::int AS puestas,"
+            " MAX(ultima_vez) AS ultima_vez FROM rockola_puestas GROUP BY canon"
+            ") p ON p.canon = b.canon "
+            + where + " ORDER BY b.creado_en DESC", params).fetchall()
+    finally:
+        conn.close()
+    items = [_biblio_enriquecer(_row_dict(r)) for r in rows]
+    if en_srv == '1':
+        items = [i for i in items if i['en_servidor']]
+    elif en_srv == '0':
+        items = [i for i in items if not i['en_servidor']]
+    total = len(items)
+    ini = (page - 1) * per
+    return jsonify(ok=True, total=total, page=page, per=per,
+                   canciones=items[ini:ini + per])
+
+
+@bp.route('/biblioteca-admin/usuarios')
+def biblioteca_admin_usuarios():
+    if not _biblio_admin_ok():
+        return jsonify(ok=False, error='No autorizado'), 403
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT t.id, t.nombre, t.telefono,"
+            " (SELECT COUNT(*) FROM rockola_biblioteca b WHERE b.tercero_id = t.id)::int AS aportes,"
+            " (SELECT COALESCE(SUM(puestas), 0) FROM rockola_puestas p WHERE p.tercero_id = t.id)::int AS puestas,"
+            " (SELECT COUNT(*) FROM rockola_dispositivos d WHERE d.tercero_id = t.id)::int AS aparatos"
+            " FROM terceros t"
+            " WHERE EXISTS (SELECT 1 FROM rockola_biblioteca b WHERE b.tercero_id = t.id)"
+            " OR EXISTS (SELECT 1 FROM rockola_puestas p WHERE p.tercero_id = t.id)"
+            " OR EXISTS (SELECT 1 FROM rockola_dispositivos d WHERE d.tercero_id = t.id)"
+            " ORDER BY aportes DESC, puestas DESC").fetchall()
+        anon = conn.execute(
+            "SELECT (SELECT COUNT(*) FROM rockola_biblioteca WHERE tercero_id IS NULL)::int AS aportes,"
+            " (SELECT COUNT(*) FROM rockola_dispositivos WHERE tercero_id IS NULL)::int AS aparatos"
+        ).fetchone()
+    finally:
+        conn.close()
+    usuarios = [_row_dict(r) for r in rows]
+    a = _row_dict(anon)
+    usuarios.append({'id': 0, 'nombre': 'Anónimos / sin dueño', 'telefono': '',
+                     'aportes': a['aportes'], 'puestas': 0, 'aparatos': a['aparatos']})
+    return jsonify(ok=True, usuarios=usuarios)
+
+
+@bp.route('/biblioteca-admin/usuario/<int:tercero_id>')
+def biblioteca_admin_usuario(tercero_id):
+    if not _biblio_admin_ok():
+        return jsonify(ok=False, error='No autorizado'), 403
+    anon = (tercero_id == 0)
+    conn = _connect()
+    try:
+        if anon:
+            ter = {'id': 0, 'nombre': 'Anónimos / sin dueño', 'telefono': ''}
+            cond_b = 'b.tercero_id IS NULL'
+            args_b = []
+            cond_p = 'p.tercero_id IS NULL'
+            args_p = []
+            cond_d = 'd.tercero_id IS NULL'
+            args_d = []
+            cond_c = 'tercero_id IS NULL'
+            args_c = []
+        else:
+            t = conn.execute(
+                'SELECT id, nombre, telefono FROM terceros WHERE id = %s',
+                (tercero_id,)).fetchone()
+            if not t:
+                return jsonify(ok=False, error='Tercero no existe'), 404
+            ter = _row_dict(t)
+            cond_b, args_b = 'b.tercero_id = %s', [tercero_id]
+            cond_p, args_p = 'p.tercero_id = %s', [tercero_id]
+            cond_d, args_d = 'd.tercero_id = %s', [tercero_id]
+            cond_c, args_c = 'tercero_id = %s', [tercero_id]
+        ap = conn.execute(
+            "SELECT b.archivo_id, b.sala_id, b.nombre, b.origen, b.youtube_url,"
+            " b.duracion, b.canon, b.creado_en, b.tercero_id,"
+            " COALESCE(p.puestas, 0) AS puestas, p.ultima_vez"
+            " FROM rockola_biblioteca b"
+            " LEFT JOIN (SELECT canon, SUM(puestas)::int AS puestas,"
+            " MAX(ultima_vez) AS ultima_vez FROM rockola_puestas GROUP BY canon"
+            ") p ON p.canon = b.canon"
+            " WHERE " + cond_b + " ORDER BY b.creado_en DESC", args_b).fetchall()
+        pues = conn.execute(
+            "SELECT p.canon, p.puestas, p.primera_vez, p.ultima_vez,"
+            " (SELECT MIN(b2.nombre) FROM rockola_biblioteca b2"
+            " WHERE b2.canon = p.canon) AS nombre"
+            " FROM rockola_puestas p WHERE " + cond_p +
+            " ORDER BY p.puestas DESC", args_p).fetchall()
+        disp = conn.execute(
+            "SELECT d.dispositivo_id, d.nombre, d.actualizado_en,"
+            " COUNT(dc.cancion_id)::int AS n,"
+            " COUNT(dc.cancion_id) FILTER (WHERE dc.disponible)::int AS disp"
+            " FROM rockola_dispositivos d"
+            " LEFT JOIN rockola_dispositivo_canciones dc"
+            " ON dc.dispositivo_id = d.dispositivo_id"
+            " WHERE " + cond_d +
+            " GROUP BY d.dispositivo_id, d.nombre, d.actualizado_en"
+            " ORDER BY d.actualizado_en DESC", args_d).fetchall()
+        cola = conn.execute(
+            "SELECT sala_id, nombre, youtube_url, posicion FROM rockola_cola"
+            " WHERE " + cond_c + " ORDER BY sala_id, posicion LIMIT 50",
+            args_c).fetchall()
+    finally:
+        conn.close()
+    return jsonify(ok=True, tercero=ter,
+                   aportes=[_biblio_enriquecer(_row_dict(r)) for r in ap],
+                   puestas=[_biblio_fechas(_row_dict(r)) for r in pues],
+                   dispositivos=[_biblio_fechas(_row_dict(r)) for r in disp],
+                   cola=[_row_dict(r) for r in cola])
+
+
+@bp.route('/biblioteca-admin/estructura')
+def biblioteca_admin_estructura():
+    if not _biblio_admin_ok():
+        return jsonify(ok=False, error='No autorizado'), 403
+    conn = _connect()
+    try:
+        filas = conn.execute(
+            "SELECT sala_id, COUNT(*)::int AS filas,"
+            " COUNT(*) FILTER (WHERE origen IN ('archivo','local'))::int AS fisicas"
+            " FROM rockola_biblioteca GROUP BY sala_id").fetchall()
+        cand = conn.execute(
+            "SELECT sala_id, archivo_id FROM rockola_biblioteca"
+            " WHERE origen IN ('archivo','local')").fetchall()
+        salas_db = conn.execute('SELECT sala_id FROM rockola_salas').fetchall()
+    finally:
+        conn.close()
+    huerf = {}
+    for r in cand:
+        d = _row_dict(r)
+        tam, _mt = _biblio_stat(d['sala_id'], d['archivo_id'])
+        if tam is None:
+            huerf[d['sala_id']] = huerf.get(d['sala_id'], 0) + 1
+    base = os.path.join(os.path.dirname(__file__), '..', '..', 'static', 'rockola_tmp')
+    disco = {}
+    try:
+        nombres = os.listdir(base)
+    except OSError:
+        nombres = []
+    for name in nombres:
+        p = os.path.join(base, name)
+        try:
+            if not os.path.isdir(p) or os.path.islink(p):
+                continue
+            n, b = 0, 0
+            for e in os.scandir(p):
+                try:
+                    if e.is_file(follow_symlinks=False):
+                        n += 1
+                        b += e.stat(follow_symlinks=False).st_size
+                except OSError:
+                    pass
+            disco[name] = {'archivos': n, 'bytes': b}
+        except OSError:
+            pass
+    por_fila = {d['sala_id']: d for d in (_row_dict(r) for r in filas)}
+    salas = sorted({d['sala_id'] for d in (_row_dict(r) for r in salas_db)}
+                   | set(por_fila) | (set(disco) - {'_subidas'}))
+    return jsonify(ok=True,
+                   salas=[{'sala_id': s,
+                           'filas': por_fila.get(s, {}).get('filas', 0),
+                           'fisicas': por_fila.get(s, {}).get('fisicas', 0),
+                           'huerfanas': huerf.get(s, 0),
+                           'archivos': disco.get(s, {}).get('archivos', 0),
+                           'bytes': disco.get(s, {}).get('bytes', 0)}
+                          for s in salas],
+                   subidas=disco.get('_subidas', {'archivos': 0, 'bytes': 0}),
+                   topes={'max_archivos_sala': 10, 'sala_quieta_horas': 24,
+                           'compartidos_horas': 1,
+                           'subida_pedida_seg': SUBIDA_TTL_SEG})
+
+
+@bp.route('/biblioteca-admin/redescargar', methods=['POST'])
+def biblioteca_admin_redescargar():
+    if not _biblio_admin_ok():
+        return jsonify(ok=False, error='No autorizado'), 403
+    data = request.get_json(silent=True) or {}
+    archivo_id = (data.get('archivo_id') or '').strip()
+    sala_id = (data.get('sala_id') or '').strip()
+    if not archivo_id or not sala_id:
+        return jsonify(ok=False, error='Faltan archivo_id y sala_id'), 400
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT youtube_url FROM rockola_biblioteca"
+            " WHERE archivo_id = %s AND sala_id = %s",
+            (archivo_id, sala_id)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return jsonify(ok=False, error='No existe en esa sala'), 404
+    url = (row['youtube_url'] or '').strip()
+    if not url:
+        return jsonify(ok=False, error='No es YouTube: no se puede redescargar'), 400
+    _disparar_fondo(sala_id, archivo_id, url)
+    return jsonify(ok=True)
+
+
+@bp.route('/biblioteca-admin/borrar', methods=['POST'])
+def biblioteca_admin_borrar():
+    if not _biblio_admin_ok():
+        return jsonify(ok=False, error='No autorizado'), 403
+    data = request.get_json(silent=True) or {}
+    archivo_id = (data.get('archivo_id') or '').strip()
+    sala_id = (data.get('sala_id') or '').strip()
+    if not archivo_id or not sala_id:
+        return jsonify(ok=False, error='Faltan archivo_id y sala_id'), 400
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM rockola_biblioteca WHERE archivo_id = %s AND sala_id = %s",
+            (archivo_id, sala_id)).fetchone()
+        if not row:
+            return jsonify(ok=False, error='No existe en esa sala'), 404
+        n = _biblio_borrar_archivo(sala_id, archivo_id)
+        conn.execute(
+            "DELETE FROM rockola_biblioteca WHERE archivo_id = %s AND sala_id = %s",
+            (archivo_id, sala_id))
+        conn.commit()
+    except Exception as e:
+        return jsonify(ok=False, error=str(e)), 500
+    finally:
+        conn.close()
+    return jsonify(ok=True, archivos_borrados=n)
+
+
+@bp.route('/biblioteca-admin/purgar-huerfanos', methods=['POST'])
+def biblioteca_admin_purgar():
+    if not _biblio_admin_ok():
+        return jsonify(ok=False, error='No autorizado'), 403
+    data = request.get_json(silent=True) or {}
+    sala_id = (data.get('sala_id') or '').strip()
+    if not sala_id:
+        return jsonify(ok=False, error='Falta sala_id'), 400
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT archivo_id, nombre FROM rockola_biblioteca"
+            " WHERE sala_id = %s AND origen IN ('archivo','local')",
+            (sala_id,)).fetchall()
+        faltan = []
+        for r in rows:
+            d = _row_dict(r)
+            tam, _mt = _biblio_stat(sala_id, d['archivo_id'])
+            if tam is None:
+                faltan.append(d)
+        if faltan:
+            conn.execute(
+                "DELETE FROM rockola_biblioteca WHERE sala_id = %s AND archivo_id = ANY(%s)",
+                (sala_id, [f['archivo_id'] for f in faltan]))
+            conn.commit()
+    except Exception as e:
+        return jsonify(ok=False, error=str(e)), 500
+    finally:
+        conn.close()
+    return jsonify(ok=True, purgadas=len(faltan),
+                   nombres=[f['nombre'] for f in faltan[:50]])
 
 
 def register_events(socketio):

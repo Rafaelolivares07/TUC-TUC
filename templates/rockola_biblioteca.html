@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Biblioteca rockola — Admin</title>
+<style>
+:root{--bg:#0b0f14;--card:#111822;--line:#1e2a3a;--txt:#dbe7f3;--dim:#8fa3b8;--acc:#22d3ee;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--yt:#fb7185}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:10px 16px;background:#0d131b;border-bottom:1px solid var(--line)}
+header.top h1{font-size:17px;margin:0;font-weight:700}
+header.top h1 .rb-ver{font-size:11px;color:var(--dim);font-weight:400;margin-left:8px}
+header.top a.home{margin-left:auto;color:var(--acc);text-decoration:none;font-size:13px}
+nav.tabs{display:flex;gap:6px;padding:10px 16px 0}
+nav.tabs button{background:var(--card);color:var(--dim);border:1px solid var(--line);border-bottom:none;border-radius:8px 8px 0 0;padding:8px 16px;font-size:14px;cursor:pointer}
+nav.tabs button.on{background:#16202e;color:var(--acc);font-weight:700}
+main{padding:12px 16px 90px}
+section.pane{display:none}
+section.pane.on{display:block}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.filters input,.filters select{background:#0d141d;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font-size:13px}
+.filters input[type=search]{min-width:220px;flex:1}
+button.btn{background:#164e63;color:#e0faff;border:1px solid #155e75;border-radius:6px;padding:6px 12px;font-size:13px;cursor:pointer}
+button.btn:hover{background:#0e7490}
+button.btn.danger{background:#3f1d1d;border-color:#7f1d1d;color:#fecaca}
+button.btn.ghost{background:transparent;border-color:var(--line);color:var(--dim)}
+button.btn:disabled{opacity:.45;cursor:default}
+table.grid{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+table.grid th,table.grid td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top;font-size:13px}
+table.grid th{background:#141d29;color:var(--dim);font-weight:600;font-size:12px;white-space:nowrap}
+table.grid tr:last-child td{border-bottom:none}
+table.grid td.num,table.grid th.num{text-align:right;white-space:nowrap}
+.badge{display:inline-block;font-size:11px;font-weight:700;border-radius:4px;padding:1px 7px;letter-spacing:.3px}
+.b-srv{background:rgba(52,211,153,.15);color:var(--ok)}
+.b-yt{background:rgba(251,113,133,.15);color:var(--yt)}
+.b-ap{background:rgba(251,191,36,.15);color:var(--warn)}
+.b-fan{background:rgba(143,163,184,.15);color:var(--dim)}
+.b-vac{background:rgba(248,113,113,.2);color:var(--bad)}
+.cards{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 14px;min-width:130px}
+.card .v{font-size:20px;font-weight:800;color:var(--acc)}
+.card .l{font-size:12px;color:var(--dim)}
+h3.sub{margin:16px 0 8px;font-size:14px;color:var(--acc)}
+.pager{display:flex;align-items:center;gap:10px;margin-top:10px;color:var(--dim);font-size:13px}
+#rb-toasts{position:fixed;left:0;right:0;bottom:0;z-index:50;display:flex;flex-direction:column;gap:6px;align-items:center;padding:0 12px 12px;pointer-events:none}
+.toast{background:#16202e;border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:6px;padding:8px 14px;font-size:13px;max-width:640px;box-shadow:0 4px 18px rgba(0,0,0,.5)}
+.toast.ok{border-left-color:var(--ok)}
+.toast.err{border-left-color:var(--bad)}
+.muted{color:var(--dim)}
+.rowact{white-space:nowrap}
+.rowact button{margin:1px 2px;padding:3px 8px;font-size:12px}
+</style>
+</head>
+<body>
+<div id="RB-BIBLIO-ADMIN">
+<header class="top">
+  <h1>🎸 Biblioteca rockola <span class="rb-ver">admin · desk</span></h1>
+  <a class="home" href="/portal">← Volver al desk</a>
+</header>
+<nav class="tabs" id="rb-tabs">
+  <button data-pane="biblio" class="on">Biblioteca</button>
+  <button data-pane="usuario">Por usuario</button>
+  <button data-pane="estructura">Estructura</button>
+</nav>
+<main>
+  <section class="pane on" id="pane-biblio">
+    <div class="filters">
+      <input type="search" id="f-q" placeholder="Buscar canción o id… (mín. 2 letras)" autocomplete="off">
+      <select id="f-sala"><option value="">Todas las salas</option></select>
+      <select id="f-fuente">
+        <option value="">Todo origen</option>
+        <option value="archivo">archivo</option>
+        <option value="local">local</option>
+        <option value="youtube">youtube</option>
+        <option value="youtube-link">youtube-link</option>
+      </select>
+      <select id="f-srv">
+        <option value="">Servidor: todos</option>
+        <option value="1">En servidor</option>
+        <option value="0">Sin archivo</option>
+      </select>
+      <button class="btn" id="f-go">Buscar</button>
+    </div>
+    <div class="muted" id="biblio-total"></div>
+    <table class="grid" id="tbl-biblio">
+      <thead><tr><th>Canción</th><th>Sala</th><th>Fuente</th><th>Dur</th><th class="num">Tamaño</th><th>En servidor</th><th>Aportó</th><th class="num">Puestas</th><th>Acciones</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="pager">
+      <button class="btn ghost" id="pg-prev">← Ant</button>
+      <span id="pg-info"></span>
+      <button class="btn ghost" id="pg-next">Sig →</button>
+    </div>
+  </section>
+  <section class="pane" id="pane-usuario">
+    <div class="filters">
+      <select id="u-sel" style="min-width:260px"><option value="">— Elige usuario —</option></select>
+      <button class="btn" id="u-go">Ver</button>
+    </div>
+    <div class="cards" id="u-cards" hidden></div>
+    <h3 class="sub">Aportó</h3>
+    <table class="grid" id="tbl-aportes"><thead><tr><th>Canción</th><th>Sala</th><th>Fuente</th><th>En servidor</th><th class="num">Puestas</th><th>Acciones</th></tr></thead><tbody></tbody></table>
+    <h3 class="sub">Puso (conteos)</h3>
+    <table class="grid" id="tbl-puestas"><thead><tr><th>Canción</th><th class="num">Veces</th><th>Primera</th><th>Última</th></tr></thead><tbody></tbody></table>
+    <h3 class="sub">Aparatos</h3>
+    <table class="grid" id="tbl-aparatos"><thead><tr><th>Aparato</th><th class="num">Canciones</th><th class="num">Disponibles</th><th>Visto</th></tr></thead><tbody></tbody></table>
+    <h3 class="sub">En colas ahora</h3>
+    <table class="grid" id="tbl-cola"><thead><tr><th>Sala</th><th>Canción</th><th class="num">Pos</th></tr></thead><tbody></tbody></table>
+  </section>
+  <section class="pane" id="pane-estructura">
+    <h3 class="sub">Topes vigentes (automáticos)</h3>
+    <div class="cards" id="e-topes"></div>
+    <h3 class="sub">Por sala</h3>
+    <table class="grid" id="tbl-salas"><thead><tr><th>Sala</th><th class="num">Filas BD</th><th class="num">Físicas</th><th class="num">Huérfanas</th><th class="num">Archivos</th><th class="num">Disco</th><th>Acciones</th></tr></thead><tbody></tbody></table>
+    <h3 class="sub">Subidas canónicas (_subidas)</h3>
+    <div class="cards" id="e-subidas"></div>
+  </section>
+</main>
+<div id="rb-toasts"></div>
+</div>
+<script>
+(function(){
+'use strict';
+var API='/rockola/biblioteca-admin';
+var st={page:1,per:50,total:0,ujuana:false,uest:false};
+function $(id){return document.getElementById(id);}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function toast(msg,cls){var d=document.createElement('div');d.className='toast '+(cls||'');d.textContent=msg;$('rb-toasts').appendChild(d);setTimeout(function(){d.remove();},5000);}
+function fmtB(n){if(n==null||n===''||isNaN(n))return '—';n=Number(n);if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';return (n/1048576).toFixed(1)+' MB';}
+function fmtF(iso){if(!iso)return '—';try{return new Date(iso).toLocaleString('es-CO',{timeZone:'America/Bogota',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});}catch(e){return iso;}}
+function badge(c){
+  if(c.en_servidor&&c.tamano_bytes===0)return '<span class="badge b-vac">VACÍO 0B</span>';
+  if(c.en_servidor)return '<span class="badge b-srv">SERVIDOR</span>';
+  if((c.origen||'').indexOf('youtube')===0)return '<span class="badge b-yt">YT-LINK</span>';
+  if(c.origen==='local'||c.origen==='archivo')return '<span class="badge b-fan">SIN ARCHIVO</span>';
+  return '<span class="badge b-ap">'+esc(c.origen||'?')+'</span>';
+}
+function get(url){return fetch(url,{headers:{'Accept':'application/json'}}).then(function(r){return r.json();});}
+function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(function(r){return r.json();});}
+document.querySelectorAll('#rb-tabs button').forEach(function(b){
+  b.addEventListener('click',function(){
+    document.querySelectorAll('#rb-tabs button').forEach(function(x){x.classList.remove('on');});
+    b.classList.add('on');
+    document.querySelectorAll('section.pane').forEach(function(p){p.classList.remove('on');});
+    $('pane-'+b.dataset.pane).classList.add('on');
+    if(b.dataset.pane==='usuario'&&!st.ujuana){st.ujuana=true;cargarUsuarios();}
+    if(b.dataset.pane==='estructura'&&!st.uest){st.uest=true;cargarEstructura();}
+  });
+});
+var deb=null;
+$('f-q').addEventListener('input',function(){clearTimeout(deb);deb=setTimeout(function(){var v=$('f-q').value.trim();if(v===''||v.length>=2)cargarBiblio(1);},280);});
+$('f-go').addEventListener('click',function(){cargarBiblio(1);});
+$('pg-prev').addEventListener('click',function(){if(st.page>1)cargarBiblio(st.page-1);});
+$('pg-next').addEventListener('click',function(){if(st.page*st.per<st.total)cargarBiblio(st.page+1);});
+function accCell(c){
+  var h='<span class="rowact">';
+  h+='<button class="btn" data-acc="poner" data-s="'+esc(c.sala_id)+'" data-id="'+esc(c.archivo_id)+'" title="Poner a sonar en su sala">Poner</button>';
+  if(c.youtube_url)h+='<button class="btn ghost" data-acc="red" data-s="'+esc(c.sala_id)+'" data-id="'+esc(c.archivo_id)+'" title="Bajar de nuevo en fondo">Re-bajar</button>';
+  h+='<button class="btn danger" data-acc="bor" data-s="'+esc(c.sala_id)+'" data-id="'+esc(c.archivo_id)+'" data-n="'+esc(c.nombre)+'" title="Borrar archivo y fila">Borrar</button>';
+  return h+'</span>';
+}
+document.addEventListener('click',function(ev){
+  var b=ev.target.closest('button[data-acc]');if(!b)return;
+  var acc=b.dataset.acc,s=b.dataset.s,id=b.dataset.id;
+  if(acc==='poner'){
+    post('/rockola/'+encodeURIComponent(s)+'/biblioteca/'+encodeURIComponent(id)+'/poner',{modo:'final'}).then(function(r){
+      if(r&&r.ok)toast('Encolada en '+s,'ok');else toast('No se pudo: '+((r&&r.error)||'?'),'err');
+    }).catch(function(){toast('Error de red','err');});
+  }else if(acc==='red'){
+    b.disabled=true;
+    post(API+'/redescargar',{sala_id:s,archivo_id:id}).then(function(r){
+      b.disabled=false;
+      if(r&&r.ok)toast('Descargando en fondo… revisa en 1 min','ok');else toast('No se pudo: '+((r&&r.error)||'?'),'err');
+    }).catch(function(){b.disabled=false;toast('Error de red','err');});
+  }else if(acc==='bor'){
+    if(!confirm('Borrar "'+(b.dataset.n||id)+'" de '+s+'?\nQuita el archivo del servidor y su fila. No se puede deshacer.'))return;
+    post(API+'/borrar',{sala_id:s,archivo_id:id}).then(function(r){
+      if(r&&r.ok){toast('Borrada ('+(r.archivos_borrados||0)+' archivo(s))','ok');cargarBiblio(st.page);st.uest=false;}
+      else toast('No se pudo: '+((r&&r.error)||'?'),'err');
+    }).catch(function(){toast('Error de red','err');});
+  }else if(acc==='purgar'){
+    if(!confirm('Purgar huérfanas de '+s+'?\nBorra filas archivo/local sin audio en servidor. YouTube no se toca.'))return;
+    post(API+'/purgar-huerfanos',{sala_id:s}).then(function(r){
+      if(r&&r.ok){toast('Purgadas '+(r.purgadas||0)+' en '+s,'ok');st.uest=false;cargarEstructura();}
+      else toast('No se pudo: '+((r&&r.error)||'?'),'err');
+    }).catch(function(){toast('Error de red','err');});
+  }
+});
+function cargarBiblio(page){
+  st.page=page||1;
+  var p=new URLSearchParams({page:st.page,per:st.per});
+  var q=$('f-q').value.trim();if(q)p.set('q',q);
+  var sa=$('f-sala').value;if(sa)p.set('sala',sa);
+  var fu=$('f-fuente').value;if(fu)p.set('fuente',fu);
+  var sv=$('f-srv').value;if(sv)p.set('en_servidor',sv);
+  get(API+'/resumen?'+p.toString()).then(function(r){
+    if(!r||!r.ok){toast('Error: '+((r&&r.error)||'?'),'err');return;}
+    st.total=r.total;
+    $('biblio-total').textContent=r.total+' registro(s)';
+    $('pg-info').textContent='Pág '+r.page+' de '+Math.max(1,Math.ceil(r.total/r.per));
+    var tb=document.querySelector('#tbl-biblio tbody');tb.innerHTML='';
+    r.canciones.forEach(function(c){
+      var tr=document.createElement('tr');
+      tr.innerHTML='<td>'+esc(c.nombre)+'<br><span class="muted">'+esc(c.archivo_id)+'</span></td>'
+        +'<td>'+esc(c.sala_id)+'</td><td>'+badge(c)+'<br><span class="muted">'+esc(c.origen||'')+'</span></td>'
+        +'<td>'+esc(c.duracion||'—')+'</td><td class="num">'+fmtB(c.tamano_bytes)+'</td>'
+        +'<td>'+(c.en_servidor?fmtF(c.en_servidor_desde):'<span class="muted">no</span>')+'</td>'
+        +'<td>'+esc(c.dueno||'')+'</td><td class="num">'+esc(c.puestas||0)+'</td>'
+        +'<td>'+accCell(c)+'</td>';
+      tb.appendChild(tr);
+    });
+  }).catch(function(){toast('Error de red','err');});
+}
+function cargarSalas(){
+  get(API+'/estructura').then(function(r){
+    if(!r||!r.ok)return;
+    var sel=$('f-sala');
+    r.salas.forEach(function(s){
+      var o=document.createElement('option');o.value=s.sala_id;o.textContent=s.sala_id+' ('+s.filas+')';sel.appendChild(o);
+    });
+  }).catch(function(){});
+}
+function cargarUsuarios(){
+  get(API+'/usuarios').then(function(r){
+    if(!r||!r.ok){toast('Error usuarios: '+((r&&r.error)||'?'),'err');return;}
+    var sel=$('u-sel');sel.innerHTML='<option value="">— Elige usuario —</option>';
+    r.usuarios.forEach(function(u){
+      var o=document.createElement('option');o.value=u.id;
+      o.textContent=(u.nombre||('id '+u.id))+' · '+u.aportes+' aportes · '+u.puestas+' puestas';
+      sel.appendChild(o);
+    });
+  }).catch(function(){toast('Error de red','err');});
+}
+$('u-go').addEventListener('click',function(){
+  var id=$('u-sel').value;if(id==='')return;
+  get(API+'/usuario/'+id).then(function(r){
+    if(!r||!r.ok){toast('Error: '+((r&&r.error)||'?'),'err');return;}
+    var tot=r.puestas.reduce(function(a,p){return a+(p.puestas||0);},0);
+    var cards=$('u-cards');cards.hidden=false;
+    cards.innerHTML='<div class="card"><div class="v">'+esc(r.tercero.nombre||'')+'</div><div class="l">'+esc(r.tercero.telefono||('id '+r.tercero.id))+'</div></div>'
+      +'<div class="card"><div class="v">'+r.aportes.length+'</div><div class="l">aportes</div></div>'
+      +'<div class="card"><div class="v">'+tot+'</div><div class="l">puestas</div></div>'
+      +'<div class="card"><div class="v">'+r.dispositivos.length+'</div><div class="l">aparatos</div></div>';
+    var ta=document.querySelector('#tbl-aportes tbody');ta.innerHTML='';
+    r.aportes.forEach(function(c){
+      var tr=document.createElement('tr');
+      tr.innerHTML='<td>'+esc(c.nombre)+'</td><td>'+esc(c.sala_id)+'</td><td>'+badge(c)+'</td>'
+        +'<td>'+(c.en_servidor?fmtF(c.en_servidor_desde):'<span class="muted">no</span>')+'</td>'
+        +'<td class="num">'+esc(c.puestas||0)+'</td><td>'+accCell(c)+'</td>';
+      ta.appendChild(tr);
+    });
+    var tp=document.querySelector('#tbl-puestas tbody');tp.innerHTML='';
+    r.puestas.forEach(function(p){
+      var tr=document.createElement('tr');
+      tr.innerHTML='<td>'+esc(p.nombre||p.canon)+'</td><td class="num">'+esc(p.puestas)+'</td><td>'+fmtF(p.primera_vez)+'</td><td>'+fmtF(p.ultima_vez)+'</td>';
+      tp.appendChild(tr);
+    });
+    var td=document.querySelector('#tbl-aparatos tbody');td.innerHTML='';
+    r.dispositivos.forEach(function(d){
+      var tr=document.createElement('tr');
+      tr.innerHTML='<td>'+esc(d.nombre||d.dispositivo_id)+'<br><span class="muted">'+esc(d.dispositivo_id)+'</span></td><td class="num">'+esc(d.n)+'</td><td class="num">'+esc(d.disp)+'</td><td>'+fmtF(d.actualizado_en)+'</td>';
+      td.appendChild(tr);
+    });
+    var tc=document.querySelector('#tbl-cola tbody');tc.innerHTML='';
+    r.cola.forEach(function(c){
+      var tr=document.createElement('tr');
+      tr.innerHTML='<td>'+esc(c.sala_id)+'</td><td>'+esc(c.nombre)+'</td><td class="num">'+esc(c.posicion)+'</td>';
+      tc.appendChild(tr);
+    });
+  }).catch(function(){toast('Error de red','err');});
+});
+function cargarEstructura(){
+  get(API+'/estructura').then(function(r){
+    if(!r||!r.ok){toast('Error: '+((r&&r.error)||'?'),'err');return;}
+    var t=r.topes||{};
+    $('e-topes').innerHTML='<div class="card"><div class="v">'+esc(t.max_archivos_sala)+'</div><div class="l">máx archivos por sala (LRU)</div></div>'
+      +'<div class="card"><div class="v">'+esc(t.sala_quieta_horas)+'h</div><div class="l">sala quieta → se vacía</div></div>'
+      +'<div class="card"><div class="v">'+esc(t.compartidos_horas)+'h</div><div class="l">compartidos → se borran</div></div>'
+      +'<div class="card"><div class="v">'+esc(t.subida_pedida_seg)+'s</div><div class="l">pedido de subida vence</div></div>';
+    var tb=document.querySelector('#tbl-salas tbody');tb.innerHTML='';
+    r.salas.forEach(function(s){
+      var tr=document.createElement('tr');
+      tr.innerHTML='<td><b>'+esc(s.sala_id)+'</b></td><td class="num">'+s.filas+'</td><td class="num">'+s.fisicas+'</td>'
+        +'<td class="num">'+(s.huerfanas?'<b style="color:var(--warn)">'+s.huerfanas+'</b>':'0')+'</td>'
+        +'<td class="num">'+s.archivos+'</td><td class="num">'+fmtB(s.bytes)+'</td>'
+        +'<td><button class="btn danger" data-acc="purgar" data-s="'+esc(s.sala_id)+'" '+(s.huerfanas?'':'disabled')+'>Purgar huérfanas</button></td>';
+      tb.appendChild(tr);
+    });
+    var sb=r.subidas||{archivos:0,bytes:0};
+    $('e-subidas').innerHTML='<div class="card"><div class="v">'+sb.archivos+'</div><div class="l">archivos canónicos</div></div>'
+      +'<div class="card"><div class="v">'+fmtB(sb.bytes)+'</div><div class="l">en disco</div></div>';
+  }).catch(function(){toast('Error de red','err');});
+}
+cargarSalas();
+cargarBiblio(1);
+})();
+</script>
+</body>
+</html>

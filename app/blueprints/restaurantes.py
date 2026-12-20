@@ -3202,3 +3202,39 @@ def api_restaurante_visitas_publicas(slug):
     finally:
         conn.close()
 
+
+
+@bp.route('/api/restaurante/<slug>/clientes-fidelizacion')
+def api_restaurante_clientes_fidelizacion(slug):
+    """Solo propietario o administrador; no autoriza mensajes promocionales."""
+    if 'usuario_id' not in session:
+        return jsonify(ok=False, error='No autenticado'), 401
+    conn = get_db_connection()
+    try:
+        rest = conn.execute(
+            "SELECT id, admin_id, tercero_id FROM restaurantes WHERE slug = %s AND activo = TRUE",
+            (slug,)
+        ).fetchone()
+        if not rest:
+            return jsonify(ok=False, error='Restaurante no encontrado'), 404
+        uid = session.get('usuario_id')
+        if session.get('rol') != 'Administrador' and uid not in (rest['admin_id'], rest['tercero_id']):
+            return jsonify(ok=False, error='No autorizado'), 403
+        from ..fidelizacion_restaurante import resumir_clientes
+        filas = conn.execute("""
+            SELECT p.nombre_cliente, p.telefono_cliente, p.created_at::date AS dia,
+                   pr.nombre AS plato_nombre, p.cantidad
+            FROM pedidos p
+            LEFT JOIN productos pr ON pr.id = p.plato_id AND pr.negocio_id = %s
+            WHERE p.restaurante_id = %s AND p.estado = 'cobrado'
+              AND p.created_at >= CURRENT_DATE - 89
+              AND p.created_at < CURRENT_DATE + 1
+            ORDER BY p.created_at DESC, p.id DESC
+        """, (rest['tercero_id'], rest['id'])).fetchall()
+        respuesta = jsonify(ok=True, periodo_dias=90, **resumir_clientes(filas))
+        respuesta.headers['Cache-Control'] = 'no-store'
+        return respuesta
+    except Exception:
+        return jsonify(ok=False, error='No se pudo consultar el resumen de clientes'), 500
+    finally:
+        conn.close()

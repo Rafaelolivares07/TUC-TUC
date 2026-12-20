@@ -2260,7 +2260,6 @@ _ICONOS_MENU = {
     'clinico': 'bi-clipboard-pulse',
     'farmacia': 'bi-cash-coin',
     'core': 'bi-grid',
-    'rockola': 'bi-disc',
     'auth': 'bi-key',
     'nomina': 'bi-wallet2',
     'admin_agent': 'bi-hdd-network',

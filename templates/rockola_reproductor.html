@@ -2136,6 +2136,7 @@ let cancionActual = null;
 let ultimaSeleccionBuscador = null;
 let maxTiempoActual = 0;
 let ultimoIdVisto = null;
+let revisionCola = 0;
 let playPendiente = false;
 let fallosPlay = 0;
 let skipRemoteSkip = false;
@@ -2444,7 +2445,7 @@ function vigilarAtascoAudio() {
 function handlePlayerError(e) {
   try {
     const p = e.target;
-    if (!p || p !== player || transitioning) return;
+    if (!p || p !== player || transitioning || esYouTubeActual || saltandoCancion || !p.error || p.dataset.rockolaItemId !== cancionActual) return;
     console.warn('[Rockola] Error de audio en pista activa, reintentando:', cancionActual);
     reintentarOSaltar();
   } catch (e2) {}
@@ -2543,7 +2544,7 @@ function vigilarSilencioSala() {
 
 function handlePlayerEnded(e) {
   const p = e.target;
-  if (p !== player) return;
+  if (p !== player || !p.ended || esYouTubeActual || saltandoCancion || p.dataset.rockolaItemId !== cancionActual) return;
   
   // Repetir cancion 1 sola vez con máxima prioridad (cancela cualquier transicion pendiente)
   if (modoRepetirCancion && cancionActual) {
@@ -2596,6 +2597,9 @@ function handlePlayerEnded(e) {
   }
 
   const idTerminada = cancionActual;
+  if (!idTerminada) return;
+  saltandoCancion = true;
+  revisionCola++;
   reportarValidacion('fin', idTerminada);
   reproduciendo = false;
   playPendiente = false;
@@ -2608,12 +2612,16 @@ function handlePlayerEnded(e) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: idTerminada })
-  }).then(() => verificarCola()).catch(() => verificarCola());
+  }).catch(() => {}).finally(() => {
+    revisionCola++;
+    saltandoCancion = false;
+    verificarCola();
+  });
 }
 
 function handlePlayerTimeUpdate(e) {
   const p = e.target;
-  if (p !== player) return;
+  if (p !== player || esYouTubeActual || p.dataset.rockolaItemId !== cancionActual) return;
   if (cancionActual !== ultimoIdVisto) { ultimoIdVisto = cancionActual; maxTiempoActual = 0; }
   if (p.currentTime > maxTiempoActual) maxTiempoActual = p.currentTime;
   
@@ -2826,6 +2834,10 @@ function reproducirVideoYouTube(vidId, c) {
 
 function onYtPlayerStateChange(index, event) {
   if (index === activeYtIndex) {
+    if (!esYouTubeActual || saltandoCancion) return;
+    const esperado = currentCola?.find(c => c.id === cancionActual)?.youtube_url;
+    const videoActual = event.target?.getVideoData?.()?.video_id;
+    if (esperado && videoActual && extractYouTubeId(esperado) !== videoActual) return;
     if (event.data === YT.PlayerState.PLAYING) {
       reproduciendo = true;
       playPendiente = false;
@@ -2983,20 +2995,27 @@ async function onYtPlayerError(index, event) {
   if (index === activeYtIndex) {
     detenerYtProgresoTimer();
     if (ytWatchdogTimer) { clearTimeout(ytWatchdogTimer); ytWatchdogTimer = null; }
-    const cancion = currentCola && currentCola.find(s => s.id === cancionActual);
+    if (!esYouTubeActual || transitioning || saltandoCancion) return;
+    const idError = cancionActual;
+    const cancion = currentCola && currentCola.find(s => s.id === idError);
     if (cancion && cancion.youtube_url) {
       console.log('[YouTube Fallback] Error en reproductor YouTube, resolviendo audio nativo en backend para:', cancion.nombre);
       estadoEl.textContent = 'Audio con restricción de YouTube — descargando...';
-      const audioUrl = await resolverAudioEnServidor(cancion.id);
+      const audioUrl = await resolverAudioPaciente(cancion.id, 240000);
+      if (cancionActual !== idError || !esYouTubeActual || reproduciendo || saltandoCancion) return;
       if (audioUrl) {
         console.log('[YouTube Fallback] Audio resuelto con éxito:', audioUrl);
         detenerVideoYouTube();
         esYouTubeActual = false;
+        player.dataset.rockolaItemId = idError;
         player.src = audioUrl;
         player.load();
         try {
           await player.play();
+          if (cancionActual !== idError) return;
           reproduciendo = true;
+          playPendiente = false;
+          idProbadoSonando = idError; pruebaTs = Date.now();
           actualizarPlayPauseBtn(true);
           estadoEl.textContent = 'Reproduciendo (Audio) ✓';
           actualizarMediaSession(cancion.nombre);
@@ -3007,10 +3026,11 @@ async function onYtPlayerError(index, event) {
         }
       }
     }
+    if (cancionActual !== idError || reproduciendo || saltandoCancion) return;
     estadoEl.textContent = 'Video no reproducible en YouTube — saltando...';
     setTimeout(() => {
-      if (cancionActual && !transitioning) {
-        reintentarOSaltar();
+      if (cancionActual === idError && !reproduciendo && !transitioning) {
+        reintentarOSaltar({id: idError});
       }
     }, 1500);
   }
@@ -3106,6 +3126,9 @@ async function intentarReproducir(c) {
   reproduciendo = false; // de cero: nada probado sonando hasta play()/PLAYING (2026-11-21: atorada en true varaba YT->YT)
   cancionActual = c.id;
   cancionActualObjeto = c;
+  maxTiempoActual = 0;
+  ultimoIdVisto = c.id;
+  delete player.dataset.rockolaItemId;
   nombreEl.textContent = limpiarNombre(c.nombre);
   actualizarPlayPauseBtn(false);
 
@@ -3120,12 +3143,15 @@ async function intentarReproducir(c) {
       if (audioDirecto && cancionActual === c.id) {
         esYouTubeActual = false;
         detenerVideoYouTube();
+        player.dataset.rockolaItemId = c.id;
         player.src = audioDirecto;
         player.load();
         try {
           await player.play();
+          if (cancionActual !== c.id) return;
           reproduciendo = true;
           playPendiente = false;
+          idProbadoSonando = c.id; pruebaTs = Date.now();
           fallosPlay = 0;
           setVinylSpinning(true);
           actualizarPlayPauseBtn(true);
@@ -3144,7 +3170,7 @@ async function intentarReproducir(c) {
     if (!vidId) {
       console.warn('URL de YouTube no valida:', c.youtube_url);
       nombreEl.textContent = 'Link no valido — saltando...';
-      setTimeout(saltarActual, 1500);
+      setTimeout(() => { if (cancionActual === c.id && !reproduciendo) reintentarOSaltar(c); }, 1500);
       return;
     }
 
@@ -3175,6 +3201,7 @@ async function intentarReproducir(c) {
         if (audioUrl && cancionActual === c.id && !reproduciendo) {
           detenerVideoYouTube();
           esYouTubeActual = false;
+          player.dataset.rockolaItemId = c.id;
           player.src = audioUrl;
           player.load();
           try {
@@ -3211,17 +3238,20 @@ async function intentarReproducir(c) {
     console.error('Error obteniendo audio URL:', e);
     resAudio = { url: `/rockola/${SALA}/archivo/${c.id}`, esLocal: false };
   }
+  if (cancionActual !== c.id) return;
   localObjectUrl = resAudio.esLocal ? resAudio.url : null;
 
   if (!resAudio.esLocal && !c.id.startsWith('local-')) {
     guardarArchivoServidorEnBiblioteca(c);
   }
 
+  player.dataset.rockolaItemId = c.id;
   player.src = resAudio.url;
   player.load();
 
   try {
     await player.play();
+    if (cancionActual !== c.id) return;
     reproduciendo = true;
     playPendiente = false;
     fallosPlay = 0;
@@ -3232,6 +3262,7 @@ async function intentarReproducir(c) {
     estadoEl.textContent = 'Reproduciendo ✓';
     actualizarMediaSession(c.nombre);
   } catch(err) {
+    if (cancionActual !== c.id) return;
     console.warn('Play fallo (intento ' + (fallosPlay + 1) + '):', err.name || err.message);
     fallosPlay++;
     playPendiente = false;
@@ -3371,6 +3402,8 @@ async function prepararCancionEnPausa(c) {
       resAudio = { url: `/rockola/${SALA}/archivo/${c.id}`, esLocal: false };
     }
     localObjectUrl = resAudio.esLocal ? resAudio.url : null;
+    if (cancionActual !== c.id) return;
+    player.dataset.rockolaItemId = c.id;
     player.src = resAudio.url;
     player.load();
     player.pause();
@@ -3415,7 +3448,8 @@ function gestionarColaLocalOffline() {
 }
 
 async function verificarCola() {
-  if (transitioning) return;
+  if (transitioning || saltandoCancion) return;
+  const revision = revisionCola;
 
   if (SALA === 'local' || !navigator.onLine) {
     gestionarColaLocalOffline();
@@ -3426,6 +3460,7 @@ async function verificarCola() {
     const res  = await fetch(`/rockola/${SALA}/cola?device_id=${encodeURIComponent(getDeviceId())}`);
     if (!res.ok) throw new Error('Servidor no disponible');
     const data = await res.json();
+    if (revision !== revisionCola || saltandoCancion || transitioning) return;
     actualizarEstadoModoLocal(false);
     const cola = data.cola || [];
     currentCola = cola;
@@ -3695,6 +3730,7 @@ function subirYoutube(modo = 'final', urlOverride = null, duracion = '') {
   const ytInput = document.getElementById('yt-url');
   const url = (urlOverride || (ytInput ? ytInput.value : '')).trim();
   if (!url) return;
+  const seleccion = ultimaSeleccionBuscador?.tipo === 'youtube' && ultimaSeleccionBuscador.id === url ? ultimaSeleccionBuscador : null;
   // Para modos 'siguiente' y 'final', marcar para no confundir con salto remoto
   if (modo !== 'ya') {
     skipRemoteSkip = true;
@@ -3724,6 +3760,7 @@ function subirYoutube(modo = 'final', urlOverride = null, duracion = '') {
       if (progFillEl) progFillEl.style.width = '0%'; 
     }, 250);
     if (res.ok) {
+      if (seleccion && res.agregadas?.[0]?.id) seleccion.queueId = res.agregadas[0].id;
       if (ytInput) ytInput.value = '';
       const preview = document.getElementById('yt-preview');
       if (preview) preview.className = 'yt-preview';
@@ -5199,6 +5236,7 @@ async function eliminarListaActual() {
 }
 
 async function ponerLocal(id, modo = 'final') {
+  const seleccion = ultimaSeleccionBuscador?.tipo === 'local' && ultimaSeleccionBuscador.id === id ? ultimaSeleccionBuscador : null;
   console.log('[Rockola v3.3.0] ponerLocal called:', id, modo);
   // Para modos 'siguiente' y 'final', marcar para no confundir con salto remoto
   if (modo !== 'ya') skipRemoteSkip = true;
@@ -5210,6 +5248,7 @@ async function ponerLocal(id, modo = 'final') {
   }
   console.log('[Rockola] cancion encontrada:', cancion.nombre, 'enviando POST...');
   const localIdCola = idLocalCola(cancion.id);
+  if (seleccion) seleccion.queueId = localIdCola;
   // UI: reordenar la cola antes de enviar la petición cuando el modo es 'siguiente'
   if (modo === 'siguiente') {
     const nuevo = {
@@ -5328,6 +5367,7 @@ function ejecutarPoner(modo) {
 }
 
 async function ponerServer(archivoId, modo = 'final') {
+  const seleccion = ultimaSeleccionBuscador?.tipo === 'server' && ultimaSeleccionBuscador.id === archivoId ? ultimaSeleccionBuscador : null;
   try {
     const res = await fetch(`/rockola/${SALA}/biblioteca/${encodeURIComponent(archivoId)}/poner`, {
       method: 'POST',
@@ -5336,6 +5376,7 @@ async function ponerServer(archivoId, modo = 'final') {
     });
     const data = await res.json();
     if (data.ok) {
+      if (seleccion && data.agregadas?.[0]?.id) seleccion.queueId = data.agregadas[0].id;
       mostrarMensaje('Canción agregada desde el servidor ✓', 'ok');
       verificarCola();
     } else {
@@ -5434,10 +5475,24 @@ function seleccionarResultadoGlobal(tipo, idOUrl, nombre, duracion) {
 function reportarValidacion(evento, sonandoId) {
   try {
     if (!ultimaSeleccionBuscador || typeof SALA === 'undefined') return;
-    const dur = (typeof player !== 'undefined' && player && player.duration) ? player.duration : 0;
-    const cur = (typeof player !== 'undefined' && player && player.currentTime) ? player.currentTime : 0;
-    const son = Math.max(maxTiempoActual || 0, cur || 0);
     const sel = ultimaSeleccionBuscador;
+    // Solo reportar la entrada exacta en la cola, no la pista anterior.
+    if (!sonandoId || sel.queueId !== sonandoId || cancionActual !== sonandoId) return;
+    let dur = 0, son = 0;
+    if (esYouTubeActual) {
+      const yt = getYtPlayerActivo();
+      const actual = currentCola?.find(c => c.id === sonandoId);
+      const videoId = actual?.youtube_url && extractYouTubeId(actual.youtube_url);
+      if (videoId && yt?.getVideoData?.()?.video_id === videoId) {
+        dur = Number(yt.getDuration()) || 0;
+        son = Number(yt.getCurrentTime()) || 0;
+      }
+    } else if (player?.dataset.rockolaItemId === sonandoId) {
+      dur = Number(player.duration) || 0;
+      son = Math.max(ultimoIdVisto === sonandoId ? maxTiempoActual || 0 : 0, Number(player.currentTime) || 0);
+    }
+    dur = Number.isFinite(dur) ? Math.max(0, dur) : 0;
+    son = Number.isFinite(son) ? Math.max(0, Math.min(son, dur || son)) : 0;
     fetch(`/rockola/${SALA}/validar`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -7358,17 +7413,18 @@ let pruebaTs = 0;
 async function reintentarOSaltar(c = null) {
   try {
     const id = (c && c.id) || cancionActual;
+    if (!id || id !== cancionActual || saltandoCancion) return;
     if (id !== ultimoReintentoId) { ultimoReintentoId = id; reintentosSola = 0; }
     if (id && id === idProbadoSonando && Date.now() - pruebaTs > 30000) {
       console.warn('[Rockola] Ya sono, avanzando sin reintentar:', id);
       reintentosSola = 0;
-      await saltarActual();
+      await saltarActual(id);
       return;
     }
     const hayMas = currentCola && currentCola.length > 1;
     if (hayMas || reintentosSola >= 5) {
       reintentosSola = 0;
-      await saltarActual();
+      await saltarActual(id);
       return;
     }
     reintentosSola++;
@@ -7383,52 +7439,33 @@ async function reintentarOSaltar(c = null) {
 }
 let saltandoCancion = false;
 
-async function saltarActual() {
-  if (saltandoCancion) {
-    console.log('[Rockola] saltarActual ignorado: ya hay un salto en proceso');
-    return;
-  }
+async function saltarActual(idTerminada = cancionActual) {
+  if (saltandoCancion || !idTerminada || idTerminada !== cancionActual) return;
   saltandoCancion = true;
-
-  // Si estaba programada para repetir canción, el usuario pidió saltar: desactivar repetición
-  if (modoRepetirCancion) {
-    desactivarRepetirCancionUnaVez();
-  }
-
-  cancelarCrossfadeActivo();
-  if (esYouTubeActual) {
-    detenerVideoYouTube();
-    esYouTubeActual = false;
-  }
-
-  const idTerminada = cancionActual;
-  reportarValidacion('skip', idTerminada);
-  const siguiente = (currentCola && currentCola.length > 1) ? currentCola[1] : null;
-
-  // Detener audio anterior de inmediato
-  player.pause();
-  player.removeAttribute('src');
-  fallosPlay = 0;
-
-  // Enviar /saltar al backend en segundo plano sin congelar la interfaz ni vacilar
-  const reqSaltar = fetch(`/rockola/${SALA}/saltar`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: idTerminada, admin_key: ADMIN_KEY, modo: 'reproductor' })
-  });
-
-  if (siguiente) {
-    // Avance optimista inmediato: arranca la música al instante sin 2 segundos de silencio
-    cancionActual = siguiente.id;
-    nombreEl.textContent = limpiarNombre(siguiente.nombre);
-    actualizarPlayPauseBtn(false);
-    estadoEl.textContent = 'Cargando siguiente...';
-    try {
-      await intentarReproducir(siguiente);
-    } catch(e) {
-      console.warn('Error al reproducir siguiente optimista:', e);
+  revisionCola++;
+  try {
+    if (SALA !== 'local' && navigator.onLine) {
+      const res = await fetch(`/rockola/${SALA}/saltar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: idTerminada, admin_key: ADMIN_KEY, modo: 'reproductor' })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok || data.avanzado === false || cancionActual !== idTerminada) return;
+    } else {
+      currentCola = (currentCola || []).filter(s => s.id !== idTerminada);
     }
-  } else {
+    reportarValidacion('skip', idTerminada);
+    if (modoRepetirCancion) desactivarRepetirCancionUnaVez();
+    cancelarCrossfadeActivo();
+    if (esYouTubeActual) {
+      esYouTubeActual = false;
+      detenerVideoYouTube();
+    }
+    delete player.dataset.rockolaItemId;
+    player.pause();
+    player.removeAttribute('src');
+    fallosPlay = 0;
     reproduciendo = false;
     playPendiente = false;
     cancionActual = null;
@@ -7436,16 +7473,14 @@ async function saltarActual() {
     setVinylSpinning(false);
     if (vizAnimFrame) cancelAnimationFrame(vizAnimFrame);
     dibujarIdle('visualizer-canvas');
-    nombreEl.textContent = 'Esperando canciones...';
-    estadoEl.textContent = 'Cola finalizada';
+    estadoEl.textContent = 'Consultando siguiente...';
+  } catch (e) {
+    console.warn('[Rockola] No se confirmó el salto:', e);
+  } finally {
+    revisionCola++;
+    saltandoCancion = false;
+    verificarCola();
   }
-
-  try {
-    await reqSaltar;
-  } catch(e) {}
-
-  saltandoCancion = false;
-  verificarCola();
 }
 
 let retrocediendoCancion = false;
@@ -7543,7 +7578,7 @@ async function precargarFundidoStandby(nextSong, timeLeft) {
   } catch (e) {}
 }
 async function iniciarCrossfade(secs, targetSong = null) {
-  if (transitioning) return;
+  if (transitioning || saltandoCancion) return;
   const nextSong = targetSong || (currentCola && currentCola[1]);
   if (!nextSong) return;
   
@@ -7594,25 +7629,16 @@ async function iniciarCrossfade(secs, targetSong = null) {
     // Esperar a que el video en standby esté efectivamente reproduciéndose (PLAYING)
     // Mientras espera, la pista actual SIGUE SONANDO a volumen normal
     const entranteOk = await esperarYtPlaying(entranteYt, 4500);
+    if (!transitioning || saltandoCancion || cancionActual !== oldActiveSongId) return;
     if (!entranteOk) {
-      console.warn('[Fundido] Standby YT no arranco, abortando cruce a audio nativo...');
+      console.warn('[Fundido] Standby YT no arranco, conservando la pista saliente...');
       ytIframeMuerto = true;
       try { if (entranteYt && typeof entranteYt.setVolume === 'function') entranteYt.setVolume(0); } catch (e3) {}
       try { if (entranteYt && typeof entranteYt.stopVideo === 'function') entranteYt.stopVideo(); } catch (e4) {}
-      cancionActual = nextSong.id;
-      cancionActualObjeto = nextSong;
-      await intentarReproducir(nextSong);
-      fetch(`/rockola/${SALA}/siguiente`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: oldActiveSongId })
-      }).then(() => {
-        transitioning = false;
-        verificarCola();
-      }).catch(() => {
-        transitioning = false;
-        verificarCola();
-      });
+      // La descarga puede tardar: no consumir el saliente ni cambiar el ID
+      // hasta que el audio entrante exista y pueda reproducirse.
+      transitioning = false;
+      if (salienteAudio?.ended) reproduciendo = false;
       return;
     }
 
@@ -7637,6 +7663,8 @@ async function iniciarCrossfade(secs, targetSong = null) {
       } else {
         resAudio = await obtenerUrlDeAudio(nextSong);
       }
+      if (!transitioning || cancionActual !== oldActiveSongId) return;
+      standbyPlayer.dataset.rockolaItemId = nextSong.id;
       standbyPlayer.src = resAudio.url;
       standbyPlayer.load();
       standbyPlayer.volume = 0;
@@ -7710,6 +7738,9 @@ async function iniciarCrossfade(secs, targetSong = null) {
       }
       
       cancionActual = nextSong.id;
+      cancionActualObjeto = nextSong;
+      maxTiempoActual = 0;
+      ultimoIdVisto = nextSong.id;
       reproduciendo = true;
       playPendiente = false;
       idProbadoSonando = cancionActual; pruebaTs = Date.now();

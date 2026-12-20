@@ -455,10 +455,12 @@ Sortable.create(colaEl, {
 });
 
 async function saltarActual() {
+  const id = colaActual[0]?.id;
+  if (!id) return;
   await fetch(`/rockola/${SALA}/saltar`, {
     method:'POST',
     headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ modo:'control', admin_key:adminKey })
+    body: JSON.stringify({ id, modo:'control', admin_key:adminKey })
   });
   actualizar();
 }

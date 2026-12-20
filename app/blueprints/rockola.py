@@ -3966,24 +3966,35 @@ def sync_control(sala_id):
     return jsonify(ok=True)
 
 
+def _avanzar_cola_si_actual(conn, sala_id, cancion_id):
+    """Un evento repetido o atrasado nunca consume otra cancion."""
+    if not cancion_id:
+        return False
+    items = _get_cola(conn, sala_id)
+    if not items or items[0]['id'] != cancion_id:
+        return False
+    fila = conn.execute(
+        "UPDATE rockola_cola SET reproducida = TRUE, reproducida_en = NOW() "
+        "WHERE id = %s AND sala_id = %s AND reproducida = FALSE RETURNING id",
+        (cancion_id, sala_id),
+    ).fetchone()
+    if not fila:
+        return False
+    _reset_sync(conn, sala_id)
+    conn.commit()
+    return True
+
+
 @bp.route('/<sala_id>/siguiente', methods=['POST'])
 def siguiente(sala_id):
     data = request.get_json(silent=True) or {}
-    cancion_id = data.get('id')
     conn = _connect()
     try:
         with _lock:
-            items = _get_cola(conn, sala_id)
-            if items and (not cancion_id or items[0]['id'] == cancion_id):
-                conn.execute(
-                    "UPDATE rockola_cola SET reproducida = TRUE, reproducida_en = NOW() WHERE id = %s AND sala_id = %s",
-                    (items[0]['id'], sala_id),
-                )
-                _reset_sync(conn, sala_id)
-                conn.commit()
+            avanzado = _avanzar_cola_si_actual(conn, sala_id, data.get('id'))
     finally:
         conn.close()
-    return jsonify(ok=True)
+    return jsonify(ok=True, avanzado=avanzado)
 
 
 @bp.route('/<sala_id>/saltar', methods=['POST'])
@@ -3994,17 +4005,10 @@ def saltar(sala_id):
         with _lock:
             if not _es_admin_sala(conn, sala_id, data):
                 return jsonify(ok=False, error='No autorizado'), 403
-            items = _get_cola(conn, sala_id)
-            if items:
-                conn.execute(
-                    "UPDATE rockola_cola SET reproducida = TRUE, reproducida_en = NOW() WHERE id = %s AND sala_id = %s",
-                    (items[0]['id'], sala_id),
-                )
-                _reset_sync(conn, sala_id)
-                conn.commit()
+            avanzado = _avanzar_cola_si_actual(conn, sala_id, data.get('id'))
     finally:
         conn.close()
-    return jsonify(ok=True)
+    return jsonify(ok=True, avanzado=avanzado)
 
 
 @bp.route('/<sala_id>/validar', methods=['POST'])

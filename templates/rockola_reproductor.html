@@ -1599,13 +1599,7 @@ input:checked + .slider:before {
         <ul class="library-list" id="lista-playlists">
           <li class="library-empty">Cargando listas...</li>
         </ul>
-        <div style="display:flex; align-items:center; gap:8px; margin:14px 0 10px;">
-          <span class="accordion-title" style="font-size:14px;">🌐 Listas compartidas</span>
-          <button class="playlist-mini" onclick="cargarListasCompartidas()" title="Actualizar">↻</button>
-        </div>
-        <ul class="library-list" id="lista-compartidas">
-          <li class="library-empty">Cargando compartidas...</li>
-        </ul>
+
       </div>
     </div>
     <div id="lista-panel-canciones" class="accordion-card" style="display:none; margin-top:12px;"></div>
@@ -4779,11 +4773,13 @@ function renderListasLocales() {
   }
   const filasLocales = playlistsLocales.map(p => {
     const cant = (p.canciones || []).length;
+    const srvLoc = (listasMiasSrv || []).find(m => m.lista_id === p.id);
+    const estLoc = !srvLoc ? '' : (srvLoc.publica ? ' · 🌐 Pública' : ' · Privada');
     return `
       <li class="library-item" data-lista-id="${p.id}">
         <div class="library-name" title="${escapeHtml(p.nombre)}" style="cursor:pointer;" onclick="seleccionarLista('${p.id}')">
           <span style="color:var(--ac1);"><svg class="folder-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span> ${escapeHtml(p.nombre)}
-          <div class="local-meta">${cant} cancion(es) · Toca para ver</div>
+          <div class="local-meta">${cant} cancion(es)${estLoc} · Toca para ver</div>
         </div>
         <div class="playlist-actions">
           <button class="library-btn" onclick="ponerListaAhora('${p.id}')" title="Sonar ahora, después o al final">▶ Ahora</button>
@@ -4799,7 +4795,7 @@ function renderListasLocales() {
       <li class="library-item" data-lista-id="${m.lista_id}">
         <div class="library-name" title="${escapeHtml(m.nombre)}" style="cursor:pointer;" onclick="seleccionarListaSrv('${m.lista_id}')">
           <span style="color:var(--ac1);">☁</span> ${escapeHtml(m.nombre)}
-          <div class="local-meta">${(m.canciones || []).length} en servidor · Solo en el servidor</div>
+          <div class="local-meta">${(m.canciones || []).length} en servidor · ${m.publica ? '🌐 Pública' : 'Privada'}</div>
         </div>
         <div class="playlist-actions">
           <button class="playlist-mini" onclick="seleccionarListaSrv('${m.lista_id}')" title="Ver canciones aquí debajo">Ver</button>
@@ -4807,7 +4803,21 @@ function renderListasLocales() {
       </li>
     `).join('');
   } catch(e) { filasSrv = ''; }
-  listaPlaylists.innerHTML = filasLocales + filasSrv;
+  let filasOtras = '';
+  try {
+    filasOtras = (listasCompartidasSrv || []).map(l => `
+      <li class="library-item" data-lista-id="${l.lista_id}">
+        <div class="library-name" title="${escapeHtml(l.nombre)}" style="cursor:pointer;" onclick="seleccionarListaOtra('${l.lista_id}')">
+          <span style="color:var(--ac1);">🌐</span> ${escapeHtml(l.nombre)}
+          <div class="local-meta">${(l.canciones || []).length} cancion(es) · de ${escapeHtml(l.dueno || '')}</div>
+        </div>
+        <div class="playlist-actions">
+          <button class="playlist-mini" onclick="seleccionarListaOtra('${l.lista_id}')" title="Ver canciones aquí debajo">Ver</button>
+        </div>
+      </li>
+    `).join('');
+  } catch(e) { filasOtras = ''; }
+  listaPlaylists.innerHTML = filasLocales + filasSrv + filasOtras;
   try { marcarFilaSeleccionada(); } catch(e) {}
 }
 
@@ -4901,7 +4911,6 @@ async function cargarListasCompartidas() {
     listasCompartidasSrv = (d.listas || []).filter(l => l.acceso !== 'mia');
     listasMiasSrv = (d.listas || []).filter(l => l.acceso === 'mia');
     renderListasLocales();
-    pintarListasCompartidas();
   } catch(e) { console.warn('listas compartidas', e); }
 }
 
@@ -4931,24 +4940,6 @@ async function compartirLista(listaId) {
   } catch(e) { mostrarMensaje('Error de red', 'error'); }
 }
 
-function pintarListasCompartidas() {
-  const ul = document.getElementById('lista-compartidas');
-  if (!ul) return;
-  if (!listasCompartidasSrv.length) {
-    ul.innerHTML = '<li class="library-empty">Nadie ha compartido listas todavia.</li>';
-    return;
-  }
-  ul.innerHTML = listasCompartidasSrv.map(l => `
-    <li class="library-item">
-      <div class="library-name" title="${escapeHtml(l.nombre)}">
-        🌐 ${escapeHtml(l.nombre)}
-        <div class="local-meta">${(l.canciones || []).length} cancion(es) · ${(l.aparatos || 1) > 1 ? 'en ' + l.aparatos + ' aparatos' : 'de ' + escapeHtml(l.dueno || '')}</div>
-      </div>
-      <div class="playlist-actions">
-        <button class="playlist-mini" onclick="ponerListaCompartida('${l.lista_id}')" title="Poner en cola">+ Cola</button>
-      </div>
-    </li>`).join('');
-}
 
 async function ponerListaCompartida(listaId) {
   const l = listasCompartidasSrv.find(x => x.lista_id === listaId);
@@ -5120,14 +5111,14 @@ let panelCancionesLoc = [];
 let panelCancionesSrv = [];
 function seleccionarLista(id) {
   if (listaSel && !listaSel.srv && listaSel.id === id) listaSel = null;
-  else listaSel = { id: id, srv: false };
+  else listaSel = { id: id, srv: false, kind: 'local' };
   pintarPanelCanciones();
   marcarFilaSeleccionada();
   desplazarAPanel();
 }
 function seleccionarListaSrv(id) {
   if (listaSel && listaSel.srv && listaSel.id === id) listaSel = null;
-  else listaSel = { id: id, srv: true };
+  else listaSel = { id: id, srv: true, kind: 'srv' };
   pintarPanelCanciones();
   marcarFilaSeleccionada();
   desplazarAPanel();
@@ -5162,10 +5153,39 @@ function tocarCancionPanelSrv(i) {
   if (loc) { abrirModalPoner(loc.id, limpiarNombre(loc.nombre), 'local'); return; }
   mostrarMensaje('No esta en este aparato (agrega tu carpeta)', 'error');
 }
+let panelCancionesOther = [];
+function seleccionarListaOtra(id) {
+  if (listaSel && listaSel.kind === 'other' && listaSel.id === id) listaSel = null;
+  else listaSel = { id: id, srv: true, kind: 'other' };
+  pintarPanelCanciones();
+  marcarFilaSeleccionada();
+  desplazarAPanel();
+}
+function tocarCancionPanelOtra(i) {
+  const s = panelCancionesOther[i];
+  if (!s) return;
+  if (s.url) { abrirModalPoner(s.url, s.titulo, 'youtube'); return; }
+  mostrarMensaje('Solo en su aparato', 'error');
+}
+function pintarPanelOtra() {
+  const panel = document.getElementById('lista-panel-canciones');
+  const l = listasCompartidasSrv.find(x => x.lista_id === listaSel.id);
+  if (!panel || !l) { if (panel) { panel.style.display = 'none'; panel.innerHTML = ''; } listaSel = null; return; }
+  const songs = l.canciones || [];
+  panelCancionesOther = songs.map(s => ({ url: s.youtube_url || '', titulo: s.titulo || '' }));
+  const filas = songs.length ? songs.map((s, i) => {
+    if (!s.youtube_url) return `<li class="playlist-row"><div class="playlist-song" style="color:var(--muted);">${escapeHtml(s.titulo || '')}<div class="local-meta">Solo en su aparato</div></div></li>`;
+    return `<li class="playlist-row"><div class="playlist-song" style="cursor:pointer;" onclick="tocarCancionPanelOtra(${i})">${escapeHtml(s.titulo || '')}</div><button class="btn-play-action" onclick="event.stopPropagation(); tocarCancionPanelOtra(${i})" title="Reproducir"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button></li>`;
+  }).join('') : '<li class="playlist-empty">Sin canciones.</li>';
+  panel.innerHTML = `<div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;"><span style="font-size:14px;">🌐</span><span class="accordion-title" style="flex:1;">${escapeHtml(l.nombre)} (${songs.length}) · de ${escapeHtml(l.dueno || '')}</span><button class="playlist-mini" onclick="ponerListaCompartida('${l.lista_id}')" title="Poner las disponibles en cola">+ Cola</button><button class="playlist-mini" onclick="seleccionarListaOtra('${l.lista_id}')" title="Cerrar">✕</button></div><ul class="playlist-list scrollable" style="max-height:300px;">${filas}</ul>`;
+  panel.style.display = 'block';
+}
+
 function pintarPanelCanciones() {
   const panel = document.getElementById('lista-panel-canciones');
   if (!panel) return;
   if (!listaSel) { panel.style.display = 'none'; panel.innerHTML = ''; return; }
+  if (listaSel.kind === 'other') { pintarPanelOtra(); return; }
   if (!listaSel.srv) {
     const lista = playlistsLocales.find(p => p.id === listaSel.id);
     if (!lista) { listaSel = null; panel.style.display = 'none'; panel.innerHTML = ''; return; }

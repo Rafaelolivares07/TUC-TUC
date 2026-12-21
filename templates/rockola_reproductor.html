@@ -413,6 +413,7 @@ audio { width: 100%; filter: invert(1) hue-rotate(180deg); opacity: .75; }
 .library-list { list-style:none; max-height:190px; overflow:auto; }
 .library-item { display:flex; align-items:center; gap:10px; padding:10px 0; border-top:1px solid rgba(0,212,255,.08); }
 .library-item:first-child { border-top:none; }
+.library-item.lista-seleccionada { border:1px solid var(--ac1); border-radius:12px; background:rgba(0,212,255,.07); padding-left:10px; padding-right:10px; }
 .library-name { flex:1; min-width:0; font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .library-origin { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.7px; }
 .library-btn { border:1px solid var(--border); background:var(--ac1-bg); color:var(--ac1); border-radius:9px; padding:7px 10px; font-weight:900; cursor:pointer; }
@@ -1607,6 +1608,7 @@ input:checked + .slider:before {
         </ul>
       </div>
     </div>
+    <div id="lista-panel-canciones" class="accordion-card" style="display:none; margin-top:12px;"></div>
 
     <!-- SECCIÓN 6: BIBLIOTECA DE ESTE DISPOSITIVO EN ACORDEÓN -->
     <div class="accordion-card" id="acc-card-local">
@@ -4778,8 +4780,8 @@ function renderListasLocales() {
   const filasLocales = playlistsLocales.map(p => {
     const cant = (p.canciones || []).length;
     return `
-      <li class="library-item">
-        <div class="library-name" title="${escapeHtml(p.nombre)}" style="cursor:pointer;" onclick="abrirEditorLista('${p.id}')">
+      <li class="library-item" data-lista-id="${p.id}">
+        <div class="library-name" title="${escapeHtml(p.nombre)}" style="cursor:pointer;" onclick="seleccionarLista('${p.id}')">
           <span style="color:var(--ac1);"><svg class="folder-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span> ${escapeHtml(p.nombre)}
           <div class="local-meta">${cant} cancion(es) · Toca para ver</div>
         </div>
@@ -4794,18 +4796,19 @@ function renderListasLocales() {
     const mias = listasMiasSrv || [];
     const locales = new Set(playlistsLocales.map(p => (p.nombre || '').toLowerCase()));
     filasSrv = mias.filter(m => !locales.has((m.nombre || '').toLowerCase())).map(m => `
-      <li class="library-item">
-        <div class="library-name" title="${escapeHtml(m.nombre)}" style="cursor:pointer;" onclick="verListaServidor('${m.lista_id}')">
+      <li class="library-item" data-lista-id="${m.lista_id}">
+        <div class="library-name" title="${escapeHtml(m.nombre)}" style="cursor:pointer;" onclick="seleccionarListaSrv('${m.lista_id}')">
           <span style="color:var(--ac1);">☁</span> ${escapeHtml(m.nombre)}
           <div class="local-meta">${(m.canciones || []).length} en servidor · Solo en el servidor</div>
         </div>
         <div class="playlist-actions">
-          <button class="playlist-mini" onclick="verListaServidor('${m.lista_id}')" title="Ver canciones guardadas">Ver</button>
+          <button class="playlist-mini" onclick="seleccionarListaSrv('${m.lista_id}')" title="Ver canciones aquí debajo">Ver</button>
         </div>
       </li>
     `).join('');
   } catch(e) { filasSrv = ''; }
   listaPlaylists.innerHTML = filasLocales + filasSrv;
+  try { marcarFilaSeleccionada(); } catch(e) {}
 }
 
 function marcarSesionEscucha() {
@@ -5109,6 +5112,84 @@ function abrirEditorLista(id) {
   renderAgregarALista();
   renderEditorLista();
   pintarAccionesSrvEditor();
+  try { playlistScreen.scrollTop = 0; } catch(e) {}
+}
+
+let listaSel = null;
+let panelCancionesLoc = [];
+let panelCancionesSrv = [];
+function seleccionarLista(id) {
+  if (listaSel && !listaSel.srv && listaSel.id === id) listaSel = null;
+  else listaSel = { id: id, srv: false };
+  pintarPanelCanciones();
+  marcarFilaSeleccionada();
+  desplazarAPanel();
+}
+function seleccionarListaSrv(id) {
+  if (listaSel && listaSel.srv && listaSel.id === id) listaSel = null;
+  else listaSel = { id: id, srv: true };
+  pintarPanelCanciones();
+  marcarFilaSeleccionada();
+  desplazarAPanel();
+}
+function desplazarAPanel() {
+  try {
+    const panel = document.getElementById('lista-panel-canciones');
+    if (panel && listaSel) panel.scrollIntoView({ block: 'nearest' });
+  } catch(e) {}
+}
+function marcarFilaSeleccionada() {
+  try {
+    document.querySelectorAll('#lista-playlists .library-item').forEach(li => {
+      li.classList.toggle('lista-seleccionada', !!listaSel && li.dataset && li.dataset.listaId === listaSel.id);
+    });
+  } catch(e) {}
+}
+function mapaHuellas() {
+  const m = {};
+  try { (cancionesLocales || []).forEach(c => { m[huellaCancionLocal(c)] = c; }); } catch(e) {}
+  return m;
+}
+function tocarCancionPanel(i) {
+  const sid = panelCancionesLoc[i];
+  const c = cancionesLocales.find(x => x.id === sid);
+  if (!c) return;
+  abrirModalPoner(c.id, limpiarNombre(c.nombre), 'local');
+}
+function tocarCancionPanelSrv(i) {
+  const cid = panelCancionesSrv[i];
+  const loc = mapaHuellas()[cid];
+  if (loc) { abrirModalPoner(loc.id, limpiarNombre(loc.nombre), 'local'); return; }
+  mostrarMensaje('No esta en este aparato (agrega tu carpeta)', 'error');
+}
+function pintarPanelCanciones() {
+  const panel = document.getElementById('lista-panel-canciones');
+  if (!panel) return;
+  if (!listaSel) { panel.style.display = 'none'; panel.innerHTML = ''; return; }
+  if (!listaSel.srv) {
+    const lista = playlistsLocales.find(p => p.id === listaSel.id);
+    if (!lista) { listaSel = null; panel.style.display = 'none'; panel.innerHTML = ''; return; }
+    const ids = lista.canciones || [];
+    panelCancionesLoc = ids.slice();
+    const filas = ids.length ? ids.map((sid, i) => {
+      const c = cancionesLocales.find(x => x.id === sid);
+      if (!c) return `<li class="playlist-row"><div class="playlist-song" style="color:var(--muted);">No disponible en este dispositivo<div class="local-meta">Agrega tu carpeta para oírla</div></div></li>`;
+      return `<li class="playlist-row"><div class="playlist-song" style="cursor:pointer;" onclick="tocarCancionPanel(${i})">${escapeHtml(limpiarNombre(c.nombre))}</div></li>`;
+    }).join('') : '<li class="playlist-empty">Esta lista esta vacia.</li>';
+    panel.innerHTML = `<div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;"><span style="font-size:14px;">🎵</span><span class="accordion-title" style="flex:1;">${escapeHtml(lista.nombre)} (${ids.length})</span><button class="playlist-mini" onclick="abrirEditorLista('${lista.id}')" title="Renombrar, agregar o compartir">✎ Editar</button><button class="playlist-mini" onclick="seleccionarLista('${lista.id}')" title="Cerrar">✕</button></div><ul class="playlist-list scrollable" style="max-height:300px;">${filas}</ul>`;
+  } else {
+    const l = listasMiasSrv.concat(listasCompartidasSrv).find(x => x.lista_id === listaSel.id);
+    if (!l) { listaSel = null; panel.style.display = 'none'; panel.innerHTML = ''; return; }
+    const songs = l.canciones || [];
+    const hues = mapaHuellas();
+    panelCancionesSrv = songs.map(s => s.cancion_id);
+    const filas = songs.length ? songs.map((s, i) => {
+      if (!hues[s.cancion_id]) return `<li class="playlist-row"><div class="playlist-song" style="color:var(--muted);">${escapeHtml(s.titulo || '')}<div class="local-meta">Solo en el servidor</div></div></li>`;
+      return `<li class="playlist-row"><div class="playlist-song" style="cursor:pointer;" onclick="tocarCancionPanelSrv(${i})">${escapeHtml(s.titulo || '')}</div></li>`;
+    }).join('') : '<li class="playlist-empty">Sin canciones.</li>';
+    panel.innerHTML = `<div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;"><span style="font-size:14px;">☁</span><span class="accordion-title" style="flex:1;">${escapeHtml(l.nombre)} (${songs.length})</span><button class="playlist-mini" onclick="abrirEditorListaSrv('${l.lista_id}')" title="Editar: quitar o agregar con buscador">✎ Editar</button><button class="playlist-mini" onclick="seleccionarListaSrv('${l.lista_id}')" title="Cerrar">✕</button></div><ul class="playlist-list scrollable" style="max-height:300px;">${filas}</ul>`;
+  }
+  panel.style.display = 'block';
 }
 
 function pintarAccionesSrvEditor() {
@@ -5129,9 +5210,6 @@ function pintarAccionesSrvEditor() {
     </div>`;
 }
 
-function verListaServidor(listaId) {
-  abrirEditorListaSrv(listaId);
-}
 
 function cerrarEditorLista() {
   playlistScreen.classList.remove('visible');

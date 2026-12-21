@@ -5174,7 +5174,7 @@ function pintarPanelCanciones() {
     const filas = ids.length ? ids.map((sid, i) => {
       const c = cancionesLocales.find(x => x.id === sid);
       if (!c) return `<li class="playlist-row"><div class="playlist-song" style="color:var(--muted);">No disponible en este dispositivo<div class="local-meta">Agrega tu carpeta para oírla</div></div></li>`;
-      return `<li class="playlist-row"><div class="playlist-song" style="cursor:pointer;" onclick="tocarCancionPanel(${i})">${escapeHtml(limpiarNombre(c.nombre))}</div></li>`;
+      return `<li class="playlist-row"><div class="playlist-song" style="cursor:pointer;" onclick="tocarCancionPanel(${i})">${escapeHtml(limpiarNombre(c.nombre))}</div><button class="btn-play-action" onclick="event.stopPropagation(); tocarCancionPanel(${i})" title="Reproducir"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button></li>`;
     }).join('') : '<li class="playlist-empty">Esta lista esta vacia.</li>';
     panel.innerHTML = `<div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;"><span style="font-size:14px;">🎵</span><span class="accordion-title" style="flex:1;">${escapeHtml(lista.nombre)} (${ids.length})</span><button class="playlist-mini" onclick="abrirEditorLista('${lista.id}')" title="Renombrar, agregar o compartir">✎ Editar</button><button class="playlist-mini" onclick="seleccionarLista('${lista.id}')" title="Cerrar">✕</button></div><ul class="playlist-list scrollable" style="max-height:300px;">${filas}</ul>`;
   } else {
@@ -5185,7 +5185,7 @@ function pintarPanelCanciones() {
     panelCancionesSrv = songs.map(s => s.cancion_id);
     const filas = songs.length ? songs.map((s, i) => {
       if (!hues[s.cancion_id]) return `<li class="playlist-row"><div class="playlist-song" style="color:var(--muted);">${escapeHtml(s.titulo || '')}<div class="local-meta">Solo en el servidor</div></div></li>`;
-      return `<li class="playlist-row"><div class="playlist-song" style="cursor:pointer;" onclick="tocarCancionPanelSrv(${i})">${escapeHtml(s.titulo || '')}</div></li>`;
+      return `<li class="playlist-row"><div class="playlist-song" style="cursor:pointer;" onclick="tocarCancionPanelSrv(${i})">${escapeHtml(s.titulo || '')}</div><button class="btn-play-action" onclick="event.stopPropagation(); tocarCancionPanelSrv(${i})" title="Reproducir"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button></li>`;
     }).join('') : '<li class="playlist-empty">Sin canciones.</li>';
     panel.innerHTML = `<div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;"><span style="font-size:14px;">☁</span><span class="accordion-title" style="flex:1;">${escapeHtml(l.nombre)} (${songs.length})</span><button class="playlist-mini" onclick="abrirEditorListaSrv('${l.lista_id}')" title="Editar: quitar o agregar con buscador">✎ Editar</button><button class="playlist-mini" onclick="seleccionarListaSrv('${l.lista_id}')" title="Cerrar">✕</button></div><ul class="playlist-list scrollable" style="max-height:300px;">${filas}</ul>`;
   }

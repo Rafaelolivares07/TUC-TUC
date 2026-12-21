@@ -30,7 +30,7 @@ body { font-family:'Space Grotesk',sans-serif; background:var(--bg); color:var(-
 .device-label { color:var(--muted2); font-size:10px; font-weight:800; letter-spacing:1.2px; text-transform:uppercase; }
 .device-name { color:var(--muted); font-size:12px; font-weight:800; max-width:150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tabs { display:grid; grid-template-columns:1fr 1fr; gap:6px; background:var(--surface); padding:5px; border-radius:14px; margin-bottom:16px; }
-.tab { border:0; border-radius:10px; padding:12px 8px; background:transparent; color:var(--muted); font:800 14px 'Space Grotesk'; cursor:pointer; }
+.tab { border:0; border-radius:10px; padding:12px 8px; background:transparent; color:var(--muted); font:800 14px 'Space Grotesk',sans-serif; cursor:pointer; }
 .tab.active { background:var(--ac-bg); color:var(--ac1); box-shadow:inset 0 0 0 1px var(--border); }
 .section { display:none; }
 .section.active { display:block; }
@@ -41,12 +41,12 @@ body { font-family:'Space Grotesk',sans-serif; background:var(--bg); color:var(-
 input[type=text] {
   width:100%; min-height:48px; padding:12px 14px; border-radius:12px;
   border:1px solid var(--border); background:var(--surface2); color:var(--text);
-  font:800 16px 'Space Grotesk'; outline:none;
+  font:800 16px 'Space Grotesk',sans-serif; outline:none;
 }
 input[type=text]:focus { border-color:var(--ac1); }
 .btn {
   border:0; border-radius:12px; padding:13px 14px; background:linear-gradient(135deg,var(--ac1),var(--ac2));
-  color:#00101b; font:900 14px 'Space Grotesk'; cursor:pointer; min-height:46px;
+  color:#00101b; font:900 14px 'Space Grotesk',sans-serif; cursor:pointer; min-height:46px;
 }
 .btn.secondary { background:var(--surface2); color:var(--ac1); border:1px solid var(--border); }
 .btn.ghost { background:transparent; color:var(--muted); border:1px solid var(--border); }
@@ -86,120 +86,13 @@ input[type=text]:focus { border-color:var(--ac1); }
 .room-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 .empty { color:var(--muted2); font-size:13px; text-align:center; padding:12px 0 2px; }
 .footer { margin-top:18px; color:var(--muted2); font-size:11px; text-align:center; }
-/* Splash Cinematografico Rockola */
-#rk-splash {
-  position: fixed;
-  inset: 0;
-  z-index: 99999;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: radial-gradient(circle at center, #091325 0%, #03060c 100%);
-  overflow: hidden;
-  transition: opacity 0.5s cubic-bezier(0.4, 0, 0.2, 1), transform 0.5s ease;
-}
-#rk-splash.hide {
-  opacity: 0;
-  transform: scale(1.06);
-  pointer-events: none;
-}
-.rk-splash-wrap {
-  position: relative;
-  width: 100vw;
-  height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.rk-vinyl-disc {
-  width: min(90vw, 90vh);
-  height: min(90vw, 90vh);
-  max-width: 480px;
-  max-height: 480px;
-  border-radius: 50%;
-  box-shadow: 0 0 80px rgba(0, 212, 255, 0.4), 0 25px 60px rgba(0, 0, 0, 0.9);
-  animation: rk-vinyl-enter-and-spin 2.6s cubic-bezier(0.25, 1, 0.3, 1) forwards;
-  transform-origin: center center;
-  position: absolute;
-}
-.rk-vinyl-svg {
-  width: 100%;
-  height: 100%;
-  filter: drop-shadow(0 0 20px rgba(0, 212, 255, 0.3));
-}
-@keyframes rk-vinyl-enter-and-spin {
-  0% {
-    opacity: 0;
-    transform: scale(0.25) rotate(-180deg);
-  }
-  28% {
-    opacity: 1;
-    transform: scale(1) rotate(60deg);
-  }
-  60% {
-    opacity: 1;
-    transform: scale(1.02) rotate(360deg);
-  }
-  78% {
-    opacity: 0.5;
-    transform: scale(1.15) rotate(450deg);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1.35) rotate(500deg);
-  }
-}
-.rk-logo-reveal {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 95vw;
-  max-width: 680px;
-  opacity: 0;
-  transform: scale(0.35);
-  animation: rk-words-takeover 2.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  pointer-events: none;
-  text-align: center;
-}
-.rk-logo-title {
-  font-size: clamp(40px, 13vw, 72px);
-  font-weight: 900;
-  letter-spacing: -1px;
-  color: #ffffff;
-  text-shadow: 0 0 45px rgba(0, 212, 255, 0.9), 0 0 90px rgba(0, 102, 255, 0.6), 0 4px 20px rgba(0, 0, 0, 0.9);
-  white-space: nowrap;
-  line-height: 1.1;
-}
-.rk-logo-title span {
-  color: var(--ac1, #00d4ff);
-}
-@keyframes rk-words-takeover {
-  0%, 42% {
-    opacity: 0;
-    transform: scale(0.35) rotate(15deg);
-  }
-  58% {
-    opacity: 1;
-    transform: scale(0.85) rotate(0deg);
-  }
-  75% {
-    opacity: 1;
-    transform: scale(1.04) rotate(0deg);
-  }
-  90% {
-    opacity: 1;
-    transform: scale(1.18) rotate(0deg);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1.22) rotate(0deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .rk-vinyl-disc, .rk-logo-reveal { animation: none; }
-  #rk-splash { transition: none; }
-}
+.ver-salas, .rk-nueva :is(.device,.tabs,.sin-red,#otras-salas,.footer) { display:none; }
+.rk-nueva .ver-salas {display:block;text-align:center;padding:12px 0;color:#acccdf;font-size:14px}
+.rk-nueva .top {justify-content:center;margin:5vh 0 24px}
+.rk-nueva .brand {font-size:30px}
+#rk-crear {width:100%;font:700 16px system-ui;margin:0 0 18px;background:linear-gradient(105deg,#5decff,#48a4ff)}
+.row input {min-width:0}
+details summary {cursor:pointer;padding:6px 0 16px;color:var(--ac1)}
 /* Toggle idéntico al de Fundido Cruzado para Entrada Directa */
 .direct-entry-toggle {
   display: flex;
@@ -296,82 +189,6 @@ input:checked + .slider:before {
 </style>
 </head>
 <body>
-<div id="rk-splash" aria-hidden="true">
-  <div class="rk-splash-wrap">
-    <!-- Vinilo gigante con pistas y surcos de alta definicion -->
-    <div class="rk-vinyl-disc">
-      <svg class="rk-vinyl-svg" viewBox="0 0 400 400" width="100%" height="100%">
-        <defs>
-          <radialGradient id="rk-vinyl-body" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="#080c14" />
-            <stop offset="38%" stop-color="#121824" />
-            <stop offset="42%" stop-color="#0a0e17" />
-            <stop offset="68%" stop-color="#151c2b" />
-            <stop offset="72%" stop-color="#090d16" />
-            <stop offset="96%" stop-color="#182030" />
-            <stop offset="100%" stop-color="#05070c" />
-          </radialGradient>
-          <linearGradient id="rk-vinyl-sheen" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="rgba(0,212,255,0.28)" />
-            <stop offset="25%" stop-color="rgba(255,255,255,0.04)" />
-            <stop offset="50%" stop-color="rgba(0,212,255,0.32)" />
-            <stop offset="75%" stop-color="rgba(255,255,255,0.04)" />
-            <stop offset="100%" stop-color="rgba(0,212,255,0.28)" />
-          </linearGradient>
-          <linearGradient id="rk-label-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#00e5ff" />
-            <stop offset="50%" stop-color="#0066ff" />
-            <stop offset="100%" stop-color="#002266" />
-          </linearGradient>
-        </defs>
-
-        <!-- Base y brillo del vinilo -->
-        <circle cx="200" cy="200" r="196" fill="url(#rk-vinyl-body)" stroke="rgba(0,212,255,0.45)" stroke-width="2" />
-        <circle cx="200" cy="200" r="196" fill="url(#rk-vinyl-sheen)" />
-
-        <!-- Surcos y Linecitas de separacion entre pistas (visibles y nitidas) -->
-        <!-- Pistas exteriores -->
-        <circle cx="200" cy="200" r="186" fill="none" stroke="rgba(255,255,255,0.15)" stroke-width="0.8" />
-        <circle cx="200" cy="200" r="176" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="0.5" />
-        <circle cx="200" cy="200" r="168" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="0.8" />
-        <!-- Banda de separacion Pista 1 -->
-        <circle cx="200" cy="200" r="160" fill="none" stroke="rgba(0,212,255,0.6)" stroke-width="1.8" stroke-dasharray="8 3" />
-        
-        <!-- Pistas medias -->
-        <circle cx="200" cy="200" r="150" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="0.5" />
-        <circle cx="200" cy="200" r="142" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="0.8" />
-        <circle cx="200" cy="200" r="134" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="0.5" />
-        <!-- Banda de separacion Pista 2 -->
-        <circle cx="200" cy="200" r="126" fill="none" stroke="rgba(0,212,255,0.6)" stroke-width="1.8" stroke-dasharray="10 4" />
-
-        <!-- Pistas interiores -->
-        <circle cx="200" cy="200" r="118" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="0.5" />
-        <circle cx="200" cy="200" r="110" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="0.8" />
-        <circle cx="200" cy="200" r="102" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="0.5" />
-        <!-- Banda de separacion Pista 3 -->
-        <circle cx="200" cy="200" r="94" fill="none" stroke="rgba(0,212,255,0.6)" stroke-width="1.8" stroke-dasharray="6 3" />
-
-        <!-- Galleta / Etiqueta central amplia -->
-        <circle cx="200" cy="200" r="84" fill="url(#rk-label-grad)" stroke="#00d4ff" stroke-width="2.5" />
-        <circle cx="200" cy="200" r="76" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="1" />
-
-        <!-- Texto grande centrado 'Mi Rockola' en el vinilo -->
-        <text x="200" y="211" font-family="'Space Grotesk', sans-serif" font-weight="900" font-size="29" text-anchor="middle" fill="#ffffff" letter-spacing="-0.5" filter="drop-shadow(0 2px 8px rgba(0,0,0,0.95))">
-          Mi <tspan fill="#00d4ff">Rockola</tspan>
-        </text>
-
-        <!-- Orificio central sutil del eje -->
-        <circle cx="200" cy="200" r="10" fill="#060c18" stroke="#00d4ff" stroke-width="1.5" opacity="0.8" />
-        <circle cx="200" cy="200" r="4" fill="#ffffff" opacity="0.9" />
-      </svg>
-    </div>
-
-    <!-- Las dos palabras que emergen, dejan de girar y se apoderan del ancho de la pantalla -->
-    <div class="rk-logo-reveal">
-      <div class="rk-logo-title">Mi <span>Rockola</span></div>
-    </div>
-  </div>
-</div>
 <div class="wrap">
   <div class="top">
     <div class="brand">Mi <span>Rockola</span></div>
@@ -394,8 +211,12 @@ input:checked + .slider:before {
   </div>
 
   <section class="section active" id="sec-rockola">
-    <p class="hint">La sala suena en un dispositivo reproductor. Desde otros equipos puedes agregar canciones, pero no reproducir su biblioteca local.</p>
-
+    {% set rk_crear = true %}
+    {% include 'partials/rockola_bienvenida.html' %}
+    <button class="btn" id="rk-crear" onclick="crearSalaNueva()">Crear mi sala ahora</button>
+    <a class="ver-salas" href="?selector=1">Ya tengo una sala · Abrir el selector</a>
+    <details id="otras-salas">
+    <summary>Abrir una sala o elegir el nombre</summary>
     <div class="box">
       <div class="box-title">Crear o abrir sala en este dispositivo</div>
       <div class="row">
@@ -405,7 +226,7 @@ input:checked + .slider:before {
     </div>
 
     <div class="box">
-      <div class="box-title">Disponibles aqui</div>
+      <div class="box-title">Disponibles aquí</div>
       <div class="room-list" id="salas-disponibles"><div class="empty">Cargando salas...</div></div>
     </div>
 
@@ -418,6 +239,7 @@ input:checked + .slider:before {
       <div class="box-title">Sin reproductor asignado</div>
       <div class="room-list" id="salas-huerfanas"><div class="empty">Cargando salas...</div></div>
     </div>
+    </details>
   </section>
 
   <section class="section" id="sec-emisora">
@@ -432,17 +254,16 @@ input:checked + .slider:before {
     </div>
   </section>
 
-  <div class="box">
-    <div class="box-title">Sin internet</div>
-    <p class="hint" style="margin-bottom:10px">Usa la musica y listas guardadas en este dispositivo.</p>
+  <div class="box sin-red">
+    <div class="box-title">Música sin conexión</div>
+    <p class="hint" style="margin-bottom:10px">Usa la música y listas guardadas en este dispositivo.</p>
     <button class="btn secondary" style="width:100%" onclick="window.location.href='/rockola/pwa/offline'">Abrir modo offline</button>
   </div>
 
-  <div class="footer">AWS coordina la sala. La musica pertenece al dispositivo que reproduce.</div>
+  <div class="footer">Comparte el QR del reproductor para que tus amigos elijan música.</div>
 </div>
 
 <script>
-(function(){var sp=document.getElementById('rk-splash');if(!sp)return;var done=function(){sp.classList.add('hide');setTimeout(function(){sp.remove();},600);};if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches){done();return;}setTimeout(done,2600);})();
 const DEVICE_KEY = 'rockola_device_id';
 const DEVICE_NAME_KEY = 'rockola_device_name';
 const PRED_KEY = 'rockola_sala_predeterminada';
@@ -465,7 +286,10 @@ let salasCache = [];
 // Chequeo de entrada directa automática
 (function checkEntradaDirecta() {
   const urlParams = new URLSearchParams(window.location.search);
-  const cambiarSala = urlParams.get('cambiar_sala') || urlParams.get('selector') || urlParams.get('cambiar');
+  const crear = urlParams.get('crear') === '1';
+  document.body.classList.toggle('rk-nueva',crear);
+  document.getElementById('otras-salas').open = !crear;
+  const cambiarSala = crear || urlParams.get('cambiar_sala') || urlParams.get('selector') || urlParams.get('cambiar');
   const salaPred = (localStorage.getItem(PRED_KEY) || '').trim();
   if (salaPred && !cambiarSala) {
     recordarSalaLocal(salaPred);
@@ -576,6 +400,15 @@ function agregarComoCliente(salaId) {
 
 function abrirControl(salaId) {
   window.location.href = `${rockolaBase()}/control/${encodeURIComponent(salaId)}`;
+}
+
+function crearSalaNueva() {
+  const estilos = ['salsa','disco','rumba','son','rock','bolero'];
+  const lugares = ['luna','mar','cielo','palma','brisa','sol'];
+  const r = crypto.getRandomValues(new Uint32Array(3));
+  const sala = [estilos[r[0] % estilos.length], lugares[r[1] % lugares.length], r[2].toString(36)].join('-');
+  if (salasCache.some(s => s.sala_id === sala)) return crearSalaNueva();
+  abrirReproductor(sala);
 }
 
 function abrirReproductorDesdeInput() {
@@ -733,12 +566,12 @@ async function cargarSalas() {
 }
 
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return;
+  if (e.key !== 'Enter' || e.target.type !== 'text') return;
   if (modoActual === 'rockola') abrirReproductorDesdeInput();
   else entrarEmisora();
 });
 
-cargarSalas();
+if (!document.body.classList.contains('rk-nueva')) cargarSalas();
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/rockola/pwa/sw.js?v=6.0.0', { scope: '/' }).catch(() => {});
 }

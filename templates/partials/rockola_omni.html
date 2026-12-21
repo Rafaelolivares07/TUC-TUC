@@ -601,6 +601,10 @@ function omniMsgLista(texto, ok) {
   } catch (e) {}
 }
 async function pedirCancionLista(cancionId, titulo, callado) {
+  const pedir = () => pedirCancionListaDirecta(cancionId, titulo, callado);
+  return typeof solicitarTurno === 'function' ? solicitarTurno('subida:' + cancionId, titulo, pedir) : pedir();
+}
+async function pedirCancionListaDirecta(cancionId, titulo, callado) {
   try {
     const sala = (typeof SALA !== 'undefined' && SALA) || '';
     const dev = (typeof getDeviceId === 'function') ? getDeviceId() : '';
@@ -626,6 +630,7 @@ async function pedirListaOmni(i) {
   for (const s of (l.canciones || [])) {
     if (s.youtube_url || !s.suena) continue;
     const d = await pedirCancionLista(s.cancion_id, s.titulo, true);
+    if (d && d.cancelado) return;
     if (d && d.ok) ok++; else fuera++;
   }
   omniMsgLista(ok ? (ok + ' pedidas a su aparato' + (fuera ? ', ' + fuera + ' fallaron' : '')) : 'Nada para pedir', !!ok);

@@ -1,0 +1,56 @@
+<style>
+.rk-portada{position:relative;isolation:isolate;overflow:hidden;border-radius:22px;padding:22px 18px;margin-bottom:16px;background:radial-gradient(ellipse at 94% 110%,#e15575,transparent 52%),linear-gradient(115deg,#142353,#392687 64%,#8052e0);color:white;border:1px solid #aaaaff38}
+.rk-portada h1{font-size:clamp(26px,7.7vw,36px);line-height:1.02;letter-spacing:-1.2px;margin:0 0 12px;font-weight:800}
+.rk-portada p{font-size:14px;line-height:1.4;color:#efeaff;margin:0;max-width:64%}
+.rk-disco{position:absolute;right:-12%;top:50%;transform:translateY(-50%);border:0;background:transparent;cursor:pointer;width:46%;aspect-ratio:1;border-radius:50%;padding:0;box-shadow:-8px 12px 25px #09072466}
+.rk-disco:before,.rk-disco:after{content:"";position:absolute;inset:0;border-radius:50%}
+.rk-disco:before{background:repeating-radial-gradient(#ffffff12 0 1px,transparent 1px 4px),repeating-conic-gradient(from 10deg,#050619,#272446 38deg,#8480b3 54deg,#101121 77deg,#050619 180deg);animation:rk-vuelta 12s linear infinite}
+.rk-disco:after{inset:29%;background:radial-gradient(circle,#080927 0 7%,#fff5be 8% 10%,transparent 11% 57%,#fff6 58% 59%,transparent 60%),linear-gradient(145deg,#ffda83,#ff526e 70%);box-shadow:0 0 0 5px #080921}
+.rk-escucha{font-family:inherit;font-size:12px;font-weight:700;background:#11143785;border:1px solid #ffffff4a;color:white;cursor:pointer;border-radius:24px;margin:14px 0 0;padding:8px 13px;display:flex;align-items:center;gap:7px}
+.rk-ondas{display:flex;align-items:center;gap:2px;height:16px}
+.rk-ondas i{background:#72f4ff;width:3px;height:7px;border-radius:6px}
+.rk-ondas i:nth-child(2){height:15px;animation-delay:-.3s}
+.rk-ondas i:nth-child(3){height:11px;animation-delay:-.5s}
+.rk-sonido .rk-ondas i{animation-name:rk-pulso;animation-duration:.45s;animation-iteration-count:infinite;animation-direction:alternate}
+@keyframes rk-vuelta{to{transform:rotate(360deg)}}
+@keyframes rk-pulso{to{transform:scaleY(.25)}}
+@media(prefers-reduced-motion:reduce){.rk-disco:before,.rk-ondas i{animation:none!important}}
+</style>
+<section class="rk-portada ocultar-en-foco-omni">
+  {% if rk_crear %}
+  <h1>Arma tu<br>propia sala</h1>
+  <p>Pon música en este dispositivo. Tus amigos eligen canciones con el QR.</p>
+  {% else %}
+  <h1>¿Qué quieres<br>que suene?</h1>
+  <p id="rk-pista">Busca tu primera canción y súmala sin registrarte.</p>
+  {% endif %}
+  <button type="button" class="rk-disco" aria-label="Escuchar el ritmo de Mi Rockola" onclick="ritmoRockola()"></button>
+  <button type="button" class="rk-escucha" onclick="ritmoRockola()"><span aria-hidden="true" class="rk-ondas"><i></i><i></i><i></i><i></i></span>Toca el disco</button>
+</section>
+<script>
+let ritmoAudio;
+async function ritmoRockola(){
+  const portada = document.querySelector('.rk-portada');
+  if (portada.classList.contains('rk-sonido')) return;
+  portada.classList.add('rk-sonido');
+  try {
+    ritmoAudio ||= new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = ritmoAudio;
+    await ctx.resume();
+    for (const [paso, hz] of [[0,196],[0,392],[1,493.88],[3,587.33],[4,146.83],[5,659.25],[7,587.33],[8,196],[8,783.99]]) {
+      const t = ctx.currentTime + paso * .14;
+      const nota = ctx.createOscillator(), volumen = ctx.createGain();
+      nota.frequency.value = hz;
+      volumen.gain.setValueAtTime(0,t);
+      volumen.gain.linearRampToValueAtTime(.088,t+.009);
+      volumen.gain.exponentialRampToValueAtTime(.0001,t+.55);
+      nota.connect(volumen).connect(ctx.destination);
+      nota.start(t); nota.stop(t+.56);
+    }
+  } catch (_) {
+    portada.querySelector('.rk-escucha').textContent = 'Audio no disponible';
+  } finally {
+    setTimeout(()=>portada.classList.remove('rk-sonido'),1700);
+  }
+}
+</script>

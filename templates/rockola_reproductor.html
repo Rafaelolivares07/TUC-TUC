@@ -1712,6 +1712,11 @@ input:checked + .slider:before {
       </div>
     </div>
 
+    <div class="playlist-section" id="playlist-srv-acciones" style="display:none;">
+      <div class="playlist-section-title">Compartir</div>
+      <div id="playlist-srv-acciones-body"></div>
+    </div>
+
     <div class="playlist-section">
       <div class="playlist-section-title">Agregar canciones</div>
       <input class="local-search" id="playlist-add-search" type="search" placeholder="Buscar en mi biblioteca..." oninput="renderAgregarALista()">
@@ -4758,7 +4763,9 @@ function renderListasLocales() {
   const badgeCount = document.getElementById('count-playlists-reproductor');
   if (badgeCount) badgeCount.textContent = playlistsLocales.length;
 
-  if (!playlistsLocales.length) {
+  let haySrv = 0;
+  try { haySrv = (listasMiasSrv || []).length; } catch(e) {}
+  if (!playlistsLocales.length && !haySrv) {
     listaPlaylists.innerHTML = `
       <li class="library-empty" style="padding:16px 8px; text-align:center;">
         <p style="margin-bottom:8px; font-weight:700; color:var(--text);">No hay carpetas ni listas en este dispositivo.</p>
@@ -4768,7 +4775,7 @@ function renderListasLocales() {
     `;
     return;
   }
-  listaPlaylists.innerHTML = playlistsLocales.map(p => {
+  const filasLocales = playlistsLocales.map(p => {
     const cant = (p.canciones || []).length;
     return `
       <li class="library-item">
@@ -4777,16 +4784,28 @@ function renderListasLocales() {
           <div class="local-meta">${cant} cancion(es) · Toca para ver</div>
         </div>
         <div class="playlist-actions">
-          <button class="playlist-btn-ver" onclick="abrirEditorLista('${p.id}')" title="Ver canciones de esta carpeta/lista">Ver</button>
-          <button class="library-btn" onclick="ponerListaAhora('${p.id}')" title="Reproducir esta lista ahora">▶ Ahora</button>
-          <button class="playlist-mini" onclick="ponerLista('${p.id}')" title="Añadir canciones a la cola">+ Cola</button>
-          <label class="playlist-mini" title="Compartida con todos"><input type="checkbox" ${estadoListaSrv[p.id] === false ? '' : 'checked'} onchange="toggleListaPublica('${p.id}', this.checked)"> 🌐</label>
-          <button class="playlist-mini" onclick="compartirLista('${p.id}')" title="Compartir con un usuario">↗</button>
-          <button class="playlist-mini" onclick="abrirEditorListaSrv('${p.id}')" title="Editar: quitar o agregar con buscador">✎</button>
+          <button class="library-btn" onclick="ponerListaAhora('${p.id}')" title="Sonar ahora, después o al final">▶ Ahora</button>
         </div>
       </li>
     `;
   }).join('');
+  let filasSrv = '';
+  try {
+    const mias = listasMiasSrv || [];
+    const locales = new Set(playlistsLocales.map(p => (p.nombre || '').toLowerCase()));
+    filasSrv = mias.filter(m => !locales.has((m.nombre || '').toLowerCase())).map(m => `
+      <li class="library-item">
+        <div class="library-name" title="${escapeHtml(m.nombre)}" style="cursor:pointer;" onclick="verListaServidor('${m.lista_id}')">
+          <span style="color:var(--ac1);">☁</span> ${escapeHtml(m.nombre)}
+          <div class="local-meta">${(m.canciones || []).length} en servidor · Solo en el servidor</div>
+        </div>
+        <div class="playlist-actions">
+          <button class="playlist-mini" onclick="verListaServidor('${m.lista_id}')" title="Ver canciones guardadas">Ver</button>
+        </div>
+      </li>
+    `).join('');
+  } catch(e) { filasSrv = ''; }
+  listaPlaylists.innerHTML = filasLocales + filasSrv;
 }
 
 function marcarSesionEscucha() {
@@ -5018,46 +5037,38 @@ function listaActual() {
   return playlistsLocales.find(p => p.id === playlistActualId);
 }
 
+async function encolarCancionLocal(cancion) {
+  const localId = idLocalCola(cancion.id);
+  const itemCola = {
+    id: localId,
+    nombre: cancion.nombre,
+    owner: OWNER,
+    tercero_id: null
+  };
+  if (navigator.onLine && SALA !== 'local') {
+    try {
+      fetch(`/rockola/${SALA}/local`, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ local_id: localId, nombre:cancion.nombre, owner:OWNER, device_id:getDeviceId() })
+      }).catch(() => {});
+    } catch(e) {}
+  }
+  return itemCola;
+}
+
 async function agregarListaACola(lista) {
   let agregadas = 0;
   for (const songId of lista.canciones || []) {
     const cancion = cancionesLocales.find(c => c.id === songId) || await obtenerCancionLocal(songId);
     if (!cancion) continue;
-    const localId = idLocalCola(cancion.id);
-    const itemCola = {
-      id: localId,
-      nombre: cancion.nombre,
-      owner: OWNER,
-      tercero_id: null
-    };
-    currentCola.push(itemCola);
+    currentCola.push(await encolarCancionLocal(cancion));
     agregadas++;
-
-    // Sincronizar en segundo plano si hay red
-    if (navigator.onLine && SALA !== 'local') {
-      try {
-        fetch(`/rockola/${SALA}/local`, {
-          method:'POST',
-          headers:{'Content-Type':'application/json'},
-          body: JSON.stringify({ local_id: localId, nombre:cancion.nombre, owner:OWNER, device_id:getDeviceId() })
-        }).catch(() => {});
-      } catch(e) {}
-    }
   }
   renderCola(currentCola);
   return agregadas;
 }
 
-async function ponerLista(id) {
-  const lista = playlistsLocales.find(p => p.id === id);
-  if (!lista || !(lista.canciones || []).length) {
-    mostrarMensaje('La lista esta vacia', 'error');
-    return;
-  }
-  const agregadas = await agregarListaACola(lista);
-  mostrarMensaje(agregadas ? `${agregadas} cancion(es) de ${lista.nombre} en cola` : 'Ninguna cancion disponible en este dispositivo', agregadas ? 'ok' : 'error');
-  verificarCola();
-}
 
 async function limpiarColaActual() {
   const res = await fetch(`/rockola/${SALA}/cola`);
@@ -5082,16 +5093,8 @@ async function limpiarColaActual() {
   dibujarIdle('visualizer-canvas');
 }
 
-async function ponerListaAhora(id) {
-  const lista = playlistsLocales.find(p => p.id === id);
-  if (!lista || !(lista.canciones || []).length) {
-    mostrarMensaje('La lista esta vacia', 'error');
-    return;
-  }
-  await limpiarColaActual();
-  const agregadas = await agregarListaACola(lista);
-  mostrarMensaje(agregadas ? `${lista.nombre} suena ahora` : 'Ninguna cancion disponible en este dispositivo', agregadas ? 'ok' : 'error');
-  verificarCola();
+function ponerListaAhora(id) {
+  abrirModalPonerLista(id);
 }
 
 function abrirEditorLista(id) {
@@ -5105,6 +5108,29 @@ function abrirEditorLista(id) {
   playlistScreen.classList.add('visible');
   renderAgregarALista();
   renderEditorLista();
+  pintarAccionesSrvEditor();
+}
+
+function pintarAccionesSrvEditor() {
+  const sec = document.getElementById('playlist-srv-acciones');
+  const body = document.getElementById('playlist-srv-acciones-body');
+  if (!sec || !body || !playlistActualId) return;
+  const srv = listasMiasSrv.concat(listasCompartidasSrv).find(x => x.lista_id === playlistActualId);
+  sec.style.display = 'block';
+  if (!srv) {
+    body.innerHTML = '<p style="font-size:12px; color:var(--muted);">Sube al servidor al sincronizar...</p>';
+    return;
+  }
+  body.innerHTML = `
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      <label class="playlist-mini" title="Compartida con todos"><input type="checkbox" ${estadoListaSrv[playlistActualId] === false ? '' : 'checked'} onchange="toggleListaPublica(playlistActualId, this.checked)"> 🌐 Compartida</label>
+      <button class="playlist-mini" onclick="compartirLista(playlistActualId)" title="Compartir con un usuario">↗ Compartir</button>
+      <button class="playlist-mini" onclick="abrirEditorListaSrv(playlistActualId)" title="Editar: quitar o agregar con buscador">✎ Editar</button>
+    </div>`;
+}
+
+function verListaServidor(listaId) {
+  abrirEditorListaSrv(listaId);
 }
 
 function cerrarEditorLista() {
@@ -5327,6 +5353,34 @@ window.addEventListener('click', () => {
    ═══════════════════════════════════════════════════════════════ */
 let modalPonerTarget = null;
 
+async function ejecutarPonerLista(modo, listaId) {
+  const lista = playlistsLocales.find(p => p.id === listaId);
+  if (!lista || !(lista.canciones || []).length) { mostrarMensaje('La lista esta vacia', 'error'); return; }
+  if (modo === MODO.REEMPLAZAR) await limpiarColaActual();
+  const items = [];
+  for (const songId of lista.canciones || []) {
+    const cancion = cancionesLocales.find(c => c.id === songId) || await obtenerCancionLocal(songId);
+    if (!cancion) continue;
+    items.push(await encolarCancionLocal(cancion));
+  }
+  if (modo === MODO.DESPUES) currentCola.splice(1, 0, ...items);
+  else for (const it of items) currentCola.push(it);
+  renderCola(currentCola);
+  mostrarMensaje(items.length ? `${lista.nombre}: ${items.length} en cola` : 'Ninguna cancion disponible en este dispositivo', items.length ? 'ok' : 'error');
+  verificarCola();
+}
+
+function abrirModalPonerLista(id) {
+  const lista = playlistsLocales.find(p => p.id === id);
+  if (!lista || !(lista.canciones || []).length) { mostrarMensaje('La lista esta vacia', 'error'); return; }
+  modalPonerTarget = { id: id, nombre: (lista.nombre || 'Lista'), tipo: 'lista' };
+  if (Array.isArray(currentCola) && currentCola.length === 0) { ejecutarPoner(MODO.REEMPLAZAR); return; }
+  const tituloEl = document.getElementById('modal-poner-titulo');
+  if (tituloEl) tituloEl.textContent = (lista.nombre || 'Lista') + ' (' + (lista.canciones || []).length + ')';
+  const modalEl = document.getElementById('modal-poner');
+  if (modalEl) modalEl.style.display = 'flex';
+}
+
 function abrirModalPoner(idOUrl, nombre, tipo = 'local', duracion = '') {
   // Retrocompatibilidad con booleanos esYt: true -> 'youtube', false -> 'local'
   if (tipo === true) tipo = 'youtube';
@@ -5357,6 +5411,10 @@ function ejecutarPoner(modo) {
   const target = modalPonerTarget;
   cerrarModalPoner();
 
+  if (target.tipo === 'lista') {
+    ejecutarPonerLista(modo, target.id);
+    return;
+  }
   if (target.tipo === 'youtube') {
     subirYoutube(modo, target.id, target.duracion || '');
   } else if (target.tipo === 'server') {

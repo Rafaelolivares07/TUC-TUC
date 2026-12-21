@@ -3156,10 +3156,37 @@ def _lista_acceso(conn, lista_id, tid, device_id):
 
 
 def _fusionar_listas(listas):
-    """Junta repetidas de verdad (mismo nombre + mismas canciones) no-mias."""
+    """Junta repetidas: ajenas por (nombre + canciones); mias por (dueno + nombre) con union."""
     vistas = {}
     sal = []
     for l in listas:
+        if l.get('acceso') == 'mia' and '-snap-' in (l.get('lista_id') or ''):
+            l['aparatos'] = 1
+            sal.append(l)
+            continue
+        if l.get('acceso') == 'mia' and l.get('tercero_id') is not None:
+            clave = ('mia', l.get('tercero_id'), _norm_txt(l.get('nombre')))
+            if clave in vistas:
+                base = vistas[clave]
+                vistos_cancion = set(s.get('cancion_id') for s in base.get('canciones', []))
+                for s in l.get('canciones', []):
+                    if s.get('cancion_id') not in vistos_cancion:
+                        base['canciones'].append(s)
+                        vistos_cancion.add(s.get('cancion_id'))
+                vistos_tel = set((c.get('nombre'), c.get('telefono')) for c in base.get('compartida_con', []))
+                for c in l.get('compartida_con', []):
+                    if (c.get('nombre'), c.get('telefono')) not in vistos_tel:
+                        base['compartida_con'].append(c)
+                        vistos_tel.add((c.get('nombre'), c.get('telefono')))
+                base['aparatos'] += 1
+                base.setdefault('lista_ids', [base['lista_id']]).append(l['lista_id'])
+                base['publica'] = bool(base.get('publica')) and bool(l.get('publica'))
+                continue
+            l['aparatos'] = 1
+            l['lista_ids'] = [l['lista_id']]
+            vistas[clave] = l
+            sal.append(l)
+            continue
         if l.get('acceso') == 'mia':
             l['aparatos'] = 1
             sal.append(l)
@@ -3281,6 +3308,7 @@ def listas_visibles():
             listas.append({
                 'lista_id': d['lista_id'], 'nombre': d['nombre'],
                 'publica': bool(d['publica']), 'acceso': d['acceso'],
+                'tercero_id': d['tercero_id'],
                 'dueno': d['dueno'] or d['aparato'] or 'Aparato',
                 'canciones': [], 'compartida_con': [],
             })
@@ -3341,6 +3369,28 @@ def listas_visibles():
         conn.close()
 
 
+def _grupo_listas(conn, lista_id):
+    """Copias de mi misma lista (mismo dueno + nombre, sin snap): las acciones pegan en todas."""
+    row = conn.execute(
+        """SELECT l.nombre, d.tercero_id FROM rockola_listas l
+           LEFT JOIN rockola_dispositivos d ON d.dispositivo_id = l.dispositivo_id
+           WHERE l.lista_id = %s""",
+        (lista_id,)).fetchone()
+    if not row:
+        return [lista_id]
+    rd = _row_dict(row)
+    if rd.get('tercero_id') is None or '-snap-' in (lista_id or ''):
+        return [lista_id]
+    rows = conn.execute(
+        """SELECT l.lista_id, l.nombre FROM rockola_listas l
+           JOIN rockola_dispositivos d ON d.dispositivo_id = l.dispositivo_id
+           WHERE d.tercero_id = %s""",
+        (rd['tercero_id'],)).fetchall()
+    want = _norm_txt(rd.get('nombre'))
+    grupo = [g['lista_id'] for g in (_row_dict(r) for r in rows) if _norm_txt(g.get('nombre')) == want and '-snap-' not in (g.get('lista_id') or '')]
+    return grupo or [lista_id]
+
+
 @bp.route('/listas/<lista_id>/publica', methods=['POST'])
 def lista_publica(lista_id):
     """Interruptor: publica (todos) o privada (solo dueno + puntuales)."""
@@ -3352,9 +3402,10 @@ def lista_publica(lista_id):
         if not _lista_acceso(conn, lista_id, tid, device_id):
             return jsonify(ok=False, error='Solo el dueno cambia esto'), 403
         pub = bool(data.get('publica', True))
+        grupo = _grupo_listas(conn, lista_id)
         conn.execute(
-            "UPDATE rockola_listas SET publica = %s, actualizado_en = CURRENT_TIMESTAMP WHERE lista_id = %s",
-            (pub, lista_id))
+            "UPDATE rockola_listas SET publica = %s, actualizado_en = CURRENT_TIMESTAMP WHERE lista_id = ANY(%s)",
+            (pub, grupo))
         conn.commit()
         return jsonify(ok=True, publica=pub)
     finally:
@@ -3380,9 +3431,10 @@ def lista_compartir(lista_id):
         if not dest:
             return jsonify(ok=False, error='Ese telefono no esta registrado'), 404
         dd = _row_dict(dest)
-        conn.execute(
-            "INSERT INTO rockola_lista_usuarios (lista_id, tercero_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-            (lista_id, dd['id']))
+        for gid in _grupo_listas(conn, lista_id):
+            conn.execute(
+                "INSERT INTO rockola_lista_usuarios (lista_id, tercero_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                (gid, dd['id']))
         conn.commit()
         return jsonify(ok=True, tercero_id=dd['id'], nombre=dd['nombre'])
     finally:
@@ -3403,8 +3455,8 @@ def lista_descompartir(lista_id):
             "SELECT id FROM terceros WHERE REGEXP_REPLACE(COALESCE(telefono, ''), '[^0-9]', '', 'g') = %s LIMIT 1",
             (telefono,)).fetchone()
         if dest:
-            conn.execute("DELETE FROM rockola_lista_usuarios WHERE lista_id = %s AND tercero_id = %s",
-                         (lista_id, _row_dict(dest)['id']))
+            conn.execute("DELETE FROM rockola_lista_usuarios WHERE lista_id = ANY(%s) AND tercero_id = %s",
+                         (_grupo_listas(conn, lista_id), _row_dict(dest)['id']))
             conn.commit()
         return jsonify(ok=True)
     finally:
@@ -3525,9 +3577,10 @@ def lista_editar_canciones(lista_id):
         if not _lista_acceso(conn, lista_id, tid, device_id):
             return jsonify(ok=False, error='Solo el dueno edita'), 403
         with _lock:
+            grupo = _grupo_listas(conn, lista_id)
             for cid in (data.get('quitar') or [])[:200]:
-                conn.execute("DELETE FROM rockola_lista_canciones WHERE lista_id = %s AND cancion_id = %s",
-                             (lista_id, cid))
+                conn.execute("DELETE FROM rockola_lista_canciones WHERE lista_id = ANY(%s) AND cancion_id = %s",
+                             (grupo, cid))
             brow = conn.execute(
                 "SELECT COALESCE(MAX(posicion), -1) AS m FROM rockola_lista_canciones WHERE lista_id = %s",
                 (lista_id,)).fetchone()

@@ -126,7 +126,9 @@
                 <button onclick="cambiarTab('visitantes')" id="tab-visitantes" class="tab-btn">
                     Visitantes
                 </button>
+                {% if puede_ver_clientes %}
                 <button onclick="cambiarTab('fidelizacion')" id="tab-fidelizacion" class="tab-btn">Clientes</button>
+                {% endif %}
                 <button onclick="cambiarTab('vendedores')" id="tab-vendedores" class="tab-btn">
                     Vendedores
                 </button>
@@ -653,28 +655,9 @@
         </div>
 
 
-        <div id="panel-fidelizacion" class="p-6 hidden">
-            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <div>
-                    <h2 class="text-lg font-bold text-gray-800">Clientes y fidelización</h2>
-                    <p class="text-sm text-gray-500">Últimos 90 días · pedidos cobrados</p>
-                </div>
-                <button type="button" onclick="cargarFidelizacion()" class="px-4 py-2 rounded-lg bg-gray-100 text-gray-700 text-sm font-semibold">Actualizar</button>
-            </div>
-            <div id="fidelizacion-resumen" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4"></div>
-            <p id="fidelizacion-estado" role="status" class="text-sm text-gray-600 my-3"></p>
-            <div class="overflow-x-auto">
-                <table class="w-full text-sm text-left">
-                    <thead class="bg-gray-50 text-gray-600"><tr>
-                        <th class="p-3">Cliente declarado</th><th class="p-3">Contacto</th>
-                        <th class="p-3">Días de compra</th><th class="p-3">Última compra</th>
-                        <th class="p-3">Producto más pedido</th>
-                    </tr></thead>
-                    <tbody id="fidelizacion-clientes"></tbody>
-                </table>
-            </div>
-            <p class="text-xs text-gray-500 mt-4">Agrupamos celulares colombianos declarados, no personas verificadas. Un día con varios ítems o pedidos cuenta una sola vez. Los pedidos sin contacto identificable se cuentan por línea. Este resumen no implica autorización para publicidad.</p>
-        </div>
+        {% if puede_ver_clientes %}
+        {% include 'partials/clientes_fidelizacion.html' %}
+        {% endif %}
 
         {% include 'partials/vendedores_admin_panel.html' %}
 
@@ -1302,48 +1285,6 @@ if (typeof BASE !== 'undefined' && BASE) {
 }
 
 
-async function cargarFidelizacion() {
-    const status = document.getElementById('fidelizacion-estado');
-    const summary = document.getElementById('fidelizacion-resumen');
-    const table = document.getElementById('fidelizacion-clientes');
-    summary.replaceChildren(); table.replaceChildren();
-    status.textContent = 'Cargando clientes…';
-    try {
-        const response = await fetch(BASE + '/clientes-fidelizacion', {cache: 'no-store'});
-        const data = await response.json();
-        if (!response.ok || !data.ok) throw new Error(data.error || 'Consulta no disponible');
-        for (const [label, value] of [
-            ['Contactos identificables', data.contactos], ['Contactos recurrentes', data.recurrentes],
-            ['Líneas cobradas', data.lineas_cobradas], ['Líneas sin contacto', data.lineas_sin_contacto]
-        ]) {
-            const card = document.createElement('div');
-            card.className = 'rounded-xl border border-gray-200 p-4';
-            const metric = document.createElement('div');
-            metric.className = 'text-2xl font-bold text-gray-800';
-            metric.textContent = value;
-            const caption = document.createElement('div');
-            caption.className = 'text-xs text-gray-500';
-            caption.textContent = label;
-            card.append(metric, caption); summary.append(card);
-        }
-        for (const c of data.clientes) {
-            const tr = document.createElement('tr');
-            tr.className = 'border-b border-gray-100';
-            for (const value of [c.nombre, c.telefono, c.dias_compra, c.ultima_compra, c.producto_preferido || '—']) {
-                const td = document.createElement('td');
-                td.className = 'p-3';
-                td.textContent = value;
-                tr.append(td);
-            }
-            table.append(tr);
-        }
-        status.textContent = data.clientes.length === 0 ? 'Aún no hay compras cobradas con un contacto identificable en este período.' :
-            (data.truncado ? 'Mostrando los 200 contactos con más días de compra.' : '');
-    } catch (error) {
-        status.textContent = error.message || 'No se pudo cargar el resumen.';
-    }
-}
-
 function cambiarTab(tab) {
     ['catalogo', 'opcmenudia', 'menudia', 'mesas', 'cuentas', 'pedidos', 'visitantes', 'fidelizacion', 'vendedores', 'personalizar', 'acceso', 'ubicacion'].forEach(t => {
         const panel = document.getElementById(`panel-${t}`);
@@ -1359,11 +1300,15 @@ function cambiarTab(tab) {
     if (tab === 'cuentas') cargarCuentasAdmin();
     if (tab === 'pedidos') cargarPedidosAdmin();
     if (tab === 'visitantes') cargarVisitantes();
-    if (tab === 'fidelizacion') cargarFidelizacion();
+    if (tab === 'fidelizacion' && btnActivo) window.cargarFidelizacion();
     if (tab === 'vendedores') cargarVendedores();
     if (tab === 'personalizar') cargarBloquesExperiencia();
     if (tab === 'acceso') cargarCajeros();
     if (tab === 'ubicacion') iniciarMapaUbicacion();
+}
+
+if (location.hash === '#clientes' && document.getElementById('tab-fidelizacion')) {
+    cambiarTab('fidelizacion');
 }
 
 function scrollNavTabs(delta) {

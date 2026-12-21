@@ -615,6 +615,13 @@ def api_admin_restaurante_max_centros(slug):
         conn.close()
 
 
+def _puede_ver_clientes(restaurante):
+    """No extender los permisos del enlace de acceso a los datos de clientes."""
+    uid = session.get('usuario_id')
+    return bool(uid and (session.get('rol') == 'Administrador' or
+                         uid in (restaurante['admin_id'], restaurante['tercero_id'])))
+
+
 @bp.route('/admin/restaurante/<slug>')
 def admin_restaurante_detalle(slug):
     if 'usuario_id' not in session:
@@ -631,7 +638,8 @@ def admin_restaurante_detalle(slug):
             return redirect(url_for('restaurantes.admin_restaurante_lista'))
         cliente_url = f"https://{restaurante['slug']}.tuc-tuc.co"
         from ..marketplace_comisiones import comision_minima_db as _minimo_db
-        return render_template('restaurante_admin.html', restaurante=restaurante, restaurantes=None, cliente_url=cliente_url, comision_minima=_minimo_db())
+        return render_template('restaurante_admin.html', restaurante=restaurante, restaurantes=None, cliente_url=cliente_url,
+                               puede_ver_clientes=_puede_ver_clientes(restaurante), comision_minima=_minimo_db())
     except Exception as e:
         return f"Error: {e}", 500
 
@@ -661,7 +669,8 @@ def mi_restaurante(slug):
         if autenticado:
             cliente_url = f"https://{restaurante['slug']}.tuc-tuc.co"
             from ..marketplace_comisiones import comision_minima_db as _minimo_db
-            return render_template('restaurante_admin.html', restaurante=restaurante, restaurantes=None, es_dueno=True, cliente_url=cliente_url, comision_minima=_minimo_db())
+            return render_template('restaurante_admin.html', restaurante=restaurante, restaurantes=None, es_dueno=True, cliente_url=cliente_url,
+                               puede_ver_clientes=_puede_ver_clientes(restaurante), comision_minima=_minimo_db())
         return render_template('restaurante_recuperar.html', restaurante=restaurante)
     except Exception as e:
         return f"Error: {e}", 500
@@ -3203,38 +3212,35 @@ def api_restaurante_visitas_publicas(slug):
         conn.close()
 
 
-
 @bp.route('/api/restaurante/<slug>/clientes-fidelizacion')
 def api_restaurante_clientes_fidelizacion(slug):
-    """Solo propietario o administrador; no autoriza mensajes promocionales."""
-    if 'usuario_id' not in session:
+    """El período incluye hoy según la fecha de la base de datos del restaurante."""
+    from ..fidelizacion_restaurante import COMPRAS, resumir_clientes
+
+    if not session.get('usuario_id'):
         return jsonify(ok=False, error='No autenticado'), 401
+    dias = request.args.get('dias', '90')
+    if dias not in ('30', '60', '90'):
+        return jsonify(ok=False, error='Período no válido'), 400
+    dias = int(dias)
     conn = get_db_connection()
     try:
         rest = conn.execute(
-            "SELECT id, admin_id, tercero_id FROM restaurantes WHERE slug = %s AND activo = TRUE",
-            (slug,)
+            "SELECT id, admin_id, tercero_id, CURRENT_DATE AS hoy FROM restaurantes "
+            "WHERE slug = %s AND activo = TRUE", (slug,)
         ).fetchone()
         if not rest:
             return jsonify(ok=False, error='Restaurante no encontrado'), 404
-        uid = session.get('usuario_id')
-        if session.get('rol') != 'Administrador' and uid not in (rest['admin_id'], rest['tercero_id']):
+        if not _puede_ver_clientes(rest):
             return jsonify(ok=False, error='No autorizado'), 403
-        from ..fidelizacion_restaurante import resumir_clientes
-        filas = conn.execute("""
-            SELECT p.nombre_cliente, p.telefono_cliente, p.created_at::date AS dia,
-                   pr.nombre AS plato_nombre, p.cantidad
-            FROM pedidos p
-            LEFT JOIN productos pr ON pr.id = p.plato_id AND pr.negocio_id = %s
-            WHERE p.restaurante_id = %s AND p.estado = 'cobrado'
-              AND p.created_at >= CURRENT_DATE - 89
-              AND p.created_at < CURRENT_DATE + 1
-            ORDER BY p.created_at DESC, p.id DESC
-        """, (rest['tercero_id'], rest['id'])).fetchall()
-        respuesta = jsonify(ok=True, periodo_dias=90, **resumir_clientes(filas))
+        filas = conn.execute(COMPRAS, (rest['id'], rest['tercero_id'], dias - 1, rest['tercero_id']))
+        resumen = resumir_clientes(filas, hoy=rest['hoy'])
+        respuesta = jsonify(ok=True, periodo_dias=dias, **resumen)
         respuesta.headers['Cache-Control'] = 'no-store'
         return respuesta
     except Exception:
+        from flask import current_app
+        current_app.logger.exception("Error al calcular el resumen de fidelización")
         return jsonify(ok=False, error='No se pudo consultar el resumen de clientes'), 500
     finally:
         conn.close()

@@ -1,0 +1,245 @@
+<section id="panel-fidelizacion" class="hidden" aria-label="Clientes y fidelización">
+<style>
+#panel-fidelizacion{--tinta:#192f32;--verde:#11685e;--borde:#dce5e3;color:var(--tinta);padding:22px;font:14px/1.45 Inter,system-ui,sans-serif;background:#fff}
+#panel-fidelizacion.hidden,#panel-fidelizacion [hidden]{display:none!important}
+#panel-fidelizacion *{box-sizing:border-box}
+#panel-fidelizacion :is(button,select,input){font:inherit;color:inherit}
+#panel-fidelizacion :is(button,select){cursor:pointer}
+#panel-fidelizacion :is(button,select,input):focus-visible{outline:3px solid #efab43;outline-offset:2px}
+#panel-fidelizacion .fc-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+#panel-fidelizacion h2{font-size:23px;letter-spacing:-.7px;font-weight:800;line-height:1.25;margin:0}
+#panel-fidelizacion p{margin:0}
+#panel-fidelizacion .fc-sub{font-size:12px;color:#556866}
+#panel-fidelizacion .fc-heading .fc-sub{margin-top:4px}
+#panel-fidelizacion .fc-field{background:white;border:1px solid #cddbd8;border-radius:9px;padding:8px 11px;font-size:13px;min-height:40px;max-width:100%}
+#panel-fidelizacion input.fc-field{width:225px}
+#panel-fidelizacion .fc-field:hover{border-color:#68a69e}
+#panel-fidelizacion .fc-tools{display:flex;gap:7px;align-items:center}
+#panel-fidelizacion .fc-report{margin:18px 0 20px;display:grid;grid-template-columns:1.45fr 1fr 1fr;align-items:center;gap:14px;padding:21px;background:#103f3d;color:#fff;border-radius:15px}
+#panel-fidelizacion .fc-ring{height:84px;width:84px;display:grid;place-items:center;border-radius:50%;background:conic-gradient(#ffbf5e var(--pct,0%),#366461 0);flex:none}
+#panel-fidelizacion .fc-ring strong{display:grid;place-items:center;width:70px;height:70px;border-radius:50%;font-size:21px;background:#103f3d;letter-spacing:-.6px}
+#panel-fidelizacion .fc-rate{display:flex;align-items:center;gap:14px}
+#panel-fidelizacion .fc-count{border-left:1px solid #49726d;padding-left:20px}
+#panel-fidelizacion .fc-count strong{display:block;font-weight:700;font-size:30px;line-height:1.25}
+#panel-fidelizacion .fc-report small{display:block;font-size:12px;color:#c9e2dd;margin-top:4px}
+#panel-fidelizacion .fc-report b{font-size:15px}
+#panel-fidelizacion .fc-filters{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+#panel-fidelizacion .fc-filters button{background:#f2f5f4;border-radius:18px;padding:7px 12px;color:#415352;font-size:12px;border:1px solid transparent;font-weight:600}
+#panel-fidelizacion .fc-filters button[aria-pressed=true]{color:#0c5c52;background:#def3ec;border-color:#8dcaba}
+#panel-fidelizacion .fc-contexto{display:flex;flex-wrap:wrap;gap:12px 20px;margin:-4px 0 20px;background:#f5f8f7;border:1px solid #e3eae8;border-radius:12px;padding:14px 16px}
+#panel-fidelizacion .fc-contexto>div{flex:1 1 230px}
+#panel-fidelizacion .fc-contexto p{margin:4px 0;font-size:13px}
+#panel-fidelizacion .fc-contexto h3{font-size:14px}
+#panel-fidelizacion .fc-contexto ol{list-style:none;margin:5px 0 0;padding:0}
+#panel-fidelizacion .fc-contexto li{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:2px 0;overflow-wrap:anywhere}
+#panel-fidelizacion .fc-contexto li b{white-space:nowrap;color:#11685e}
+#panel-fidelizacion h3{margin:0;font-size:16px;font-weight:700}
+#panel-fidelizacion table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px;text-align:left}
+#panel-fidelizacion td,#panel-fidelizacion th{padding:12px 10px;overflow-wrap:anywhere;border-bottom:1px solid #e7edeb;vertical-align:middle}
+#panel-fidelizacion th{background:#f5f7f7;color:#49615f;font-size:12px;font-weight:600}
+#panel-fidelizacion th:first-child{width:28%}
+#panel-fidelizacion th:nth-child(2){width:19%}
+#panel-fidelizacion td:first-child b{display:block}
+#panel-fidelizacion td small{font-size:12px;color:#5a6d6b;display:block}
+#panel-fidelizacion .fc-old{color:#934b08;background:#fff2db;padding:3px 7px;border-radius:5px;display:inline-block}
+#panel-fidelizacion .fc-bar{display:block;max-width:90px;height:4px;border-radius:4px;background:#dfeae6;margin-top:6px;overflow:hidden}
+#panel-fidelizacion .fc-bar i{display:block;height:100%;background:#238777}
+#panel-fidelizacion .fc-pages{margin:12px 0}
+#panel-fidelizacion button:disabled{opacity:.5;cursor:default}
+#panel-fidelizacion .fc-help{padding-top:12px;border-top:1px solid var(--borde);line-height:1.65}
+#panel-fidelizacion [role=status]:not(:empty){padding:15px 0;font-size:14px;color:#605335}
+@media(max-width:720px){
+#panel-fidelizacion{padding:14px}
+#panel-fidelizacion .fc-report{grid-template-columns:1fr 1fr;padding:16px;gap:16px}
+#panel-fidelizacion .fc-rate{grid-column:1/-1}
+#panel-fidelizacion .fc-count{padding-left:12px}
+#panel-fidelizacion .fc-count:nth-child(2){border:0;padding-left:0}
+#panel-fidelizacion .fc-ring{width:74px;height:74px}
+#panel-fidelizacion .fc-ring strong{width:62px;height:62px;font-size:19px}
+#panel-fidelizacion .fc-count strong{font-size:25px}
+#panel-fidelizacion .fc-tools{flex-wrap:wrap}
+#panel-fidelizacion .fc-tools:has(input),#panel-fidelizacion input.fc-field{width:100%}
+#panel-fidelizacion table,#panel-fidelizacion tbody{display:block}
+#panel-fidelizacion thead{display:none}
+#panel-fidelizacion tr{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--borde);padding:10px 0;gap:8px}
+#panel-fidelizacion td{border:0;padding:0}
+#panel-fidelizacion td:first-child,#panel-fidelizacion td:last-child{grid-column:1/-1}
+#panel-fidelizacion td:first-child{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+#panel-fidelizacion td:first-child small{white-space:nowrap}
+#panel-fidelizacion td[data-label]::before{content:attr(data-label);display:block;font-size:11px;color:#596f6c;margin-bottom:3px}
+#panel-fidelizacion .fc-bar{display:none}
+}
+</style>
+<div class="fc-line fc-heading">
+    <div><h2>Clientes y fidelización</h2><p class="fc-sub">Compras cobradas en este restaurante</p></div>
+    <div class="fc-tools">
+        <select id="fc-periodo" class="fc-field" aria-label="Período de compras">
+            <option value="30">Últimos 30 días</option><option value="60">Últimos 60 días</option><option value="90" selected>Últimos 90 días</option>
+        </select>
+        <button type="button" id="fc-recargar" class="fc-field">Actualizar</button>
+    </div>
+</div>
+<p id="fc-estado" role="status" aria-live="polite"></p>
+<div id="fc-datos" hidden>
+    <div class="fc-report">
+        <div class="fc-rate">
+            <div class="fc-ring" id="fc-anillo"><strong id="fc-tasa"></strong></div>
+            <div><b>Volvieron a comprar</b><small id="fc-proporcion"></small></div>
+        </div>
+        <div class="fc-count"><strong id="fc-total"></strong>Clientes identificados<small>Por celular declarado</small></div>
+        <div class="fc-count"><strong id="fc-unicos"></strong>Un solo día de compra<small>Dentro del período</small></div>
+    </div>
+    <div class="fc-contexto">
+        <div>
+            <h3>Pedidos con contacto</h3>
+            <p id="fc-cobertura"></p>
+            <div id="fc-pista" class="fc-sub"></div>
+        </div>
+        <div id="fc-productos">
+            <h3>Más vendidos · todos los pedidos</h3>
+            <ol id="fc-top"></ol>
+        </div>
+    </div>
+    <div class="fc-line">
+        <h3>Historial por cliente</h3>
+        <div class="fc-tools">
+            <input id="fc-buscar" class="fc-field" type="search" placeholder="Nombre o últimos 4 dígitos" aria-label="Buscar por nombre o últimos cuatro dígitos">
+            <select class="fc-field" id="fc-orden" aria-label="Orden de clientes">
+                <option value="dias">Más frecuentes</option><option value="reciente">Más recientes</option><option value="ausencia">Más tiempo sin volver</option>
+            </select>
+        </div>
+    </div>
+    <div class="fc-filters" id="fc-filtros" aria-label="Filtrar clientes" role="group">
+        <button type="button" data-filtro="todos" aria-pressed="true">Todos</button>
+        <button type="button" data-filtro="vuelven" aria-pressed="false">Recurrentes</button>
+        <button type="button" data-filtro="unicos" aria-pressed="false">Un solo día</button>
+        <button type="button" data-filtro="ausentes" aria-pressed="false">30 días sin volver</button>
+    </div>
+    <p class="fc-sub" id="fc-limite" hidden>La lista y sus filtros abarcan los 200 clientes más frecuentes. El resumen incluye a todos.</p>
+    <table aria-label="Detalle de las compras por cliente">
+        <thead><tr><th>Cliente</th><th>Días de compra</th><th>Última compra</th><th>Producto más pedido</th></tr></thead>
+        <tbody id="fc-filas"></tbody>
+    </table>
+    <div class="fc-line fc-pages">
+        <span id="fc-cantidad" class="fc-sub" role="status"></span>
+        <div class="fc-tools" id="fc-navegar">
+            <button class="fc-field" type="button" id="fc-prev">Anterior</button>
+            <button class="fc-field" type="button" id="fc-next">Siguiente</button>
+        </div>
+    </div>
+    <div class="fc-help fc-sub">
+        <p>Cada celular cuenta una vez. Varias compras en una misma fecha cuentan como un día. La recurrencia exige compras en dos o más fechas del período. Estos datos no acreditan permiso para publicidad.</p>
+    </div>
+</div>
+<script>
+(() => {
+    const el = id => document.getElementById('fc-' + id);
+    const texto = (id, value) => { el(id).textContent = value; };
+    const normal = s => String(s).toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+    const botones = el('filtros').querySelectorAll('button');
+    let datos, filtro = 'todos', pagina = 0, solicitud = 0;
+    const tam = 10;
+    function pintar() {
+        if (!datos) return;
+        const q = normal(el('buscar').value.trim());
+        const orden = el('orden').value;
+        const lista = datos.clientes.filter(c => {
+            if (q && !normal(c.nombre).includes(q) && !c.telefono.slice(-4).includes(q)) return false;
+            if (filtro === 'vuelven') return c.dias_compra > 1;
+            if (filtro === 'unicos') return c.dias_compra === 1;
+            if (filtro === 'ausentes') return c.dias_desde_compra >= 30;
+            return true;
+        });
+        if (orden !== 'dias') lista.sort((a,b) => (a.dias_desde_compra-b.dias_desde_compra)*(orden==='ausencia'?-1:1));
+        const inicio = tam * pagina;
+        const max = Math.max(1, ...datos.clientes.map(c => c.dias_compra));
+        const filas = el('filas');
+        filas.replaceChildren();
+        const add = (parent,tag,value,clase) => {
+            const n = document.createElement(tag);
+            n.textContent = value;
+            if (clase) n.className = clase;
+            parent.appendChild(n);
+            return n;
+        };
+        for (const c of lista.slice(inicio,inicio+tam)) {
+            const fila = filas.insertRow();
+            const persona = fila.insertCell();
+            add(persona,'b',c.nombre);
+            add(persona,'small',c.telefono);
+            const dias = fila.insertCell();
+            dias.dataset.label='Días de compra';
+            add(dias,'b',c.dias_compra);
+            add(add(dias,'span','','fc-bar'),'i','').style.width = (100*c.dias_compra/max)+'%';
+            const fecha = fila.insertCell();
+            fecha.dataset.label='Última compra';
+            const desde = c.dias_desde_compra;
+            add(fecha,'span',desde===0?'Hoy':desde===1?'Ayer':'Hace '+desde+' días',desde>=30?'fc-old':'');
+            add(fecha,'small',c.ultima_compra.split('-').reverse().join('/'));
+            const plato = fila.insertCell();
+            plato.dataset.label='Producto más pedido';
+            plato.textContent=c.producto_preferido || 'Sin dato';
+        }
+        for (const b of botones) b.setAttribute('aria-pressed',String(b.dataset.filtro===filtro));
+        el('navegar').hidden=lista.length<=tam;
+        el('prev').disabled=pagina===0;
+        el('next').disabled=inicio+tam>=lista.length;
+        texto('cantidad',lista.length ? (inicio+1)+'–'+Math.min(inicio+tam,lista.length)+' de '+lista.length :
+            datos.contactos ? 'No hay coincidencias con estos filtros.' : 'No hay clientes identificados en este período.');
+    }
+    const primera = () => { pagina=0; pintar(); };
+    for (const b of botones) b.onclick=()=>{ filtro=b.dataset.filtro; primera(); };
+    el('buscar').oninput=primera;
+    el('orden').onchange=primera;
+    el('prev').onclick=()=>{ pagina--; pintar(); };
+    el('next').onclick=()=>{ pagina++; pintar(); };
+    window.cargarFidelizacion=async () => {
+        const n=++solicitud;
+        const dias=el('periodo').value;
+        datos=null;
+        el('datos').hidden=true;
+        el('filas').replaceChildren();
+        texto('estado','Consultando compras…');
+        try {
+            const res=await fetch(BASE+'/clientes-fidelizacion?dias='+dias,{cache:'no-store'});
+            if (!res.ok) throw new Error(res.status===401 || res.status===403 ? 'Necesitas acceso de propietario o administrador.' : 'No se pudieron consultar las compras. Pulsa Actualizar.');
+            const d=await res.json();
+            if(n!==solicitud) return;
+            if(!d.ok) throw new Error('No hay datos disponibles.');
+            datos=d;
+            const pct=d.contactos?Math.round(100*d.recurrentes/d.contactos):0;
+            texto('tasa',d.contactos?pct+'%':'—');
+            el('anillo').style.setProperty('--pct',pct+'%');
+            texto('proporcion',d.recurrentes+' de '+d.contactos+' clientes');
+            texto('total',d.contactos);
+            texto('unicos',d.contactos-d.recurrentes);
+            el('limite').hidden=!d.truncado;
+            const ausentes=el('filtros').querySelector('[data-filtro="ausentes"]');
+            ausentes.hidden=d.periodo_dias<=30;
+            ausentes.textContent=d.truncado?'30 días sin volver':'30 días sin volver ('+d.sin_volver_30+')';
+            if(ausentes.hidden && filtro==='ausentes') filtro='todos';
+            const identificados=d.lineas_cobradas-d.lineas_sin_contacto;
+            texto('cobertura', identificados+' de '+d.lineas_cobradas+' pedidos cobrados tienen nombre y celular identificables.');
+            texto('pista', d.lineas_sin_contacto ?
+                'La recurrencia excluye '+d.lineas_sin_contacto+' pedidos sin contacto identificable.' :
+                'El porcentaje se calcula solo con los clientes identificados.');
+            el('top').replaceChildren();
+            el('productos').hidden=!d.mas_vendidos.length;
+            for(const producto of d.mas_vendidos) {
+                const li=document.createElement('li');
+                const cantidad=document.createElement('b');
+                cantidad.textContent=producto.unidades+' uds.';
+                li.append(producto.nombre,cantidad);
+                el('top').append(li);
+            }
+            texto('estado','');
+            primera();
+            el('datos').hidden=false;
+        } catch(err) {
+            if(n===solicitud) texto('estado',err instanceof TypeError?'No se pudo conectar. Pulsa Actualizar.':err.message);
+        }
+    };
+    el('recargar').onclick=el('periodo').onchange=window.cargarFidelizacion;
+})();
+</script>
+</section>

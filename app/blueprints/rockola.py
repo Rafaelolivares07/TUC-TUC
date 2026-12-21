@@ -3226,6 +3226,11 @@ def _disco_subido(cancion_id):
     return hits[0] if hits else None
 
 
+def _lista_es_mia(d, yo, device_id):
+    """Mismo dueno que el CASE acceso (tercero o aparato): mis listas no se filtran."""
+    return d.get('tercero_id') == yo or (d.get('dispositivo_id') or '') == (device_id or '')
+
+
 @bp.route('/listas')
 def listas_visibles():
     """Listas visibles: mias + publicas + compartidas conmigo."""
@@ -3261,7 +3266,8 @@ def listas_visibles():
             _conectados = set(_dispositivos_conectados(conn, sala_id))
             rows = [r for r in rows
                     if '-snap-' in (_row_dict(r).get('lista_id') or '')
-                    or (_row_dict(r).get('dispositivo_id') or '') in _conectados]
+                    or (_row_dict(r).get('dispositivo_id') or '') in _conectados
+                    or _lista_es_mia(_row_dict(r), yo, device_id)]
             if _conectados:
                 _cat = conn.execute("SELECT cancion_id FROM rockola_dispositivo_canciones WHERE dispositivo_id = ANY(%s)", (list(_conectados),)).fetchall()
                 catalogo_ok = set(_row_dict(x).get('cancion_id') for x in _cat)

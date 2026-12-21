@@ -126,6 +126,9 @@
                 <button onclick="cambiarTab('visitantes')" id="tab-visitantes" class="tab-btn">
                     Visitantes
                 </button>
+                {% if puede_ver_clientes %}
+                <button onclick="cambiarTab('fidelizacion')" id="tab-fidelizacion" class="tab-btn">Clientes</button>
+                {% endif %}
                 <button onclick="cambiarTab('vendedores')" id="tab-vendedores" class="tab-btn">
                     Vendedores
                 </button>
@@ -650,6 +653,11 @@
                 </div>
             </div>
         </div>
+
+
+        {% if puede_ver_clientes %}
+        {% include 'partials/clientes_fidelizacion.html' %}
+        {% endif %}
 
         {% include 'partials/vendedores_admin_panel.html' %}
 
@@ -1276,8 +1284,9 @@ if (typeof BASE !== 'undefined' && BASE) {
     setInterval(cargarPedidosAdmin, 8000);
 }
 
+
 function cambiarTab(tab) {
-    ['catalogo', 'opcmenudia', 'menudia', 'mesas', 'cuentas', 'pedidos', 'visitantes', 'vendedores', 'personalizar', 'acceso', 'ubicacion'].forEach(t => {
+    ['catalogo', 'opcmenudia', 'menudia', 'mesas', 'cuentas', 'pedidos', 'visitantes', 'fidelizacion', 'vendedores', 'personalizar', 'acceso', 'ubicacion'].forEach(t => {
         const panel = document.getElementById(`panel-${t}`);
         const tabEl = document.getElementById(`tab-${t}`);
         if (panel) panel.classList.toggle('hidden', t !== tab);
@@ -1291,10 +1300,15 @@ function cambiarTab(tab) {
     if (tab === 'cuentas') cargarCuentasAdmin();
     if (tab === 'pedidos') cargarPedidosAdmin();
     if (tab === 'visitantes') cargarVisitantes();
+    if (tab === 'fidelizacion' && btnActivo) window.cargarFidelizacion();
     if (tab === 'vendedores') cargarVendedores();
     if (tab === 'personalizar') cargarBloquesExperiencia();
     if (tab === 'acceso') cargarCajeros();
     if (tab === 'ubicacion') iniciarMapaUbicacion();
+}
+
+if (location.hash === '#clientes' && document.getElementById('tab-fidelizacion')) {
+    cambiarTab('fidelizacion');
 }
 
 function scrollNavTabs(delta) {

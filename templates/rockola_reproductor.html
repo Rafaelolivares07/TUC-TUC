@@ -2745,6 +2745,8 @@ function crearYtPlayerInstancia(index, initialVideoId = null) {
   }
 
   try {
+    if (index === 1) ytPlayer1Ready = false;
+    else ytPlayer2Ready = false;
     const p = new YT.Player('yt-iframe-player-' + index, {
       height: '100%',
       width: '100%',
@@ -2762,9 +2764,10 @@ function crearYtPlayerInstancia(index, initialVideoId = null) {
       },
       events: {
         'onReady': function(event) {
+          if (descartarYtTardio(index, event.target)) return;
           if (index === 1) ytPlayer1Ready = true;
           if (index === 2) ytPlayer2Ready = true;
-          try { event.target.setVolume(volumenActual); } catch(e) {}
+          try { event.target.setVolume(index === activeYtIndex ? volumenActual : 0); } catch(e) {}
           if (index === activeYtIndex && window._pendingYtVideoId) {
             try {
               event.target.loadVideoById(window._pendingYtVideoId);
@@ -2833,7 +2836,17 @@ function reproducirVideoYouTube(vidId, c) {
   }
 }
 
+function descartarYtTardio(index, instancia) {
+  const vigente = index === 1 ? ytPlayer1 : ytPlayer2;
+  if (instancia === vigente && (index === activeYtIndex ? esYouTubeActual : transitioning)) return false;
+  // El iframe puede arrancar por autoplay incluso tras pasar a MP3.
+  try { instancia.setVolume(0); } catch(e) {}
+  try { instancia.stopVideo(); } catch(e) {}
+  return true;
+}
+
 function onYtPlayerStateChange(index, event) {
+  if (event.data === YT.PlayerState.PLAYING && descartarYtTardio(index, event.target)) return;
   if (index === activeYtIndex) {
     if (!esYouTubeActual || saltandoCancion) return;
     const esperado = currentCola?.find(c => c.id === cancionActual)?.youtube_url;
@@ -3084,6 +3097,7 @@ function detenerYtProgresoTimer() {
 }
 
 function detenerVideoYouTube() {
+  window._pendingYtVideoId = null;
   detenerYtProgresoTimer();
   if (ytPlayer1 && ytPlayer1Ready && typeof ytPlayer1.stopVideo === 'function') {
     try { ytPlayer1.stopVideo(); } catch(e) {}
@@ -7735,7 +7749,7 @@ async function precargarFundidoStandby(nextSong, timeLeft) {
 async function iniciarCrossfade(secs, targetSong = null) {
   if (transitioning || saltandoCancion) return;
   const nextSong = targetSong || (currentCola && currentCola[1]);
-  if (!nextSong) return;
+  if (!nextSong || nextSong.id === cancionActual) return;
   
   transitioning = true;
   const oldActiveSongId = cancionActual;

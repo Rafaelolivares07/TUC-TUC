@@ -1705,13 +1705,84 @@ def api_chat_resumen_globo():
             ''', (mids_list, mids_list, mids_list)).fetchone()
             if u:
                 ultimo = dict(u)
+        # Tareas programables pendientes para mis terceros (fechados vencidos + eventuales del mes)
+        import datetime as _dtm
+        _ahora = _dtm.datetime.now()
+        _mes = _ahora.strftime('%Y-%m')
+        _tareas = []
+        try:
+            _prows = conn.execute("""
+                SELECT p.id, p.negocio_id, p.descripcion, p.frecuencia, p.dia_mes,
+                       p.proximo_ejecutado, p.variables_h
+                FROM programaciones_contables p
+                WHERE p.activo = TRUE
+                  AND (p.variables_h->>'tipo_programacion') IN ('gasto_fechado', 'gasto_eventual')
+                ORDER BY p.proximo_ejecutado NULLS LAST, p.id
+                LIMIT 200
+            """).fetchall()
+            _tids = set()
+            for _r in _prows:
+                _v = _r['variables_h'] or {}
+                _tids.add(_r['negocio_id'])
+                if _v.get('tercero_id'):
+                    try: _tids.add(int(_v['tercero_id']))
+                    except Exception: pass
+                for _x in (_v.get('responsables') or []):
+                    try: _tids.add(int(_x))
+                    except Exception: pass
+            _tnom = {}
+            if _tids:
+                for _tr in conn.execute("SELECT id, nombre FROM terceros WHERE id = ANY(%s)", (list(_tids),)).fetchall():
+                    _tnom[_tr['id']] = _tr['nombre']
+            for _r in _prows:
+                _v = _r['variables_h'] or {}
+                _tt = _v.get('tipo_programacion')
+                _resp = []
+                for _x in (_v.get('responsables') or []):
+                    try: _resp.append(int(_x))
+                    except Exception: pass
+                if _resp and not (set(_resp) & set(mids_list)):
+                    continue
+                _ev = _v.get('eventos') or {}
+                if _tt == 'gasto_fechado':
+                    _pv = _r['proximo_ejecutado']
+                    if _pv is not None:
+                        try:
+                            if _pv.replace(tzinfo=None) > _ahora:
+                                continue
+                        except Exception:
+                            pass
+                else:
+                    if _ev.get(_mes):
+                        continue
+                _hist = [float(_e['monto']) for _e in _ev.values() if isinstance(_e, dict) and _e.get('estado') == 'causado' and _e.get('monto')]
+                _tareas.append({
+                    'id': _r['id'],
+                    'negocio_id': _r['negocio_id'],
+                    'negocio_nombre': _tnom.get(_r['negocio_id'], 'Negocio %s' % _r['negocio_id']),
+                    'tipo': 'fechado' if _tt == 'gasto_fechado' else 'eventual',
+                    'concepto': _v.get('concepto') or _r['descripcion'] or 'Gasto',
+                    'vence': _r['proximo_ejecutado'].isoformat() if _r['proximo_ejecutado'] else None,
+                    'mes': _mes,
+                    'proveedor': _tnom.get(int(_v['tercero_id'])) if _v.get('tercero_id') else None,
+                    'cuenta_debito': _v.get('cuenta_debito'),
+                    'cuenta_credito': _v.get('cuenta_credito'),
+                    'historico': {'n': len(_hist), 'min': min(_hist), 'max': max(_hist)} if _hist else None,
+                    'responsables_nombres': [_tnom.get(i, 'Tercero %s' % i) for i in _resp],
+                    'url': '/gastos-programables/%s' % _r['negocio_id']
+                })
+                if len(_tareas) >= 20:
+                    break
+        except Exception:
+            _tareas = []
         conn.close()
         return jsonify({
             'ok': True,
             'autenticado': True,
             'mi_tercero_id': mids_list[0],
             'total_no_leidos': total,
-            'ultimo': ultimo
+            'ultimo': ultimo,
+            'tareas': {'total': len(_tareas), 'items': _tareas}
         })
     except Exception as e:
         if conn: conn.close()
@@ -1908,7 +1979,8 @@ _GLOBO_CHAT_SNIPPET = """
       🔊 Probar Timbre
     </button>
   </div>
-  <iframe id="tuctuc-chat-iframe" src="about:blank" allow="microphone; camera; display-capture; autoplay; clipboard-write" style="flex:1;width:100%;max-width:100%;min-width:0;border:none;background:#f5f1e8;display:block"></iframe>
+  <div id="tuctuc-tareas" style="display:none;flex:0 0 auto;max-height:52%;overflow-y:auto;background:#fffdf7;border-bottom:1px solid #e8ddc9;padding:8px 10px;"></div>
+<iframe id="tuctuc-chat-iframe" src="about:blank" allow="microphone; camera; display-capture; autoplay; clipboard-write" style="flex:1;width:100%;max-width:100%;min-width:0;border:none;background:#f5f1e8;display:block"></iframe>
 </div>
 
 <script>
@@ -2052,6 +2124,7 @@ _GLOBO_CHAT_SNIPPET = """
     _detectarContextoRockola();
     const abrir = typeof forzar === 'boolean' ? forzar : !dr.classList.contains('open');
     dr.classList.toggle('open', abrir);
+    if (abrir) _mostrarPanelTareas();
     if (abrir && !_iframeCargado) {
       _cargarIframe('/chat2?embed=1');
     }
@@ -2185,11 +2258,123 @@ _GLOBO_CHAT_SNIPPET = """
   window.tuctucAbrirConversacionToast = function() {
     const toast = document.getElementById('tuctuc-chat-toast');
     if (toast) toast.style.display = 'none';
+    if (_ultimoToastEsTarea) { _ultimoToastEsTarea = false; window.tuctucAbrirTareas(); return; }
     const dr = document.getElementById('tuctuc-chat-drawer');
     if (dr) dr.classList.add('open');
     _cargarIframe('/chat2?embed=1' + (_ultimoTokenToast ? '&open_token=' + encodeURIComponent(_ultimoTokenToast) : ''));
   };
 
+  let _tareasPendientes = [];
+  let _ultimoToastEsTarea = false;
+  function _tareasVistasGet() {
+    try { return JSON.parse(sessionStorage.getItem('tuctuc_tareas_vistas') || '[]'); }
+    catch (e) { return []; }
+  }
+  function _tareasVistasAdd(key) {
+    try {
+      const v = _tareasVistasGet();
+      if (v.indexOf(key) < 0) { v.push(key); sessionStorage.setItem('tuctuc_tareas_vistas', JSON.stringify(v.slice(-40))); }
+    } catch (e) {}
+  }
+  function _escT(s) { return String(s === null || s === undefined ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+  function _fmtT(n) { return '$' + Number(n || 0).toLocaleString('es-CO', {maximumFractionDigits: 0}); }
+  function _mesHoyT() { return new Date().toISOString().slice(0, 7); }
+  function _tareaKey(t) { return t.tipo + ':' + t.id + ':' + (t.tipo === 'eventual' ? _mesHoyT() : (t.vence || '')); }
+  function _pintarTareas(items) {
+    const box = document.getElementById('tuctuc-tareas');
+    if (!box) return;
+    if (!items || !items.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    let h = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">' +
+      '<span style="font-size:12px;font-weight:800;color:#7c5a2e">Tareas pendientes (' + items.length + ')</span></div>';
+    items.forEach(function(t) {
+      const esF = t.tipo === 'fechado';
+      const vence = esF ? (t.vence ? t.vence.slice(0, 10) : 'este mes') : ('mes ' + (t.mes || _mesHoyT()));
+      const hist = t.historico ? ('Hist: ' + _fmtT(t.historico.min) + ' - ' + _fmtT(t.historico.max)) : 'Sin historico';
+      const resp = (t.responsables_nombres && t.responsables_nombres.length) ? t.responsables_nombres.join(', ') : 'cualquiera con permiso';
+      h += '<div style="border:1px solid #e8ddc9;border-radius:10px;padding:8px;margin-bottom:6px;background:#fff">' +
+        '<div style="font-size:12.5px;font-weight:800;color:#3f3a33">' + _escT(t.concepto) + '</div>' +
+        '<div style="font-size:11px;color:#7c5a2e;font-weight:700">' + (esF ? 'Fechado, vence ' + _escT(vence) : 'Eventual ' + _escT(vence)) + ' - ' + _escT(t.negocio_nombre || '') + '</div>' +
+        '<div style="font-size:11px;color:#6b645a">' + _escT(t.proveedor || 'Sin proveedor') + ' - ' + _escT(t.cuenta_debito || '') + ' / ' + _escT(t.cuenta_credito || '') + '</div>' +
+        '<div style="font-size:10.5px;color:#8a8378">' + _escT(hist) + ' - Resp: ' + _escT(resp) + '</div>' +
+        '<div style="display:flex;gap:6px;margin-top:6px;align-items:center">' +
+        '<input id="tuctuc-tarea-monto-' + t.id + '" type="text" inputmode="decimal" placeholder="Valor" ' +
+        'style="flex:1;min-width:0;border:1px solid #d8cdb6;border-radius:8px;padding:6px 8px;font-size:12px">' +
+        '<button onclick="tuctucTareaCausar(' + t.negocio_id + ',' + t.id + ')" ' +
+        'style="background:#7c5a2e;color:#fff;border:none;border-radius:8px;padding:6px 10px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap">' + (esF ? 'Causar' : 'Si paso') + '</button>' +
+        '<button onclick="tuctucTareaOmitir(' + t.negocio_id + ',' + t.id + ')" ' +
+        'style="background:transparent;color:#7c5a2e;border:1px solid #d8cdb6;border-radius:8px;padding:6px 10px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap">' + (esF ? 'No llego' : 'No paso') + '</button>' +
+        '</div>' +
+        '<div style="margin-top:4px"><a href="' + _escT(t.url || '#') + '" target="_blank" style="font-size:10.5px;color:#c96442;font-weight:700">Abrir en Gastos Programables</a></div>' +
+        '</div>';
+    });
+    box.innerHTML = h;
+    box.style.display = 'block';
+  }
+  function _mostrarPanelTareas() {
+    if (_tareasPendientes.length) _pintarTareas(_tareasPendientes);
+  }
+  function _parseMontoT(raw) {
+    let s = String(raw || '').trim().replace(/\s/g, '');
+    if (!s) return 0;
+    if (s.indexOf(',') >= 0 && s.indexOf('.') >= 0) s = s.replace(/\./g, '').replace(',', '.');
+    else if (s.indexOf(',') >= 0) s = s.replace(',', '.');
+    const v = parseFloat(s);
+    return isNaN(v) ? 0 : v;
+  }
+  window.tuctucTareaCausar = async function(nid, pid) {
+    const inp = document.getElementById('tuctuc-tarea-monto-' + pid);
+    const monto = _parseMontoT(inp ? inp.value : '');
+    if (!(monto > 0)) { alert('Digite un valor mayor a 0'); return; }
+    try {
+      const r = await fetch('/api/contabilidad/' + nid + '/programables/' + pid + '/causar', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({monto: monto})});
+      const dd = await r.json().catch(function() { return {}; });
+      if (!r.ok || dd.ok === false) throw new Error(dd.error || ('Error ' + r.status));
+      _pollGlobo();
+    } catch (e) { alert(e.message); }
+  };
+  window.tuctucTareaOmitir = async function(nid, pid) {
+    if (!confirm('Registrar que no paso este mes?')) return;
+    try {
+      const r = await fetch('/api/contabilidad/' + nid + '/programables/' + pid + '/omitir', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({mes: _mesHoyT()})});
+      const dd = await r.json().catch(function() { return {}; });
+      if (!r.ok || dd.ok === false) throw new Error(dd.error || ('Error ' + r.status));
+      _pollGlobo();
+    } catch (e) { alert(e.message); }
+  };
+  window.tuctucAbrirTareas = function() {
+    const dr = document.getElementById('tuctuc-chat-drawer');
+    if (dr) dr.classList.add('open');
+    _mostrarPanelTareas();
+  };
+  function _tareasPoll(t) {
+    const items = (t && t.items) || [];
+    _tareasPendientes = items;
+    const dr = document.getElementById('tuctuc-chat-drawer');
+    if (dr && dr.classList.contains('open')) _pintarTareas(items);
+    else if (!items.length) { const b = document.getElementById('tuctuc-tareas'); if (b) { b.style.display = 'none'; b.innerHTML = ''; } }
+    const vistas = _tareasVistasGet();
+    const nueva = items.find(function(x) { return vistas.indexOf(_tareaKey(x)) < 0; });
+    if (nueva && (!dr || !dr.classList.contains('open'))) {
+      _tareasVistasAdd(_tareaKey(nueva));
+      _ultimoTokenToast = '';
+      _ultimoToastEsTarea = true;
+      _tocarChimeFuerte();
+      const toast = document.getElementById('tuctuc-chat-toast');
+      if (toast) {
+        const esF = nueva.tipo === 'fechado';
+        toast.innerHTML = '<div style="font-weight:700;color:#e8856a;margin-bottom:2px">Tarea: ' +
+          _escT(nueva.concepto) + '</div><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
+          (esF ? 'Vence ' + _escT((nueva.vence || '').slice(0, 10)) + ', digite el valor' : 'Confirme si paso este mes') + ' - toque para responder</div>';
+        toast.style.display = 'block';
+        setTimeout(function() { if (toast) toast.style.display = 'none'; }, 9000);
+      }
+    }
+    if (!nueva) { /* nada nuevo: el toast de mensajes manda */ }
+  }
   async function _pollGlobo() {
     try {
       const r = await fetch('/api/chat/resumen-globo');
@@ -2197,7 +2382,8 @@ _GLOBO_CHAT_SNIPPET = """
       const d = await r.json();
       if (!d || !d.ok) return;
       const badge = document.getElementById('tuctuc-chat-badge');
-      const total = Number(d.total_no_leidos || 0);
+      const total = Number(d.total_no_leidos || 0) + Number((d.tareas && d.tareas.total) || 0);
+      _tareasPoll(d.tareas);
       if (badge) {
         if (total > 0) {
           badge.style.display = 'flex';

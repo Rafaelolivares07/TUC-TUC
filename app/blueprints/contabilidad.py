@@ -5358,6 +5358,9 @@ def api_programables(negocio_id):
                 d['modo_contrapartida'] = vars_h.get('modo_contrapartida') or ('banco' if str(vars_h.get('cuenta_credito') or '').startswith(('1110', '1120')) else 'cxp')
                 d['concepto'] = vars_h.get('concepto') or d['descripcion'] or 'Gasto programable'
                 d['nota'] = vars_h.get('nota') or ''
+                _resp_ids = [int(x) for x in (vars_h.get('responsables') or []) if x]
+                d['responsables'] = _resp_ids
+                d['responsables_nombres'] = [terceros_map.get(i, f'Tercero #{i}') for i in _resp_ids]
                 d['tipo_programacion'] = vars_h.get('tipo_programacion') or ('gasto_fijo_recurrente' if d['monto_recurrente'] > 0 else '')
                 d['eventos'] = vars_h.get('eventos') or {}
                 for k in ('ultimo_ejecutado', 'proximo_ejecutado'):
@@ -5482,9 +5485,27 @@ def api_programables(negocio_id):
                 td = conn.execute("SELECT id FROM tipos_documento_negocio WHERE negocio_id = %s LIMIT 1", (negocio_id,)).fetchone()
             tipo_doc_id = td['id'] if td else 1
 
+            responsables_raw = data.get('responsables') or []
+            if not isinstance(responsables_raw, list):
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Responsables debe ser una lista de terceros'}), 400
+            try:
+                responsables_ids = sorted({int(x) for x in responsables_raw if x})
+            except (TypeError, ValueError):
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Responsables inválidos'}), 400
+            if responsables_ids:
+                _ex = conn.execute("SELECT id FROM terceros WHERE id = ANY(%s)", (responsables_ids,)).fetchall()
+                _ex_ids = {r['id'] for r in _ex}
+                _falta = [i for i in responsables_ids if i not in _ex_ids]
+                if _falta:
+                    conn.close()
+                    return jsonify({'ok': False, 'error': 'Terceros inexistentes: %s' % ','.join(map(str, _falta))}), 400
+
             vars_h = {
                 'tipo_programacion': tipo_prog,
                 'concepto': concepto,
+                'responsables': responsables_ids,
                 'tercero_id': int(tercero_id) if tercero_id else None,
                 'centro_utilidad_id': int(centro_utilidad_id),
                 'distribucion_centros': clean_dist if len(clean_dist) > 0 else None,
@@ -5594,7 +5615,8 @@ def api_programables_causar(negocio_id, pid):
         eventos = dict(vars_dict.get('eventos') or {})
         _mes = fecha_asis.strftime('%Y-%m')
         eventos[_mes] = {'estado': 'causado', 'monto': round(monto, 2), 'comp': comp_id,
-                         'fecha': fecha_asis.isoformat()}
+                         'fecha': fecha_asis.isoformat(),
+                         'por': session.get('nombre') or f"usuario {session.get('usuario_id')}"}
         vars_dict['eventos'] = eventos
         conn.execute("""
             UPDATE programaciones_contables
@@ -5608,6 +5630,60 @@ def api_programables_causar(negocio_id, pid):
         return jsonify({'ok': True, 'comprobante_id': comp_id,
                         'proximo_ejecutado': proximo.isoformat() if proximo else None,
                         'mensaje': 'Gasto causado con éxito.'})
+    except Exception as e:
+        try: conn.rollback(); conn.close()
+        except Exception: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@bp.route('/api/contabilidad/<int:negocio_id>/programables/<int:pid>/responsables', methods=['POST'])
+def api_programables_responsables(negocio_id, pid):
+    """Reemplaza la lista de responsables (terceros) de un fechado/eventual. Cualquiera responde."""
+    if not session.get('usuario_id'):
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    from ..db import get_db_connection
+    import json as _json
+    conn = get_db_connection()
+    try:
+        data = request.get_json() or {}
+        responsables_raw = data.get('responsables') or []
+        if not isinstance(responsables_raw, list):
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Responsables debe ser una lista de terceros'}), 400
+        try:
+            responsables_ids = sorted({int(x) for x in responsables_raw if x})
+        except (TypeError, ValueError):
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Responsables inválidos'}), 400
+        prog = conn.execute("""
+            SELECT p.id, p.variables_h
+            FROM programaciones_contables p
+            WHERE p.id = %s AND p.negocio_id = %s
+        """, (pid, negocio_id)).fetchone()
+        if not prog:
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Programación no encontrada'}), 404
+        vars_dict = dict(prog['variables_h'] or {})
+        if (vars_dict.get('tipo_programacion') or '') not in ('gasto_fechado', 'gasto_eventual'):
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Solo fechados y eventuales llevan responsables'}), 400
+        if responsables_ids:
+            _ex = conn.execute("SELECT id FROM terceros WHERE id = ANY(%s)", (responsables_ids,)).fetchall()
+            _ex_ids = {r['id'] for r in _ex}
+            _falta = [i for i in responsables_ids if i not in _ex_ids]
+            if _falta:
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Terceros inexistentes: %s' % ','.join(map(str, _falta))}), 400
+        vars_dict['responsables'] = responsables_ids
+        conn.execute("UPDATE programaciones_contables SET variables_h = %s WHERE id = %s AND negocio_id = %s",
+                     (_json.dumps(vars_dict), pid, negocio_id))
+        conn.commit()
+        nombres = []
+        if responsables_ids:
+            for r in conn.execute("SELECT id, nombre FROM terceros WHERE id = ANY(%s)", (responsables_ids,)).fetchall():
+                nombres.append(r['nombre'])
+        conn.close()
+        return jsonify({'ok': True, 'responsables': responsables_ids, 'responsables_nombres': nombres})
     except Exception as e:
         try: conn.rollback(); conn.close()
         except Exception: pass
@@ -5646,7 +5722,8 @@ def api_programables_omitir(negocio_id, pid):
             conn.close()
             return jsonify({'ok': False, 'error': 'Solo fechados y eventuales se omiten por mes'}), 400
         eventos = dict(vars_dict.get('eventos') or {})
-        eventos[_mes] = {'estado': 'no_paso'}
+        eventos[_mes] = {'estado': 'no_paso',
+                         'por': session.get('nombre') or f"usuario {session.get('usuario_id')}"}
         vars_dict['eventos'] = eventos
         ahora = _dt.now()
         if _tipo == 'gasto_fechado':

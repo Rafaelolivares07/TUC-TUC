@@ -155,6 +155,12 @@
           <input id="gp-tercero-id" type="hidden">
           <div id="gp-tercero-ac" class="gp-ac hidden bg-white border border-slate-200 rounded-xl shadow-lg mt-1 max-h-56 overflow-y-auto"></div>
         </div>
+        <div id="gp-wrap-resp" class="relative sm:col-span-2">
+          <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Responsables (cualquiera responde)</label>
+          <input id="gp-resp-txt" type="text" autocomplete="off" placeholder="Buscar persona y elegir para agregar..." oninput="gpACrespInput()" onkeydown="gpACKey(event, 'resp')" class="border border-slate-200 rounded-xl px-3 py-2 w-full bg-white focus:ring-2 focus:ring-slate-400 outline-none">
+          <div id="gp-resp-ac" class="gp-ac hidden bg-white border border-slate-200 rounded-xl shadow-lg mt-1 max-h-56 overflow-y-auto"></div>
+          <div id="gp-resp-chips" class="flex flex-wrap gap-1.5 mt-2"></div>
+        </div>
         <div id="gp-wrap-monto">
           <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">Monto por período</label>
           <input id="gp-monto" type="text" inputmode="decimal" placeholder="Ej: 150000" class="no-spinners border border-slate-200 rounded-xl px-3 py-2 w-full bg-white focus:ring-2 focus:ring-slate-400 outline-none font-mono">
@@ -242,6 +248,7 @@ const GP_CENTROS = {{ centros_utilidad | tojson }};
 let gpItems = [];
 let gpTipo = 'fijo';
 let gpValorPid = null;
+let gpRespList = [];
 const GP_MES = new Date().toISOString().slice(0, 7);
 
 function gpEsc(s) {
@@ -393,6 +400,22 @@ function gpEventosRango(p) {
   return {n: vals.length, min: Math.min.apply(null, vals), max: Math.max.apply(null, vals)};
 }
 
+function gpRespChips(p) {
+  const ns = p.responsables_nombres || [];
+  if (!ns.length) return '';
+  return '<span class="block mt-1">' + ns.map(n =>
+    '<span class="inline-block px-1.5 py-px mr-1 rounded-full text-[9px] font-bold bg-slate-800 text-white">' + gpEsc(n) + '</span>'
+  ).join('') + '</span>';
+}
+function gpUltimoPor(p) {
+  const ev = p.eventos || {};
+  const meses = Object.keys(ev).sort();
+  for (let i = meses.length - 1; i >= 0; i--) {
+    const e = ev[meses[i]];
+    if (e && e.por) return e.por;
+  }
+  return '';
+}
 function gpPintarFechados(fechados) {
   const box = document.getElementById('gp-wrap-fechados');
   if (!fechados.length) {
@@ -409,13 +432,13 @@ function gpPintarFechados(fechados) {
     const r = gpEventosRango(p);
     const hist = r ? '<span class="block text-[10px] text-slate-400">Hist: ' + gpFmt(r.min) + ' – ' + gpFmt(r.max) + '</span>' : '';
     return '<tr class="border-b border-slate-100 last:border-b-0 hover:bg-slate-50/60">' +
-      '<td class="px-3 py-2.5"><span class="block font-bold text-slate-800">' + gpEsc(p.concepto) + '</span>' + hist + '</td>' +
+      '<td class="px-3 py-2.5"><span class="block font-bold text-slate-800">' + gpEsc(p.concepto) + '</span>' + hist + gpRespChips(p) + '</td>' +
       '<td class="px-3 py-2.5 text-slate-600">' + gpEsc(p.tercero_nombre || '—') + '</td>' +
       '<td class="px-3 py-2.5 text-slate-600">' + gpEsc(p.centro_nombre || '—') + '</td>' +
       '<td class="px-3 py-2.5 text-slate-600 capitalize">' + gpEsc(p.frecuencia || 'mensual') + (p.dia_mes ? ' · día ' + p.dia_mes : '') + '</td>' +
       '<td class="px-3 py-2.5 text-slate-600 font-mono text-[11px] font-bold">' + gpEsc((p.variables_h || {}).cuenta_debito || '') + '</td>' +
       '<td class="px-3 py-2.5 text-slate-600 font-mono text-[11px] font-bold">' + gpEsc((p.variables_h || {}).cuenta_credito || '') + '</td>' +
-      '<td class="px-3 py-2.5 text-center font-mono text-[11px] ' + (vencido ? 'text-amber-700 font-bold' : 'text-slate-600') + '">' + gpFmtF(p.proximo_ejecutado) + (vencido ? '<span class="block text-[10px]">Pide valor</span>' : '') + '</td>' +
+      '<td class="px-3 py-2.5 text-center font-mono text-[11px] ' + (vencido ? 'text-amber-700 font-bold' : 'text-slate-600') + '">' + gpFmtF(p.proximo_ejecutado) + (vencido ? '<span class="block text-[10px]">Pide valor</span>' : '') + (gpUltimoPor(p) ? '<span class="block text-[10px] font-sans font-normal text-slate-400">por ' + gpEsc(gpUltimoPor(p)) + '</span>' : '') + '</td>' +
       '<td class="px-3 py-2.5 text-center">' + gpEstadoBadge(p) + '</td>' +
       '<td class="px-3 py-2.5"><div class="flex items-center justify-center gap-0.5">' +
         gpBtnAccion("gpAbrirValor(" + p.id + ")", 'Digitar valor y causar', GP_SVG.editar, 'emerald') +
@@ -451,9 +474,9 @@ function gpPintarEventuales(eventuales) {
     }
     return '<tr class="border-b border-slate-100 last:border-b-0 hover:bg-slate-50/60">' +
       '<td class="px-3 py-2.5"><span class="block font-bold text-slate-800">' + gpEsc(p.concepto) + '</span>' +
-        '<span class="block text-[10px] text-slate-400">' + gpEsc((p.variables_h || {}).cuenta_debito || '') + ' → ' + gpEsc((p.variables_h || {}).cuenta_credito || '') + '</span></td>' +
+        '<span class="block text-[10px] text-slate-400">' + gpEsc((p.variables_h || {}).cuenta_debito || '') + ' → ' + gpEsc((p.variables_h || {}).cuenta_credito || '') + '</span>' + gpRespChips(p) + '</td>' +
       '<td class="px-3 py-2.5 text-slate-600">' + gpEsc(p.tercero_nombre || '—') + '</td>' +
-      '<td class="px-3 py-2.5 text-center">' + badgeMes + '</td>' +
+      '<td class="px-3 py-2.5 text-center">' + badgeMes + (ev && ev.por ? '<span class="block text-[10px] text-slate-400">por ' + gpEsc(ev.por) + '</span>' : '') + '</td>' +
       '<td class="px-3 py-2.5 num font-mono font-bold text-slate-800">' + valor + '</td>' +
       '<td class="px-3 py-2.5 text-center">' + gpEstadoBadge(p) + '</td>' +
       '<td class="px-3 py-2.5"><div class="flex items-center justify-center gap-0.5">' +
@@ -528,6 +551,10 @@ function gpAbrirModal(tipo) {
   document.getElementById('gp-inicio').value = '';
   document.getElementById('gp-nota').value = '';
   gpACLimpiar('rubro'); gpACLimpiar('cxp'); gpACLimpiar('tercero');
+  document.getElementById('gp-resp-txt').value = '';
+  document.getElementById('gp-resp-ac').classList.add('hidden');
+  gpRespList = [];
+  gpRespPaint();
   document.getElementById('gp-multi').checked = false;
   gpToggleMulti();
   const sel = document.getElementById('gp-centro');
@@ -550,6 +577,26 @@ function gpSetTipo(t) {
   document.getElementById('gp-tipo-ayuda').textContent = GP_TIPO_AYUDA[t] || '';
   document.getElementById('gp-wrap-monto').style.display = t === 'fijo' ? '' : 'none';
   document.getElementById('gp-wrap-dia').style.display = t === 'eventual' ? 'none' : '';
+  document.getElementById('gp-wrap-resp').style.display = t === 'fijo' ? 'none' : '';
+}
+function gpRespPaint() {
+  const box = document.getElementById('gp-resp-chips');
+  box.innerHTML = gpRespList.map(r =>
+    '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-900 text-white">' +
+    gpEsc(r.nombre) + ' <button type="button" onclick="gpRespDel(' + r.id + ')" class="opacity-70 hover:opacity-100">×</button></span>'
+  ).join('') || '<span class="text-[11px] text-slate-400">Sin responsables: cualquiera con permiso responde.</span>';
+}
+function gpRespAdd(id, nombre) {
+  id = parseInt(id, 10);
+  if (!id || gpRespList.some(r => r.id === id)) return;
+  gpRespList.push({id, nombre});
+  gpRespPaint();
+  document.getElementById('gp-resp-txt').value = '';
+  document.getElementById('gp-resp-ac').classList.add('hidden');
+}
+function gpRespDel(id) {
+  gpRespList = gpRespList.filter(r => r.id !== id);
+  gpRespPaint();
 }
 function gpToggleMulti() {
   const on = document.getElementById('gp-multi').checked;
@@ -589,6 +636,7 @@ async function gpGuardar() {
     cuenta_credito_id: document.getElementById('gp-cxp-id').value || null,
     cuenta_credito: document.getElementById('gp-cxp-cod').value || null,
     tercero_id: document.getElementById('gp-tercero-id').value || null,
+    responsables: gpRespList.map(r => r.id),
     monto,
     frecuencia: document.getElementById('gp-frecuencia').value,
     dia_mes: gpTipo === 'eventual' ? null : parseInt(document.getElementById('gp-dia').value || '0', 10),
@@ -664,10 +712,11 @@ async function gpCausar() {
 }
 
 /* ---------- autocomplete: rubro / cxp / tercero ---------- */
-const gpAC = {rubro: {t: null, idx: -1, items: []}, cxp: {t: null, idx: -1, items: []}, tercero: {t: null, idx: -1, items: []}};
+const gpAC = {rubro: {t: null, idx: -1, items: []}, cxp: {t: null, idx: -1, items: []}, tercero: {t: null, idx: -1, items: []}, resp: {t: null, idx: -1, items: []}};
 function gpACrubroInput() { gpACDeb('rubro', gpACrubroGo); }
 function gpACcxpInput() { gpACDeb('cxp', gpACcxpGo); }
 function gpACterceroInput() { gpACDeb('tercero', gpACterceroGo); }
+function gpACrespInput() { gpACDeb('resp', gpACrespGo); }
 function gpACDeb(cual, fn) {
   clearTimeout(gpAC[cual].t);
   gpAC[cual].t = setTimeout(fn, 280);
@@ -752,9 +801,37 @@ async function gpACterceroGo() {
     list.classList.remove('hidden');
   } catch (e) { /* silencio */ }
 }
+async function gpACrespGo() {
+  const q = document.getElementById('gp-resp-txt').value.trim();
+  const list = document.getElementById('gp-resp-ac');
+  if (q.length < 2) { list.classList.add('hidden'); return; }
+  try {
+    const r = await fetch('/api/inventario/terceros/buscar?q=' + encodeURIComponent(q));
+    const raw = await r.json();
+    const items = (Array.isArray(raw) ? raw : []).slice(0, 12);
+    gpAC.resp.items = items;
+    gpAC.resp.idx = -1;
+    if (!items.length) {
+      list.innerHTML = '<div class="px-3 py-2 text-xs text-slate-400 italic">Sin coincidencias.</div>';
+    } else {
+      list.innerHTML = items.map((t, i) =>
+        '<div class="gp-ac-item px-3 py-2 hover:bg-slate-100 cursor-pointer text-xs border-b border-slate-100" data-i="' + i + '">' +
+        '<span class="font-bold text-slate-800 block">' + gpEsc(t.nombre) + '</span>' +
+        (t.telefono ? '<span class="text-[10px] text-slate-500 font-mono">' + gpEsc(t.telefono) + '</span>' : '') + '</div>').join('');
+      list.querySelectorAll('.gp-ac-item').forEach(el => {
+        el.addEventListener('mousedown', e => { e.preventDefault(); gpACElegir('resp', parseInt(el.dataset.i, 10)); });
+      });
+    }
+    list.classList.remove('hidden');
+  } catch (e) { /* silencio */ }
+}
 function gpACElegir(cual, i) {
   const it = gpAC[cual].items[i];
   if (!it) return;
+  if (cual === 'resp') {
+    gpRespAdd(it.id, it.nombre);
+    return;
+  }
   if (cual === 'rubro') {
     document.getElementById('gp-rubro-txt').value = it.cuenta_nombre || '';
     document.getElementById('gp-rubro-id').value = it.cuenta_puc_id || '';
@@ -790,7 +867,7 @@ function gpACKey(e, cual) {
   }
 }
 document.addEventListener('click', e => {
-  ['rubro', 'cxp', 'tercero'].forEach(c => {
+  ['rubro', 'cxp', 'tercero', 'resp'].forEach(c => {
     if (!e.target.closest('#gp-' + c + '-txt') && !e.target.closest('#gp-' + c + '-ac')) {
       const l = document.getElementById('gp-' + c + '-ac');
       if (l) l.classList.add('hidden');

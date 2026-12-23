@@ -4814,6 +4814,7 @@ function renderListasLocales() {
         </div>
         <div class="playlist-actions">
           <button class="playlist-mini" onclick="seleccionarListaSrv('${m.lista_id}')" title="Ver canciones">Ver</button>
+          <button class="library-btn" onclick="ponerListaSrvAhora('${m.lista_id}')" title="Sonar ahora, después o al final">▶ Ahora</button>
         </div>
         <div class="lista-canciones-exp" style="display:none; width:100%;"></div>
       </li>
@@ -5481,6 +5482,35 @@ async function ejecutarPonerLista(modo, listaId) {
   verificarCola();
 }
 
+function ponerListaSrvAhora(listaId) {
+  const l = (listasMiasSrv || []).find(x => x.lista_id === listaId);
+  if (!l || !(l.canciones || []).length) { mostrarMensaje('La lista esta vacia', 'error'); return; }
+  modalPonerTarget = { id: listaId, nombre: (l.nombre || 'Lista'), tipo: 'lista-srv' };
+  if (Array.isArray(currentCola) && currentCola.length === 0) { ejecutarPoner(MODO.REEMPLAZAR); return; }
+  const tituloEl = document.getElementById('modal-poner-titulo');
+  if (tituloEl) tituloEl.textContent = (l.nombre || 'Lista') + ' (' + (l.canciones || []).length + ')';
+  const modalEl = document.getElementById('modal-poner');
+  if (modalEl) modalEl.style.display = 'flex';
+}
+
+async function ejecutarPonerListaSrv(modo, listaId) {
+  const l = (listasMiasSrv || []).find(x => x.lista_id === listaId);
+  if (!l || !(l.canciones || []).length) { mostrarMensaje('La lista esta vacia', 'error'); return; }
+  if (modo === MODO.REEMPLAZAR) await limpiarColaActual();
+  const hues = mapaHuellas();
+  const items = [];
+  let fuera = 0;
+  for (const s of (l.canciones || [])) {
+    const loc = hues[s.cancion_id];
+    if (!loc) { fuera++; continue; }
+    items.push(await encolarCancionLocal(loc));
+  }
+  if (modo === MODO.DESPUES) currentCola.splice(1, 0, ...items);
+  else for (const it of items) currentCola.push(it);
+  renderCola(currentCola);
+  mostrarMensaje(items.length ? (l.nombre + ': ' + items.length + ' en cola' + (fuera ? ', ' + fuera + ' no estan en este aparato' : '')) : 'Ninguna cancion disponible en este dispositivo', items.length ? 'ok' : 'error');
+  verificarCola();
+}
 function abrirModalPonerLista(id) {
   const lista = playlistsLocales.find(p => p.id === id);
   if (!lista || !(lista.canciones || []).length) { mostrarMensaje('La lista esta vacia', 'error'); return; }
@@ -5524,6 +5554,10 @@ function ejecutarPoner(modo) {
 
   if (target.tipo === 'lista') {
     ejecutarPonerLista(modo, target.id);
+    return;
+  }
+  if (target.tipo === 'lista-srv') {
+    ejecutarPonerListaSrv(modo, target.id);
     return;
   }
   if (target.tipo === 'youtube') {

@@ -898,16 +898,20 @@ def _ejecutar_asiento_amortizacion(conn, prog_row, vars_dict):
     return new_comp_id
 
 
-def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override=None):
+def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override=None, monto_override=None):
     """
     Ejecuta la causación periódica de un gasto fijo / suscripción sin desembolso previo.
     Genera:
     - Asiento contable: Débito Gasto (51/52) vs Crédito Cuenta por Pagar (2335/2205).
     - Registro vivo en saldo_por_documentos para control de cartera/pago posterior.
+    monto_override permite causar fechados/eventuales con el valor digitado (sin tocar el fijo).
     """
     from datetime import date
     negocio_id = prog_row['negocio_id']
-    monto = float(vars_dict.get('monto_recurrente') or vars_dict.get('monto') or 0.0)
+    if monto_override is not None:
+        monto = float(monto_override or 0.0)
+    else:
+        monto = float(vars_dict.get('monto_recurrente') or vars_dict.get('monto') or 0.0)
     if monto <= 0:
         return None
 
@@ -1157,7 +1161,17 @@ def verificar_y_ejecutar_programaciones(conn=None, app=None, forzar=False):
                     if ejecutados:
                         _cerrar_reporte_programacion(conn, p)
 
-                elif vars_dict.get('tipo_programacion') == 'gasto_fijo_recurrente' or vars_dict.get('monto_recurrente'):
+                elif vars_dict.get('tipo_programacion') == 'gasto_eventual' or (vars_dict.get('tipo_programacion') == 'gasto_fechado' and not float(vars_dict.get('monto_recurrente') or vars_dict.get('monto') or 0.0)):
+                    # Gastos programables: el eventual nunca causa solo (checklist mensual);
+                    # el fechado sin valor avisa en agenda y espera digitación. Sin catch-up.
+                    if vars_dict.get('tipo_programacion') == 'gasto_eventual':
+                        resultado = 'eventual (checklist mensual)'
+                        proximo = p['proximo_ejecutado']
+                    else:
+                        resultado = 'espera_valor (digitar monto)'
+                        proximo = p['proximo_ejecutado']
+                        _reportar_fallo_programacion(conn, p, 'Digitar valor para causar')
+                elif vars_dict.get('tipo_programacion') in ('gasto_fijo_recurrente', 'gasto_fechado') or vars_dict.get('monto_recurrente'):
                     # Catch-up: ejecutar todos los vencimientos atrasados (tope 36),
                     # cada asiento fechado a su vencimiento, periodo por periodo.
                     ejecutados_gf = []
@@ -2391,6 +2405,69 @@ def tesoreria_standalone(negocio_id=None):
 
         conn.close()
         return render_template('tesoreria.html',
+                               negocio_id=negocio_id,
+                               negocio_nombre=negocio_nombre,
+                               centros_utilidad=centros,
+                               centro_activo=centro_activo,
+                               volver_url='/inicio')
+    except Exception as e:
+        try: conn.close()
+        except Exception: pass
+        return f"Error: {e}", 500
+
+
+@bp.route('/gastos-programables')
+@bp.route('/gastos-programables/<int:negocio_id>')
+def gastos_programables_standalone(negocio_id=None):
+    """Vista corporativa independiente de Gastos Programables: fijos, fechados sin valor y eventuales."""
+    if not session.get('usuario_id'):
+        return __import__('flask').redirect('/login')
+    from ..db import get_db_connection
+    try:
+        conn = get_db_connection()
+        _asegurar_tablas(conn)
+        if not negocio_id:
+            negocio_activo = session.get('negocio_activo')
+            if negocio_activo and isinstance(negocio_activo, dict) and negocio_activo.get('id'):
+                negocio_id = negocio_activo['id']
+            elif session.get('negocio_id'):
+                negocio_id = session.get('negocio_id')
+            else:
+                n_row = conn.execute("SELECT id FROM negocios WHERE activo = TRUE ORDER BY id ASC LIMIT 1").fetchone()
+                if not n_row:
+                    n_row = conn.execute("SELECT id FROM terceros WHERE (es_empresa = TRUE OR es_proveedor = TRUE OR tipo_tercero = 'negocio') ORDER BY id ASC LIMIT 1").fetchone()
+                if n_row:
+                    negocio_id = n_row['id']
+                else:
+                    conn.close()
+                    return "No hay negocios registrados", 404
+
+        negocio = conn.execute(
+            "SELECT nombre FROM terceros WHERE id=%s LIMIT 1",
+            (negocio_id,)
+        ).fetchone()
+        negocio_nombre = negocio['nombre'] if (negocio and negocio['nombre']) else f"Negocio #{negocio_id}"
+
+        centros_rows = conn.execute("""
+            SELECT id, codigo, nombre, tipo, color_badge, imagen_url, telefono, direccion
+            FROM centros_utilidad
+            WHERE negocio_id = %s AND activo = TRUE
+            ORDER BY id ASC
+        """, (negocio_id,)).fetchall()
+        centros = [dict(c) for c in centros_rows]
+
+        centro_activo_id = session.get('centro_utilidad_id')
+        centro_activo = None
+        if centro_activo_id:
+            for c in centros:
+                if str(c['id']) == str(centro_activo_id):
+                    centro_activo = c
+                    break
+        if not centro_activo and centros:
+            centro_activo = centros[0]
+
+        conn.close()
+        return render_template('gastos_programables.html',
                                negocio_id=negocio_id,
                                negocio_nombre=negocio_nombre,
                                centros_utilidad=centros,
@@ -5216,6 +5293,382 @@ def api_suscripciones_ejecutar_ahora(negocio_id, pid):
         return jsonify({'ok': False, 'error': str(e)}), 500
 
 
+
+
+# ── API: Gastos Programables (fijos + fechados sin valor + eventuales) ───────
+
+_TIPOS_PROGRAMABLES = {
+    'fijo': 'gasto_fijo_recurrente',
+    'fechado': 'gasto_fechado',
+    'eventual': 'gasto_eventual',
+}
+
+
+@bp.route('/api/contabilidad/<int:negocio_id>/programables', methods=['GET', 'POST'])
+def api_programables(negocio_id):
+    if not session.get('usuario_id'):
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    from ..db import get_db_connection
+    import json as _json
+    import datetime as _datetime
+    conn = get_db_connection()
+    try:
+        _asegurar_tablas(conn)
+        if request.method == 'GET':
+            rows = conn.execute("""
+                SELECT p.id, p.tipo_doc_id, t.codigo AS tipo_doc_codigo, t.nombre AS tipo_doc_nombre,
+                       p.descripcion, p.frecuencia, p.dia_semana, p.dia_mes,
+                       p.hora::text AS hora, p.variables_h, p.activo,
+                       p.ultimo_ejecutado, p.proximo_ejecutado, p.ultimo_resultado
+                FROM programaciones_contables p
+                JOIN tipos_documento_negocio t ON t.id = p.tipo_doc_id
+                WHERE p.negocio_id = %s
+                  AND (
+                    (p.variables_h->>'tipo_programacion') IN ('gasto_fijo_recurrente', 'gasto_fechado', 'gasto_eventual')
+                    OR (p.variables_h->>'monto_recurrente') IS NOT NULL
+                  )
+                ORDER BY p.id DESC
+            """, (negocio_id,)).fetchall()
+
+            terceros_rows = conn.execute("SELECT id, nombre FROM terceros").fetchall()
+            terceros_map = {r['id']: r['nombre'] for r in terceros_rows}
+            centros_map = {r['id']: r['nombre'] for r in conn.execute("SELECT id, nombre FROM centros_utilidad WHERE negocio_id = %s", (negocio_id,)).fetchall()}
+
+            items = []
+            _cods = sorted({str((r['variables_h'] or {}).get(k) or '') for r in rows for k in ('cuenta_credito', 'cuenta_debito')} - {''})
+            _nom = {}
+            if _cods:
+                for _cr in conn.execute("SELECT codigo, nombre FROM cuentas_puc WHERE codigo = ANY(%s) AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL)", (_cods, negocio_id)).fetchall():
+                    _nom.setdefault(_cr['codigo'], _cr['nombre'])
+            for r in rows:
+                d = dict(r)
+                vars_h = d.get('variables_h') or {}
+                t_id = vars_h.get('tercero_id')
+                cu_id = vars_h.get('centro_utilidad_id') or 1
+                dist_c = vars_h.get('distribucion_centros') or []
+                d['distribucion_centros'] = dist_c
+                d['tercero_nombre'] = terceros_map.get(t_id, vars_h.get('tercero_nombre') or 'Sin tercero')
+                if dist_c and len(dist_c) > 0:
+                    d['centro_nombre'] = f"Distribuido ({len(dist_c)} sedes)"
+                else:
+                    d['centro_nombre'] = centros_map.get(cu_id, f'Sede #{cu_id}')
+                d['monto_recurrente'] = float(vars_h.get('monto_recurrente') or vars_h.get('monto') or 0.0)
+                d['cuenta_credito_nombre'] = _nom.get(str(vars_h.get('cuenta_credito') or ''), '')
+                d['cuenta_debito_nombre'] = _nom.get(str(vars_h.get('cuenta_debito') or ''), '')
+                d['modo_contrapartida'] = vars_h.get('modo_contrapartida') or ('banco' if str(vars_h.get('cuenta_credito') or '').startswith(('1110', '1120')) else 'cxp')
+                d['concepto'] = vars_h.get('concepto') or d['descripcion'] or 'Gasto programable'
+                d['nota'] = vars_h.get('nota') or ''
+                d['tipo_programacion'] = vars_h.get('tipo_programacion') or ('gasto_fijo_recurrente' if d['monto_recurrente'] > 0 else '')
+                d['eventos'] = vars_h.get('eventos') or {}
+                for k in ('ultimo_ejecutado', 'proximo_ejecutado'):
+                    if d[k]:
+                        d[k] = d[k].isoformat()
+                items.append(d)
+
+            conn.close()
+            return jsonify({'ok': True, 'programables': items})
+
+        else:  # POST: programar fijo / fechado / eventual
+            data = request.get_json() or {}
+            tipo_corto = (data.get('tipo') or 'fijo').strip().lower()
+            if tipo_corto not in _TIPOS_PROGRAMABLES:
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Tipo inválido (fijo, fechado o eventual)'}), 400
+            tipo_prog = _TIPOS_PROGRAMABLES[tipo_corto]
+            concepto = (data.get('concepto') or '').strip().upper()
+            monto = float(data.get('monto') or 0.0)
+            frecuencia = data.get('frecuencia') or 'mensual'
+            try:
+                dia_mes = int(data.get('dia_mes')) if data.get('dia_mes') not in (None, '') else None
+            except (TypeError, ValueError):
+                dia_mes = -1
+            tercero_id = data.get('tercero_id')
+            centro_utilidad_id = data.get('centro_utilidad_id') or 1
+            nota = (data.get('nota') or '').strip()
+            distribucion_centros_raw = data.get('distribucion_centros') or []
+
+            if not concepto:
+                conn.close()
+                return jsonify({'ok': False, 'error': 'El concepto o nombre del gasto es obligatorio'}), 400
+            if tipo_corto == 'fijo' and monto <= 0:
+                conn.close()
+                return jsonify({'ok': False, 'error': 'El monto por período debe ser mayor a cero'}), 400
+            if tipo_corto in ('fijo', 'fechado') and (dia_mes is None or dia_mes < 1 or dia_mes > 31):
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Día del mes inválido (1-31)'}), 400
+            if tipo_corto == 'eventual' and dia_mes is not None and (dia_mes < 1 or dia_mes > 31):
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Día del mes inválido (1-31)'}), 400
+
+            clean_dist = []
+            if isinstance(distribucion_centros_raw, list) and len(distribucion_centros_raw) > 0:
+                tot_dist_monto = 0.0
+                for item in distribucion_centros_raw:
+                    cid = int(item.get('centro_utilidad_id') or item.get('id') or 1)
+                    c_monto = float(item.get('monto') or 0.0)
+                    c_pct = float(item.get('porcentaje') or item.get('pct') or 0.0)
+                    c_nom = str(item.get('centro_nombre') or item.get('nombre') or '').strip()
+                    if c_monto > 0 or c_pct > 0:
+                        tot_dist_monto += c_monto
+                        clean_dist.append({
+                            'centro_utilidad_id': cid,
+                            'centro_nombre': c_nom,
+                            'monto': round(c_monto, 2),
+                            'porcentaje': round(c_pct, 2)
+                        })
+                if clean_dist and monto > 0 and abs(tot_dist_monto - monto) > 1.0:
+                    conn.close()
+                    return jsonify({'ok': False, 'error': f'La suma de las sedes (${tot_dist_monto:,.2f}) no coincide con el monto total (${monto:,.2f})'}), 400
+
+            cuenta_puc_id = data.get('cuenta_puc_id')
+            cuenta_debito = (data.get('cuenta_debito') or '').strip()
+            cta_deb_cod = None
+            if cuenta_puc_id:
+                cta_row = conn.execute("SELECT codigo FROM cuentas_puc WHERE id = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) LIMIT 1", (cuenta_puc_id, negocio_id)).fetchone()
+                if cta_row and cta_row['codigo']:
+                    cta_deb_cod = cta_row['codigo']
+            elif cuenta_debito:
+                cta_deb_cod = cuenta_debito
+            if not cta_deb_cod:
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Seleccione la cuenta del gasto'}), 400
+
+            _cred_id = data.get('cuenta_credito_id')
+            _cred_cod = (data.get('cuenta_credito') or '').strip()
+            cta_cred_cod = None
+            if _cred_id:
+                _cred_row = conn.execute("SELECT id, codigo FROM cuentas_puc WHERE id = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) AND acepta_movimiento = true AND activo = true LIMIT 1", (_cred_id, negocio_id)).fetchone()
+                if not _cred_row:
+                    conn.close()
+                    return jsonify({'ok': False, 'error': 'La cuenta contrapartida elegida no existe o no acepta movimientos'}), 400
+                cta_cred_cod = _cred_row['codigo']
+            elif _cred_cod:
+                _cred_row = conn.execute("SELECT id, codigo FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) AND acepta_movimiento = true AND activo = true LIMIT 1", (_cred_cod, negocio_id)).fetchone()
+                if not _cred_row:
+                    conn.close()
+                    return jsonify({'ok': False, 'error': 'La cuenta %s no existe en el plan contable: créela en Cuentas PUC antes de programar.' % _cred_cod}), 400
+                cta_cred_cod = _cred_row['codigo']
+            else:
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Seleccione la cuenta contrapartida (CxP o banco)'}), 400
+            if str(cta_cred_cod).startswith('1105'):
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Las cajas no se acreditan solas: use una cuenta bancaria (1110/1120) o una cuenta por pagar (clase 2)'}), 400
+            if not (str(cta_cred_cod).startswith('2') or str(cta_cred_cod).startswith('1110') or str(cta_cred_cod).startswith('1120')):
+                conn.close()
+                return jsonify({'ok': False, 'error': 'La contrapartida debe ser una cuenta del pasivo (clase 2) o una cuenta bancaria (1110/1120)'}), 400
+            _deb_mt = conn.execute("SELECT codigo, nombre, COALESCE(maneja_terceros, false) AS mt FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) LIMIT 1", (cta_deb_cod, negocio_id)).fetchone()
+            _cre_mt = conn.execute("SELECT codigo, nombre, COALESCE(maneja_terceros, false) AS mt FROM cuentas_puc WHERE codigo = %s AND (creada_por_negocio_id = %s OR creada_por_negocio_id IS NULL) LIMIT 1", (cta_cred_cod, negocio_id)).fetchone()
+            _piden_terc = []
+            if _deb_mt and _deb_mt['mt']:
+                _piden_terc.append('el rubro %s %s' % (_deb_mt['codigo'], (_deb_mt['nombre'] or '').strip()))
+            if _cre_mt and _cre_mt['mt']:
+                _piden_terc.append('la contrapartida %s %s' % (_cre_mt['codigo'], (_cre_mt['nombre'] or '').strip()))
+            if _piden_terc and not tercero_id:
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Proveedor obligatorio: %s %s.' % (' y '.join(_piden_terc), 'exigen tercero' if len(_piden_terc) > 1 else 'exige tercero')}), 400
+            _tercero_omitido = False
+            if not _piden_terc and tercero_id:
+                tercero_id = None
+                _tercero_omitido = True
+            _es_banco_td = str(cta_cred_cod).startswith(('1110', '1120'))
+            _orden_td = ['COMP_EGRESO', 'CAU', 'CXP', 'GAS'] if _es_banco_td else ['CAU', 'CXP', 'GAS']
+            td = None
+            for _c in _orden_td:
+                td = conn.execute("SELECT id FROM tipos_documento_negocio WHERE negocio_id = %s AND codigo = %s LIMIT 1", (negocio_id, _c)).fetchone()
+                if td:
+                    break
+            if not td:
+                td = conn.execute("SELECT id FROM tipos_documento_negocio WHERE negocio_id = %s LIMIT 1", (negocio_id,)).fetchone()
+            tipo_doc_id = td['id'] if td else 1
+
+            vars_h = {
+                'tipo_programacion': tipo_prog,
+                'concepto': concepto,
+                'tercero_id': int(tercero_id) if tercero_id else None,
+                'centro_utilidad_id': int(centro_utilidad_id),
+                'distribucion_centros': clean_dist if len(clean_dist) > 0 else None,
+                'cuenta_debito': cta_deb_cod,
+                'cuenta_puc_id': int(cuenta_puc_id) if cuenta_puc_id else None,
+                'cuenta_credito': cta_cred_cod,
+                'modo_contrapartida': 'banco' if str(cta_cred_cod).startswith(('1110', '1120')) else 'cxp',
+                'cuenta_puc_credito_id': int(_cred_id) if _cred_id else None,
+                'nota': nota,
+                'eventos': {}
+            }
+            if tipo_corto == 'fijo':
+                vars_h['monto_recurrente'] = monto
+
+            _pref = {'fijo': 'Gasto Fijo', 'fechado': 'Gasto Fechado', 'eventual': 'Gasto Eventual'}[tipo_corto]
+            hora_val = _datetime.time(8, 0)
+            if tipo_corto == 'eventual':
+                proximo = None
+            else:
+                _primera = (data.get('primera_fecha') or '').strip()
+                if _primera:
+                    try:
+                        _desde = _datetime.datetime.strptime(_primera[:10], '%Y-%m-%d')
+                    except Exception:
+                        conn.close()
+                        return jsonify({'ok': False, 'error': 'Primera fecha inválida (use YYYY-MM-DD)'}), 400
+                    proximo = _calcular_proximo(frecuencia, None, dia_mes, hora_val, desde=_desde)
+                else:
+                    proximo = _calcular_proximo(frecuencia, None, dia_mes, hora_val)
+
+            row = conn.execute("""
+                INSERT INTO programaciones_contables
+                    (negocio_id, tipo_doc_id, descripcion, frecuencia, dia_semana, dia_mes,
+                     hora, variables_h, activo, proximo_ejecutado)
+                VALUES (%s, %s, %s, %s, NULL, %s, '08:00', %s, TRUE, %s)
+                RETURNING id
+            """, (negocio_id, tipo_doc_id, f"{_pref}: {concepto}", frecuencia, dia_mes,
+                  _json.dumps(vars_h), proximo)).fetchone()
+
+            conn.commit()
+            conn.close()
+            return jsonify({'ok': True, 'id': row['id'], 'mensaje': 'Gasto programado con éxito.',
+                            'proximo_ejecutado': proximo.isoformat() if proximo else None,
+                            'tercero_omitido': _tercero_omitido})
+
+    except Exception as e:
+        try: conn.rollback(); conn.close()
+        except Exception: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@bp.route('/api/contabilidad/<int:negocio_id>/programables/<int:pid>/causar', methods=['POST'])
+def api_programables_causar(negocio_id, pid):
+    """Causa un fechado/eventual con el valor digitado (fecha de su vencimiento o la indicada)."""
+    if not session.get('usuario_id'):
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    from ..db import get_db_connection
+    import json as _json
+    import datetime as _datetime
+    conn = get_db_connection()
+    try:
+        data = request.get_json() or {}
+        try:
+            monto = float(data.get('monto') or 0.0)
+        except (TypeError, ValueError):
+            monto = 0.0
+        if monto <= 0:
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Digite un monto mayor a cero'}), 400
+        prog = conn.execute("""
+            SELECT p.*, t.codigo AS tipo_codigo
+            FROM programaciones_contables p
+            JOIN tipos_documento_negocio t ON t.id = p.tipo_doc_id
+            WHERE p.id = %s AND p.negocio_id = %s
+        """, (pid, negocio_id)).fetchone()
+        if not prog:
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Programación no encontrada'}), 404
+        vars_dict = dict(prog['variables_h'] or {})
+        _tipo = vars_dict.get('tipo_programacion') or ''
+        if _tipo not in ('gasto_fechado', 'gasto_eventual'):
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Solo fechados y eventuales se causan con valor digitado'}), 400
+        _fv = (data.get('fecha') or '').strip()
+        if _fv:
+            try:
+                fecha_asis = _datetime.datetime.strptime(_fv[:10], '%Y-%m-%d').date()
+            except Exception:
+                conn.close()
+                return jsonify({'ok': False, 'error': 'Fecha inválida (use YYYY-MM-DD)'}), 400
+        elif _tipo == 'gasto_fechado' and prog['proximo_ejecutado']:
+            _pv = prog['proximo_ejecutado']
+            fecha_asis = _pv.date() if hasattr(_pv, 'date') else _pv
+        else:
+            fecha_asis = _datetime.date.today()
+        comp_id = _ejecutar_asiento_gasto_recurrente(conn, prog, vars_dict, fecha_override=fecha_asis, monto_override=monto)
+        if not comp_id:
+            conn.rollback()
+            conn.close()
+            return jsonify({'ok': False, 'error': 'No fue posible generar el comprobante. Verifique las cuentas.'}), 400
+        ahora = _dt.now()
+        if _tipo == 'gasto_fechado':
+            _base_venc = prog['proximo_ejecutado'] or _datetime.datetime.combine(fecha_asis, _datetime.time(8, 0))
+            proximo = _calcular_proximo(prog['frecuencia'], prog['dia_semana'], prog['dia_mes'], prog['hora'], desde=_base_venc)
+        else:
+            proximo = prog['proximo_ejecutado']
+        eventos = dict(vars_dict.get('eventos') or {})
+        _mes = fecha_asis.strftime('%Y-%m')
+        eventos[_mes] = {'estado': 'causado', 'monto': round(monto, 2), 'comp': comp_id,
+                         'fecha': fecha_asis.isoformat()}
+        vars_dict['eventos'] = eventos
+        conn.execute("""
+            UPDATE programaciones_contables
+            SET ultimo_ejecutado = %s, proximo_ejecutado = %s,
+                ultimo_resultado = 'ok causado manual', variables_h = %s
+            WHERE id = %s
+        """, (ahora, proximo, _json.dumps(vars_dict), pid))
+        conn.commit()
+        _cerrar_reporte_programacion(conn, prog)
+        conn.close()
+        return jsonify({'ok': True, 'comprobante_id': comp_id,
+                        'proximo_ejecutado': proximo.isoformat() if proximo else None,
+                        'mensaje': 'Gasto causado con éxito.'})
+    except Exception as e:
+        try: conn.rollback(); conn.close()
+        except Exception: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@bp.route('/api/contabilidad/<int:negocio_id>/programables/<int:pid>/omitir', methods=['POST'])
+def api_programables_omitir(negocio_id, pid):
+    """Registra explícitamente que un eventual/fechado NO ocurrió en el mes (ausencia decidida, no olvido)."""
+    if not session.get('usuario_id'):
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    from ..db import get_db_connection
+    import json as _json
+    import datetime as _datetime
+    conn = get_db_connection()
+    try:
+        data = request.get_json() or {}
+        _mes = (data.get('mes') or '').strip() or _datetime.date.today().strftime('%Y-%m')
+        try:
+            _datetime.datetime.strptime(_mes + '-01', '%Y-%m-%d')
+        except Exception:
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Mes inválido (use YYYY-MM)'}), 400
+        prog = conn.execute("""
+            SELECT p.*, t.codigo AS tipo_codigo
+            FROM programaciones_contables p
+            JOIN tipos_documento_negocio t ON t.id = p.tipo_doc_id
+            WHERE p.id = %s AND p.negocio_id = %s
+        """, (pid, negocio_id)).fetchone()
+        if not prog:
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Programación no encontrada'}), 404
+        vars_dict = dict(prog['variables_h'] or {})
+        _tipo = vars_dict.get('tipo_programacion') or ''
+        if _tipo not in ('gasto_fechado', 'gasto_eventual'):
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Solo fechados y eventuales se omiten por mes'}), 400
+        eventos = dict(vars_dict.get('eventos') or {})
+        eventos[_mes] = {'estado': 'no_paso'}
+        vars_dict['eventos'] = eventos
+        ahora = _dt.now()
+        if _tipo == 'gasto_fechado':
+            _base_venc = prog['proximo_ejecutado'] or ahora
+            proximo = _calcular_proximo(prog['frecuencia'], prog['dia_semana'], prog['dia_mes'], prog['hora'], desde=_base_venc)
+        else:
+            proximo = prog['proximo_ejecutado']
+        conn.execute("""
+            UPDATE programaciones_contables
+            SET ultimo_ejecutado = %s, proximo_ejecutado = %s,
+                ultimo_resultado = 'omitido por usuario', variables_h = %s
+            WHERE id = %s
+        """, (ahora, proximo, _json.dumps(vars_dict), pid))
+        conn.commit()
+        _cerrar_reporte_programacion(conn, prog)
+        conn.close()
+        return jsonify({'ok': True, 'mensaje': 'Ausencia registrada.',
+                        'proximo_ejecutado': proximo.isoformat() if proximo else None})
+    except Exception as e:
+        try: conn.rollback(); conn.close()
+        except Exception: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
 
 
 # ── API: Amortizaciones Programadas (Diferidos / Activos) ───────

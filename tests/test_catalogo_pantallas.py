@@ -67,25 +67,25 @@ class _Conn:
         self.commits += 1
 
 
-# 1. semilla inserta 83 filas nuevas (82 + 1 rockola biblioteca 20/12)
+# 1. semilla inserta 84 filas nuevas (83 + 1 gastos programables 23/12)
 c = _Conn(existe=False)
 _asegurar_pantallas_catalogo(c)
 stmts = ' '.join(c.stmts)
 check('seed crea tabla', 'CREATE TABLE IF NOT EXISTS pantallas' in stmts)
 check('seed 8 columnas', stmts.count('ADD COLUMN IF NOT EXISTS') == 8)
 check('seed indice unico', 'ux_pantallas_clave' in stmts)
-check('seed 83 inserts', sum('INSERT INTO pantallas' in s for s in c.stmts) == 83)
+check('seed 84 inserts', sum('INSERT INTO pantallas' in s for s in c.stmts) == 84)
 _dels = [s for s in c.stmts if s.strip().startswith('DELETE')]
-check('seed delete solo huerfanos', len(_dels) == 83 and all('NOT EXISTS (SELECT 1 FROM permisos_terceros' in s for s in _dels))
+check('seed delete solo huerfanos', len(_dels) == 84 and all('NOT EXISTS (SELECT 1 FROM permisos_terceros' in s for s in _dels))
 check('seed commit', c.commits == 1)
-check('datos 83', len(_CATALOGO_PANTALLAS) == 83)
-check('datos 54+29', sum(1 for f in _CATALOGO_PANTALLAS if f[9]) == 54)
+check('datos 84', len(_CATALOGO_PANTALLAS) == 84)
+check('datos 55+29', sum(1 for f in _CATALOGO_PANTALLAS if f[9]) == 55)
 
 # 2. semilla con todo existente rellena huecos sin insertar
 c = _Conn(existe=True)
 _asegurar_pantallas_catalogo(c)
 check('backfill sin inserts', not any('INSERT INTO pantallas' in s for s in c.stmts))
-check('backfill 83 por-ID', sum('UPDATE pantallas SET clave =' in s for s in c.stmts) == 83)
+check('backfill 84 por-ID', sum('UPDATE pantallas SET clave =' in s for s in c.stmts) == 84)
 
 # 3. constructor de URL
 check('tpl pagina', _url_pantalla({'url_tpl': '/contabilidad/{nid}', 'endpoint': 'x', 'query': None}, 59, None) == '/contabilidad/59')

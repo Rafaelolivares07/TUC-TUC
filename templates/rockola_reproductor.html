@@ -814,6 +814,16 @@ audio { width: 100%; filter: invert(1) hue-rotate(180deg); opacity: .75; }
   text-align: right;
   flex-shrink: 0;
 }
+.estado-play { min-height:22px; text-align:center; font:600 14px/1.45 system-ui,sans-serif; color:#b6cce5; margin:0 4px 8px; overflow-wrap:anywhere; }
+.estado-play[data-fase="cargando"] { color:#7aeaff; }
+.estado-play[data-fase="sonando"] { color:#58e5ae; }
+.estado-play:is([data-fase="bloqueado"],[data-fase="fallo"]) { color:#ffd084; }
+.btn-play-main[aria-busy="true"] { cursor:wait; }
+.btn-play-main[aria-busy="true"] > span { display:none!important; }
+.btn-play-main[aria-busy="true"]::after { content:""; width:38px; height:38px; border:5px solid #06224544; border-top-color:#062245; border-radius:50%; animation:giroCarga .9s linear infinite; }
+@media(prefers-reduced-motion:reduce){.btn-play-main[aria-busy="true"]::after { animation:none; }}
+#tv-estado-play { font-size:clamp(16px,2vw,32px); text-align:left; }
+#tv-play-manual { padding:12px 22px; border:0; border-radius:24px; background:#65e2ff; color:#061833; font-weight:800; cursor:pointer; }
 .player-controls {
   display: flex;
   align-items: center;
@@ -1439,7 +1449,7 @@ input:checked + .slider:before {
         </div>
 
         <div style="display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:2px;">
-          <span class="np-label" style="margin-bottom:0;">Sonando ahora</span>
+          <span class="np-label" id="titulo-play" style="margin-bottom:0;">En la sala</span>
           <span id="badge-repetir-cancion" onclick="toggleModoRepetirCancionDirecto()" style="display:none; cursor:pointer; font-size:10px; font-weight:800; padding:2px 8px; border-radius:12px; background:rgba(0,212,255,0.18); border:1px solid var(--ac1); color:var(--ac1); box-shadow:0 0 10px rgba(0,212,255,0.4); transition:all 0.25s;" title="Canción programada para repetir 1 vez. Toca para desactivar">
             🔂 Repetir 1x
           </span>
@@ -1492,6 +1502,7 @@ input:checked + .slider:before {
           </button>
         </div>
 
+    <div class="estado-play" id="estado-play" role="status">Agrega una canción para empezar</div>
         <!-- Modos de reproducción: viven en la pantalla Control (rockola_control.html). El motor los lee del servidor. -->
         <!-- Dos elementos audio invisibles alternantes -->
         <audio id="player1" style="display:none;"></audio>
@@ -1987,6 +1998,7 @@ input:checked + .slider:before {
       </button>
     </div>
 
+    <div class="estado-play" id="fs-estado-play" role="status">Agrega una canción para empezar</div>
     <!-- Modos de animación -->
     <div id="visualizer-mode-bar" style="display:flex; gap:6px; flex-wrap:wrap; justify-content:center;">
       <button onclick="cambiarModoVisualizer('vinilo')" class="viz-mode-btn" data-mode="vinilo">Vinilo</button>
@@ -2410,6 +2422,7 @@ async function activar(skipUnlock = false) {
     p.addEventListener('ended', handlePlayerEnded);
     p.addEventListener('timeupdate', handlePlayerTimeUpdate);
     p.addEventListener('error', handlePlayerError);
+    for (const tipo of ['waiting','stalled','playing']) p.addEventListener(tipo, eventoAudioPlay);
   });
 
   player.play().catch(() => {});
@@ -2446,7 +2459,7 @@ function vigilarAtascoAudio() {
 function handlePlayerError(e) {
   try {
     const p = e.target;
-    if (!p || p !== player || transitioning || esYouTubeActual || saltandoCancion || !p.error || p.dataset.rockolaItemId !== cancionActual) return;
+    if (requierePlay() || !p || p !== player || transitioning || esYouTubeActual || saltandoCancion || !p.error || p.dataset.rockolaItemId !== cancionActual) return;
     console.warn('[Rockola] Error de audio en pista activa, reintentando:', cancionActual);
     reintentarOSaltar();
   } catch (e2) {}
@@ -2465,6 +2478,7 @@ let ultimoAvanceId = null;
 function vigilarSilencioSala() {
   try {
     if (typeof currentCola === 'undefined') return;
+    if (requierePlay() || esperaPlay()) { silencioRachas = 0; pendDesde = 0; return; }
     if (typeof tvEsperandoTap === 'function' && tvEsperandoTap()) { silencioRachas = 0; transDesde = 0; saltDesde = 0; pendDesde = 0; return; }
     if (typeof ultimoModoPausaVisto !== 'undefined' && ultimoModoPausaVisto === true) { silencioRachas = 0; transDesde = 0; saltDesde = 0; pendDesde = 0; return; }
     if (!currentCola || !currentCola.length) { silencioRachas = 0; if (!transitioning) transDesde = 0; if (!saltandoCancion) saltDesde = 0; if (!playPendiente) pendDesde = 0; ultimoAvanceId = null; return; }
@@ -2779,6 +2793,10 @@ function crearYtPlayerInstancia(index, initialVideoId = null) {
         'onStateChange': function(event) {
           onYtPlayerStateChange(index, event);
         },
+        'onAutoplayBlocked': function(event) {
+          if (index === activeYtIndex && event.target === getYtPlayerActivo() &&
+              esYouTubeActual && !transitioning && !saltandoCancion && esperaPlay()) falloPlay(true);
+        },
         'onError': function(event) {
           onYtPlayerError(index, event);
         }
@@ -2848,11 +2866,12 @@ function descartarYtTardio(index, instancia) {
 function onYtPlayerStateChange(index, event) {
   if (event.data === YT.PlayerState.PLAYING && descartarYtTardio(index, event.target)) return;
   if (index === activeYtIndex) {
-    if (!esYouTubeActual || saltandoCancion) return;
+    if (!esYouTubeActual || saltandoCancion || event.target !== getYtPlayerActivo()) return;
     const esperado = currentCola?.find(c => c.id === cancionActual)?.youtube_url;
     const videoActual = event.target?.getVideoData?.()?.video_id;
     if (esperado && videoActual && extractYouTubeId(esperado) !== videoActual) return;
     if (event.data === YT.PlayerState.PLAYING) {
+      invalidarPlay();
       reproduciendo = true;
       playPendiente = false;
       fallosPlay = 0;
@@ -2862,7 +2881,7 @@ function onYtPlayerStateChange(index, event) {
       estadoEl.textContent = 'Reproduciendo (YouTube) ✓';
       iniciarYtProgresoTimer();
     } else if (event.data === YT.PlayerState.PAUSED) {
-      if (!transitioning) {
+      if (!transitioning && !playPendiente && !requierePlay()) {
         reproduciendo = false;
         setVinylSpinning(false);
         actualizarPlayPauseBtn(false);
@@ -2891,6 +2910,7 @@ function onYtPlayerStateChange(index, event) {
       }
     } else if (event.data === YT.PlayerState.BUFFERING) {
       if (!transitioning) {
+        if (!requierePlay()) indicarPlay('cargando');
         estadoEl.textContent = 'Cargando YouTube...';
       }
     }
@@ -2951,13 +2971,14 @@ async function resolverAudioEnServidor(cancionId) {
 }
 
 async function resolverAudioPaciente(cancionId, maxMs) {
+  const intentoVigente = intentoPlay;
   const t0 = Date.now();
   let intento = 0;
   let primero = true;
   resolviendoActual = true;
   resolviendoDesde = Date.now();
   try {
-    while (Date.now() - t0 < maxMs) {
+    while (intentoVigente === intentoPlay && Date.now() - t0 < maxMs) {
       intento++;
       if (cancionActual !== cancionId) return null;
       if (typeof reproduciendo !== 'undefined' && reproduciendo) return null;
@@ -2966,6 +2987,7 @@ async function resolverAudioPaciente(cancionId, maxMs) {
         url = primero ? await resolverAudioConCache(cancionId, 25000)
                       : await resolverAudioEnServidor(cancionId);
       } catch (eR) { url = null; }
+      if (intentoVigente !== intentoPlay) return null;
       primero = false;
       if (url) return url;
       if (cancionActual !== cancionId) return null;
@@ -2974,7 +2996,7 @@ async function resolverAudioPaciente(cancionId, maxMs) {
       await new Promise(r => setTimeout(r, 15000));
     }
   } finally {
-    try { resolviendoActual = false; resolviendoDesde = 0; } catch (eF) {}
+    if (intentoVigente === intentoPlay) { resolviendoActual = false; resolviendoDesde = 0; }
   }
   return null;
 }
@@ -3007,16 +3029,20 @@ function precargarSiguientesEnFondo() {
 async function onYtPlayerError(index, event) {
   console.warn(`[YouTube ${index}] Error reproduciendo video:`, event.data);
   if (index === activeYtIndex) {
+    if (!esYouTubeActual || transitioning || saltandoCancion) return;
+    if (requierePlay() || event.target !== getYtPlayerActivo() || resolviendoActual) return;
     detenerYtProgresoTimer();
     if (ytWatchdogTimer) { clearTimeout(ytWatchdogTimer); ytWatchdogTimer = null; }
-    if (!esYouTubeActual || transitioning || saltandoCancion) return;
+    reproduciendo = false;
+    indicarPlay('cargando');
+    const intento = intentoPlay;
     const idError = cancionActual;
     const cancion = currentCola && currentCola.find(s => s.id === idError);
     if (cancion && cancion.youtube_url) {
       console.log('[YouTube Fallback] Error en reproductor YouTube, resolviendo audio nativo en backend para:', cancion.nombre);
       estadoEl.textContent = 'Audio con restricción de YouTube — descargando...';
       const audioUrl = await resolverAudioPaciente(cancion.id, 240000);
-      if (cancionActual !== idError || !esYouTubeActual || reproduciendo || saltandoCancion) return;
+      if (intento !== intentoPlay || cancionActual !== idError || !esYouTubeActual || reproduciendo || saltandoCancion) return;
       if (audioUrl) {
         console.log('[YouTube Fallback] Audio resuelto con éxito:', audioUrl);
         detenerVideoYouTube();
@@ -3026,7 +3052,7 @@ async function onYtPlayerError(index, event) {
         player.load();
         try {
           await player.play();
-          if (cancionActual !== idError) return;
+          if (intento !== intentoPlay || cancionActual !== idError) return;
           reproduciendo = true;
           playPendiente = false;
           idProbadoSonando = idError; pruebaTs = Date.now();
@@ -3036,14 +3062,15 @@ async function onYtPlayerError(index, event) {
           ytIframeMuerto = true;
           return;
         } catch(playErr) {
+          if (intento !== intentoPlay || reproducirTrasBloqueo(playErr)) return;
           console.warn('[YouTube Fallback] Error al reproducir audio resuelto:', playErr);
         }
       }
     }
-    if (cancionActual !== idError || reproduciendo || saltandoCancion) return;
+    if (intento !== intentoPlay || cancionActual !== idError || reproduciendo || saltandoCancion) return;
     estadoEl.textContent = 'Video no reproducible en YouTube — saltando...';
     setTimeout(() => {
-      if (cancionActual === idError && !reproduciendo && !transitioning) {
+      if (intento === intentoPlay && cancionActual === idError && !reproduciendo && !transitioning) {
         reintentarOSaltar({id: idError});
       }
     }, 1500);
@@ -3136,7 +3163,9 @@ function esperarYtPlaying(playerInstance, maxWaitMs = 4500) {
 }
 
 async function intentarReproducir(c) {
-  if (!c || !c.id) return;
+  if (!c || !c.id || (esperaPlay() && pistaPlay === c.id)) return;
+  invalidarPlay();
+  const intento = intentoPlay;
   playPendiente = true;
   reproduciendo = false; // de cero: nada probado sonando hasta play()/PLAYING (2026-11-21: atorada en true varaba YT->YT)
   cancionActual = c.id;
@@ -3146,6 +3175,7 @@ async function intentarReproducir(c) {
   delete player.dataset.rockolaItemId;
   nombreEl.textContent = limpiarNombre(c.nombre);
   actualizarPlayPauseBtn(false);
+  indicarPlay('cargando');
 
   if (localObjectUrl) {
     URL.revokeObjectURL(localObjectUrl);
@@ -3155,6 +3185,7 @@ async function intentarReproducir(c) {
   if (c.youtube_url) {
     if (ytIframeMuerto) {
       const audioDirecto = await resolverAudioPaciente(c.id, 240000);
+      if (intento !== intentoPlay) return;
       if (audioDirecto && cancionActual === c.id) {
         esYouTubeActual = false;
         detenerVideoYouTube();
@@ -3163,7 +3194,7 @@ async function intentarReproducir(c) {
         player.load();
         try {
           await player.play();
-          if (cancionActual !== c.id) return;
+          if (intento !== intentoPlay || cancionActual !== c.id) return;
           reproduciendo = true;
           playPendiente = false;
           idProbadoSonando = c.id; pruebaTs = Date.now();
@@ -3174,10 +3205,11 @@ async function intentarReproducir(c) {
           actualizarMediaSession(c.nombre);
           return;
         } catch (errDirecto) {
+          if (intento !== intentoPlay || reproducirTrasBloqueo(errDirecto)) return;
           console.warn('[YT muerto] No arranco el mp3 directo, saltando:', errDirecto);
         }
       }
-      if (cancionActual !== c.id) return;
+      if (intento !== intentoPlay || cancionActual !== c.id) return;
       reintentarOSaltar(c);
       return;
     }
@@ -3185,7 +3217,7 @@ async function intentarReproducir(c) {
     if (!vidId) {
       console.warn('URL de YouTube no valida:', c.youtube_url);
       nombreEl.textContent = 'Link no valido — saltando...';
-      setTimeout(() => { if (cancionActual === c.id && !reproduciendo) reintentarOSaltar(c); }, 1500);
+      setTimeout(() => { if (intento === intentoPlay && cancionActual === c.id && !reproduciendo) reintentarOSaltar(c); }, 1500);
       return;
     }
 
@@ -3201,6 +3233,7 @@ async function intentarReproducir(c) {
     let ytT0 = -1;
     try { const _yw0 = getYtPlayerActivo(); if (_yw0 && typeof _yw0.getCurrentTime === 'function') ytT0 = _yw0.getCurrentTime() || 0; } catch (eW0) {}
     ytWatchdogTimer = setTimeout(async () => {
+      if (intento !== intentoPlay || resolviendoActual || requierePlay()) return;
       try {
         const _yw1 = getYtPlayerActivo();
         if (_yw1 && typeof _yw1.getCurrentTime === 'function' && ((_yw1.getCurrentTime() || 0) > ytT0 + 0.5)) {
@@ -3212,6 +3245,7 @@ async function intentarReproducir(c) {
         console.log('[Watchdog YouTube] No arrancó en 5s (posible bloqueo autoplay en iPhone/Safari), activando fallback...');
         estadoEl.textContent = 'Activando audio nativo para este enlace...';
         const audioUrl = await resolverAudioPaciente(c.id, 240000);
+        if (intento !== intentoPlay || reproduciendo || saltandoCancion) return;
         let okNativo = false;
         if (audioUrl && cancionActual === c.id && !reproduciendo) {
           detenerVideoYouTube();
@@ -3221,6 +3255,8 @@ async function intentarReproducir(c) {
           player.load();
           try {
             await player.play();
+            if (intento !== intentoPlay || cancionActual !== c.id) return;
+            playPendiente = false;
             reproduciendo = true;
             idProbadoSonando = cancionActual; pruebaTs = Date.now();
             okNativo = true;
@@ -3229,13 +3265,14 @@ async function intentarReproducir(c) {
             estadoEl.textContent = 'Reproduciendo (Audio) ✓';
             actualizarMediaSession(c.nombre);
           } catch(err) {
+            if (intento !== intentoPlay || reproducirTrasBloqueo(err)) return;
             console.warn('[Watchdog YouTube] Error al reproducir audio nativo:', err);
           }
         }
         if (!okNativo && cancionActual === c.id && !transitioning) {
           console.log('[Watchdog YouTube] Sin audio (YT bloqueado + resolver caido), saltando...');
           estadoEl.textContent = 'YouTube bloqueado — saltando...';
-          setTimeout(() => { if (!reproduciendo && cancionActual === c.id && !transitioning) reintentarOSaltar(c); }, 1500);
+          setTimeout(() => { if (intento !== intentoPlay) return; if (!reproduciendo && cancionActual === c.id && !transitioning) reintentarOSaltar(c); }, 1500);
         }
       }
     }, 3500);
@@ -3253,7 +3290,7 @@ async function intentarReproducir(c) {
     console.error('Error obteniendo audio URL:', e);
     resAudio = { url: `/rockola/${SALA}/archivo/${c.id}`, esLocal: false };
   }
-  if (cancionActual !== c.id) return;
+  if (intento !== intentoPlay || cancionActual !== c.id) return;
   localObjectUrl = resAudio.esLocal ? resAudio.url : null;
 
   if (!resAudio.esLocal && !c.id.startsWith('local-')) {
@@ -3266,7 +3303,7 @@ async function intentarReproducir(c) {
 
   try {
     await player.play();
-    if (cancionActual !== c.id) return;
+    if (intento !== intentoPlay || cancionActual !== c.id) return;
     reproduciendo = true;
     playPendiente = false;
     fallosPlay = 0;
@@ -3277,7 +3314,8 @@ async function intentarReproducir(c) {
     estadoEl.textContent = 'Reproduciendo ✓';
     actualizarMediaSession(c.nombre);
   } catch(err) {
-    if (cancionActual !== c.id) return;
+    if (intento !== intentoPlay || cancionActual !== c.id) return;
+    if (reproducirTrasBloqueo(err)) return;
     console.warn('Play fallo (intento ' + (fallosPlay + 1) + '):', err.name || err.message);
     fallosPlay++;
     playPendiente = false;
@@ -3290,13 +3328,12 @@ async function intentarReproducir(c) {
       if (err.name === 'NotSupportedError' && localObjectUrl && ultimoLocalIdUsado) purgarCancionLocalFantasma(ultimoLocalIdUsado).catch(()=>{});
       nombreEl.textContent = 'Cancion no disponible — saltando...';
       setTimeout(() => {
-        if (!reproduciendo && cancionActual === c.id) {
+        if (intento === intentoPlay && !reproduciendo && cancionActual === c.id) {
           reintentarOSaltar(c);
         }
       }, 1500);
     } else {
-      habilitarDesbloqueoPorToque();
-      estadoEl.innerHTML = '<span style="color:var(--ac1); cursor:pointer;" onclick="alternarReproduccion()">🔊 Toca la pantalla para activar el audio</span>';
+      falloPlay();
     }
   }
 }
@@ -3347,7 +3384,8 @@ function habilitarDesbloqueoPorToque() {
   if (unlockAutoplayListenerActivo) return;
   unlockAutoplayListenerActivo = true;
 
-  const intentarDesbloqueo = async () => {
+  const intentarDesbloqueo = async (event) => {
+    if (event.target?.closest?.('.player-controls, #tv-play-manual') || esperaPlay() || requierePlay()) return;
     if (!reproduciendo && debeAutoreproducirAlEntrar()) {
       try {
         if (esYouTubeActual) {
@@ -3387,6 +3425,8 @@ function habilitarDesbloqueoPorToque() {
 
 async function prepararCancionEnPausa(c) {
   if (!c || !c.id) return;
+  invalidarPlay();
+  cancionActualObjeto = c;
   cancionActual = c.id;
   nombreEl.textContent = limpiarNombre(c.nombre);
   actualizarPlayPauseBtn(false);
@@ -3445,6 +3485,7 @@ function actualizarEstadoModoLocal(esLocal) {
 function gestionarColaLocalOffline() {
   actualizarEstadoModoLocal(true);
   renderCola(currentCola);
+  if (requierePlay() && currentCola[0]?.id === cancionActual) return;
   if (!reproduciendo && !playPendiente && currentCola && currentCola.length > 0) {
     const c = currentCola[0];
     if (c.id !== cancionActual || (!player.src && !esYouTubeActual)) {
@@ -3522,6 +3563,16 @@ async function verificarCola() {
       }
     }
 
+    if ((requierePlay() || esperaPlay()) && cola[0]?.id !== pistaPlay) {
+      invalidarPlay();
+      esYouTubeActual = false;
+      detenerVideoYouTube();
+      player.pause();
+      reproduciendo = false;
+      cancionActual = null;
+      actualizarPlayPauseBtn(false);
+    }
+    if (requierePlay()) return;
     if (!reproduciendo && !playPendiente && cola.length > 0 && !esYouTubeActual && player && player.ended && !transitioning && !saltandoCancion && cola[0].id === cancionActual) {
       console.warn('[Rockola] Pista terminada sin avanzar, re-avanzando:', cancionActual);
       saltarActual();
@@ -3552,7 +3603,7 @@ async function verificarCola() {
       actualizarPlayPauseBtn(false);
     }
 
-    estadoEl.textContent = 'Activo ✓ · ' + new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+    if (!cancionActual) estadoEl.textContent = 'Activo ✓ · ' + new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
   } catch(e) {
     gestionarColaLocalOffline();
   }
@@ -7479,7 +7530,118 @@ function initProgressBarDrag() {
   window.addEventListener('touchend', handleEnd);
 }
 
+// Estado junto al botón. El sondeo de la sala no confirma que haya audio.
+let intentoPlay = 0;
+let fasePlay = 'vacia', pistaPlay = null, relojPlay = null, inicioPlay = 0;
+function esperaPlay() {
+  return pistaPlay === cancionActual && fasePlay === 'cargando';
+}
+function requierePlay() {
+  return pistaPlay === cancionActual && (fasePlay === 'bloqueado' || fasePlay === 'fallo');
+}
+function indicarPlay(fase) {
+  if (fase === 'cargando' && esperaPlay()) return;
+  clearInterval(relojPlay);
+  relojPlay = null;
+  fasePlay = fase;
+  pistaPlay = cancionActual;
+  const ocupado = fase === 'cargando';
+  const titulo = {cargando:'Preparando', sonando:'Sonando ahora', pausa:'En pausa',
+    bloqueado:'Audio bloqueado', fallo:'No disponible', vacia:'En la sala'}[fase];
+  for (const id of ['titulo-play','tv-titulo-play']) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = titulo;
+  }
+  const accion = {cargando:'Cargando', sonando:'Pausar', pausa:'Reanudar', bloqueado:'Activar audio',
+    fallo:'Reintentar', vacia:'Reproducir'}[fase];
+  for (const id of ['btn-play-pause-ctrl','fs-btn-play','tv-play-manual']) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    btn.disabled = ocupado;
+    btn.title = accion;
+    btn.setAttribute('aria-label',accion);
+    btn.setAttribute('aria-busy',String(ocupado));
+    if (id === 'tv-play-manual') {
+      btn.hidden = !requierePlay() && fase !== 'pausa';
+      btn.textContent = accion;
+    }
+  }
+  if (ocupado) {
+    inicioPlay = Date.now();
+    relojPlay = setInterval(refrescarPlay, 1000);
+  }
+  refrescarPlay();
+}
+function refrescarPlay() {
+  if (pistaPlay !== cancionActual) {
+    clearInterval(relojPlay);
+    return;
+  }
+  const segundos = Math.floor((Date.now() - inicioPlay) / 1000);
+  const hayOtra = currentCola?.some(c => c.id !== cancionActual);
+  if (esperaPlay() && segundos >= 30 && !transitioning && !saltandoCancion) {
+    falloPlay();
+    if (hayOtra) saltarActual(cancionActual);
+    return;
+  }
+  const texto = {
+    vacia:'Agrega una canción para empezar',
+    pausa:'En pausa · Pulsa Play para continuar',
+    sonando:'Reproduciendo',
+    bloqueado:'Pulsa Play para activar el audio',
+    fallo:hayOtra ? 'No se pudo reproducir · Pulsa Play o Siguiente' : 'No se pudo reproducir · Pulsa Play para reintentar',
+    cargando: segundos < 8 ? 'Cargando… No hace falta tocar Play' :
+      hayOtra ? 'Sigue cargando · Siguiente en ' + (30 - segundos) + ' s' :
+        'Sigue cargando · Espera ' + Math.max(0,30 - segundos) + ' s'
+  }[fasePlay];
+  for (const id of ['estado-play','fs-estado-play','tv-estado-play']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.dataset.fase = fasePlay;
+    if (el.textContent !== texto) el.textContent = texto;
+  }
+}
+function invalidarPlay() {
+  intentoPlay++;
+  clearTimeout(ytWatchdogTimer);
+  ytWatchdogTimer = null;
+  playPendiente = false;
+  resolviendoActual = false;
+  resolviendoDesde = 0;
+}
+function falloPlay(bloqueado = false) {
+  invalidarPlay();
+  reproduciendo = false;
+  if (!bloqueado) {
+    esYouTubeActual = false;
+    detenerVideoYouTube();
+    player.pause();
+  }
+  setVinylSpinning(false);
+  actualizarPlayPauseBtn(false);
+  indicarPlay(bloqueado ? 'bloqueado' : 'fallo');
+  estadoEl.textContent = bloqueado ? 'Se necesita un toque para activar el audio' : 'No se pudo iniciar la canción';
+}
+function reproducirTrasBloqueo(error) {
+  if (error?.name !== 'NotAllowedError') return false;
+  falloPlay(true);
+  return true;
+}
+function eventoAudioPlay(e) {
+  if (e.target !== player || !cancionActual || player.dataset.rockolaItemId !== cancionActual ||
+      esYouTubeActual || transitioning || saltandoCancion || player.paused || requierePlay()) return;
+  if (e.type === 'waiting' || e.type === 'stalled') {
+    if (player.readyState < 3) indicarPlay('cargando');
+  } else if (e.type === 'playing') {
+    indicarPlay('sonando');
+  }
+}
+
 async function togglePlayPause(origen) {
+  if (saltandoCancion || esperaPlay() || (origen === 'srv' && requierePlay())) return;
+  const reintentar = requierePlay() && fasePlay === 'fallo';
+  const pulsada = cancionActual;
+
   let nuevoQuieto = null;
   setTimeout(() => { try { if (origen !== 'srv' && nuevoQuieto !== null) postModos({modo_pausa: nuevoQuieto}); } catch(e2){} }, 500);
   try { initAudioContext(); } catch(e) {}
@@ -7487,17 +7649,27 @@ async function togglePlayPause(origen) {
     try { audioCtx.resume(); } catch(e) {}
   }
 
+  if (reintentar) {
+    const pista = currentCola.find(c => c.id === pulsada);
+    if (pista) {
+      nuevoQuieto = false;
+      await intentarReproducir(pista);
+    } else verificarCola();
+    return;
+  }
   if (esYouTubeActual) {
     const activo = getYtPlayerActivo();
     if (activo && isYtActivoReady() && typeof activo.getPlayerState === 'function') {
       const state = activo.getPlayerState();
       if (state === YT.PlayerState.PLAYING) {
+        invalidarPlay();
         activo.pauseVideo();
         reproduciendo = false;
         nuevoQuieto = true;
         setVinylSpinning(false);
         actualizarPlayPauseBtn(false);
       } else {
+        indicarPlay('cargando');
         if (state === YT.PlayerState.CUED || state === -1) {
           const c = cancionActualObjeto || (currentCola && currentCola[0]);
           const vidId = c ? extractYouTubeId(c.youtube_url) : null;
@@ -7526,7 +7698,10 @@ async function togglePlayPause(origen) {
   if (player.src) {
     if (player.paused) {
       nuevoQuieto = false;
+      const intento = ++intentoPlay;
+      indicarPlay('cargando');
       player.play().then(async () => {
+        if (intento !== intentoPlay || pulsada !== cancionActual || player.paused) return;
         reproduciendo = true;
         playPendiente = false;
         fallosPlay = 0;
@@ -7543,19 +7718,21 @@ async function togglePlayPause(origen) {
             ts: Date.now() / 1000,
             modo: 'reproductor'
           })
-        });
+        }).catch(() => console.warn('No se pudo sincronizar el estado de Play'));
       }).catch(async (err) => {
+        if (intento !== intentoPlay || pulsada !== cancionActual || reproducirTrasBloqueo(err)) return;
         console.warn('Play directo inicial falló, reintentando con carga limpia:', err.name || err.message);
         const c = cancionActualObjeto || (currentCola && currentCola[0]);
         if (c) {
           await intentarReproducir(c);
         } else {
-          fallosPlay++;
-          estadoEl.textContent = 'Canción bloqueada — toca play de nuevo';
+          falloPlay();
         }
       });
     } else {
+      invalidarPlay();
       player.pause();
+      estadoEl.textContent = 'En pausa';
       nuevoQuieto = true;
       reproduciendo = false;
       setVinylSpinning(false);
@@ -7589,6 +7766,7 @@ async function togglePlayPause(origen) {
 }
 
 function actualizarPlayPauseBtn(isPlaying) {
+  indicarPlay(isPlaying ? 'sonando' : cancionActual ? 'pausa' : 'vacia');
   const ctrlIcon = document.getElementById('ctrl-play-icon');
   const fsCtrlIcon = document.getElementById('fs-ctrl-play-icon');
 
@@ -7625,6 +7803,10 @@ async function reintentarOSaltar(c = null) {
       return;
     }
     const hayMas = currentCola && currentCola.length > 1;
+    if (!hayMas && cancionActualObjeto?.id === id && cancionActualObjeto.youtube_url) {
+      falloPlay();
+      return;
+    }
     if (hayMas || reintentosSola >= 5) {
       reintentosSola = 0;
       await saltarActual(id);
@@ -7634,8 +7816,9 @@ async function reintentarOSaltar(c = null) {
     console.warn(`[Rockola] Unica en cola, reintento ${reintentosSola}/5 sin consumir:`, id);
     reproduciendo = false;
     playPendiente = false;
+    const intento = intentoPlay;
     await new Promise(r => setTimeout(r, 15000));
-    if (cancionActual !== id) return;
+    if (intento !== intentoPlay || reproduciendo || cancionActual !== id) return;
     cancionActual = null;
     await verificarCola();
   } catch (e) {}
@@ -8518,8 +8701,10 @@ function cerrarDebugPanel() {
         <div class="tv-brand"><span class="brand-word-mi">Mi</span> <span class="brand-word-rockola">Rockola</span></div>
         <div class="tv-sala">SALA {{ sala_id|upper }}</div>
       </div>
-      <div class="tv-label">SONANDO</div>
+      <div class="tv-label" id="tv-titulo-play">En la sala</div>
       <div id="tv-sonando">--</div>
+    <div class="estado-play" id="tv-estado-play" role="status">Agrega una canción para empezar</div>
+    <button type="button" id="tv-play-manual" hidden onclick="togglePlayPause()">Activar audio</button>
       <div id="tv-owner"></div>
       <div id="tv-prog"><div id="tv-prog-fill"></div></div>
       <div id="tv-time"></div>

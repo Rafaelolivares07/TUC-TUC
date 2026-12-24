@@ -947,21 +947,9 @@ def _ejecutar_asiento_gasto_recurrente(conn, prog_row, vars_dict, fecha_override
     tercero_id = vars_dict.get('tercero_id')
     if tercero_id and not _validar_tercero_id(conn, tercero_id):
         return None
-    # Auto-habilitar tercero: programacion con tercero validado prueba que la
-    # cuenta debe manejarlo (bandera omitida al crearla, caso CAP CUT 614221:
-    # el motor causaba mudo cada mes). Sin tercero programado no se toca nada.
-    mt_deb = bool(cta_deb and cta_deb['mt'])
-    mt_cred = bool(cta_cred and cta_cred['mt'])
-    if tercero_id:
-        if cta_deb and not mt_deb:
-            conn.execute("UPDATE cuentas_puc SET maneja_terceros = TRUE WHERE id = %s", (cta_deb['id'],))
-            mt_deb = True
-        if cta_cred and not mt_cred:
-            conn.execute("UPDATE cuentas_puc SET maneja_terceros = TRUE WHERE id = %s", (cta_cred['id'],))
-            mt_cred = True
     # Tercero por lado segun banderas: cada cuenta solo lleva lo que maneja
-    tercero_deb = tercero_id if mt_deb else None
-    tercero_cred = tercero_id if mt_cred else None
+    tercero_deb = tercero_id if (cta_deb and cta_deb['mt']) else None
+    tercero_cred = tercero_id if (cta_cred and cta_cred['mt']) else None
     centro_utilidad_id = vars_dict.get('centro_utilidad_id') or 1
     desc_gen = f"{'Débito automático programado' if es_banco else 'Causación periódica'}: {concepto}"
 

@@ -15001,7 +15001,7 @@ async function cargarMetodosPagoEntrada() {
     const d = await r.json();
     if (d.ok) {
       const exigirCompras = (d.exigir_cuenta && d.exigir_cuenta.compras !== undefined) ? d.exigir_cuenta.compras : true;
-      const todosMetodos = d.metodos || [];
+      const todosMetodos = (d.metodos || []).filter(m => m.codigo !== 'credito');
 
       let metodosFiltrados = [];
       if (exigirCompras) {

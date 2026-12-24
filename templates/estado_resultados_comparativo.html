@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="es" class="h-full bg-slate-50">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PyG Comparativo — {{ negocio_nombre }} | TUC TUC</title>
+  <link rel="stylesheet" href="/static/CSS/app.css?v=39cb7bce">
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    .num { text-align: right; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; white-space: nowrap; }
+    .rubro-sticky { position: sticky; left: 0; background: inherit; z-index: 10; }
+    .neg { color: #b91c1c; }
+    #er-c-meses label { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .6rem;
+      border: 1px solid #e2e8f0; border-radius: .5rem; font-size: 11px; font-weight: 600;
+      color: #475569; background: #fff; cursor: pointer; }
+    #er-c-meses input { accent-color: #0f172a; }
+    #er-c-toasts { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 100;
+      display: flex; flex-direction: column; gap: .5rem; align-items: center; }
+  </style>
+</head>
+<body class="min-h-full flex flex-col text-slate-800 bg-slate-50">
+
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <a href="/inicio" class="group flex items-center gap-2.5" title="Regresar al Menú Principal">
+          <span class="font-extrabold text-sm sm:text-base tracking-wider text-slate-900">TUC TUC</span>
+          <span class="text-sm font-semibold tracking-wider text-slate-300">|</span>
+          <span class="text-sm sm:text-base font-bold tracking-tight text-slate-900 uppercase">{{ negocio_nombre }}</span>
+        </a>
+      </div>
+      <div class="flex items-center gap-2.5">
+        <span class="hidden md:inline-flex px-3 py-1 bg-slate-100 text-slate-600 font-semibold text-xs rounded-xl border border-slate-200">Contabilidad · PyG Comparativo</span>
+        <a href="{{ volver_url or '/inicio' }}" class="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all border border-slate-200 flex items-center gap-1.5">
+          <span>&larr;</span> <span>DESK</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 mb-6">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-5 mb-5">
+        <div>
+          <h1 class="text-xl font-bold tracking-tight text-slate-900">Estado de Resultados Comparativo</h1>
+          <p class="text-xs text-slate-500 mt-1 font-medium">Meses lado a lado con total. Misma base del PyG gerencial.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <select id="er-c-centro" onchange="erCCargar()"
+                  class="border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold bg-white outline-none">
+            <option value="">Consolidado</option>
+            {% for c in centros_utilidad %}
+            <option value="{{ c.id }}">{{ c.nombre }}</option>
+            {% endfor %}
+          </select>
+          <button onclick="erCCargar()"
+                  class="px-4 py-2 bg-slate-900 hover:bg-slate-700 text-white font-bold text-xs rounded-xl transition-all">Actualizar</button>
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">Meses (máx. 6)</div>
+        <div id="er-c-meses" class="flex flex-wrap gap-1.5"></div>
+      </div>
+
+      <div id="er-c-wrap" class="overflow-x-auto border border-slate-200 rounded-xl">
+        <table class="w-full text-xs border-collapse">
+          <thead id="er-c-head"></thead>
+          <tbody id="er-c-body"></tbody>
+        </table>
+      </div>
+      <p id="er-c-vacio" class="hidden text-xs text-slate-500 font-medium py-6 text-center">Sin movimientos en los meses elegidos.</p>
+    </div>
+  </main>
+  <div id="er-c-toasts"></div>
+
+<script>
+const ER_C_NEGOCIO = {{ negocio_id }};
+const ER_C_SECCIONES = [
+  ['ingresos_ventas', 'INGRESOS OPERACIONALES'],
+  ['ingresos_ajustes_favor', 'AJUSTES A FAVOR'],
+  ['costos_ventas_directas', 'COSTO MERCANCIA VENDIDA'],
+  ['costos_ajustes_contra', 'AJUSTES EN CONTRA'],
+  ['costos_operativos', 'COSTOS OPERATIVOS'],
+  ['gastos_operacionales', 'GASTOS OPERACIONALES'],
+  ['no_operacionales_ingresos', 'INGRESOS NO OPERACIONALES'],
+  ['no_operacionales_gastos', 'GASTOS NO OPERACIONALES']
+];
+const ER_C_MESES = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+
+function erCToast(msg) {
+  const box = document.getElementById('er-c-toasts');
+  const el = document.createElement('div');
+  el.className = 'px-4 py-2 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow';
+  el.textContent = msg;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), 3500);
+}
+function erCFmt(v) {
+  const n = Number(v || 0);
+  const txt = n.toLocaleString('es-CO', {minimumFractionDigits: 0, maximumFractionDigits: 0});
+  return `<span class="${n < 0 ? 'neg' : ''}">${txt}</span>`;
+}
+function erCPct(v) {
+  const n = Number(v || 0);
+  return `<span class="${n < 0 ? 'neg' : ''}">${n.toLocaleString('es-CO', {maximumFractionDigits: 1})}%</span>`;
+}
+function erCMesesInit() {
+  const box = document.getElementById('er-c-meses');
+  const now = new Date();
+  let html = '';
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const p = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    const chk = i < 3 ? 'checked' : '';
+    html += `<label><input type="checkbox" value="${p}" ${chk} onchange="erCCargar()">${ER_C_MESES[d.getMonth() + 1]} ${d.getFullYear()}</label>`;
+  }
+  box.innerHTML = html;
+}
+function erCMesesSel() {
+  return [...document.querySelectorAll('#er-c-meses input:checked')].map(x => x.value);
+}
+async function erCCargar() {
+  const meses = erCMesesSel();
+  if (meses.length === 0) { erCToast('Elige al menos un mes'); return; }
+  if (meses.length > 6) { erCToast('Máximo 6 meses'); return; }
+  const centro = document.getElementById('er-c-centro').value;
+  const qs = new URLSearchParams({meses: meses.join(',')});
+  if (centro) qs.set('centro_utilidad_id', centro);
+  let d;
+  try {
+    const r = await fetch(`/api/contabilidad/${ER_C_NEGOCIO}/estado-resultados-comparativo?${qs.toString()}`);
+    d = await r.json();
+  } catch (e) { erCToast('Error de red'); return; }
+  if (!d.ok) { erCToast(d.error || 'Error'); return; }
+  erCPintar(d);
+}
+function erCCelda(v) { return `<td class="num px-3 py-1.5 border-t border-slate-100">${erCFmt(v)}</td>`; }
+function erCPintar(d) {
+  const meses = d.meses || [];
+  const head = document.getElementById('er-c-head');
+  let h = `<tr><th class="rubro-sticky text-left px-3 py-2 bg-slate-900 text-white text-[11px] font-bold uppercase tracking-wider">Rubro</th>`;
+  meses.forEach(m => {
+    h += `<th class="num px-3 py-2 bg-slate-900 text-white text-[11px] font-bold uppercase tracking-wider">${m.nombre}${m.cerrado ? ' ·C' : ''}</th>`;
+  });
+  h += `<th class="num px-3 py-2 bg-slate-900 text-white text-[11px] font-bold uppercase tracking-wider">TOTAL</th></tr>`;
+  head.innerHTML = h;
+  const body = document.getElementById('er-c-body');
+  const filas = d.filas || [];
+  document.getElementById('er-c-vacio').classList.toggle('hidden', filas.length > 0);
+  let b = '';
+  const porSec = {};
+  filas.forEach(f => { (porSec[f.seccion] = porSec[f.seccion] || []).push(f); });
+  const sub = (k, m) => (d.subtotales[k] && d.subtotales[k].meses[m]) || 0;
+  const subT = (k) => (d.subtotales[k] && d.subtotales[k].total) || 0;
+  const kpi = (k, m) => (d.kpis.meses[m] && d.kpis.meses[m][k]) || 0;
+  const kpiT = (k) => (d.kpis.total && d.kpis.total[k]) || 0;
+  const secBlock = (key, titulo) => {
+    let s = `<tr><td colspan="${meses.length + 2}" class="rubro-sticky px-3 py-1.5 bg-slate-100 text-slate-700 text-[11px] font-bold uppercase tracking-wider">${titulo}</td></tr>`;
+    (porSec[key] || []).forEach(f => {
+      s += `<tr><td class="rubro-sticky px-3 py-1.5 bg-white border-t border-slate-100 font-mono text-[11px] text-slate-600">${f.codigo} · ${f.nombre}</td>`;
+      meses.forEach(m => { s += erCCelda(f.valores[m.periodo]); });
+      s += `<td class="num px-3 py-1.5 border-t border-slate-100 font-semibold">${erCFmt(f.total)}</td></tr>`;
+    });
+    return s;
+  };
+  const totRow = (titulo, fn, fnT, fuerte) => {
+    let s = `<tr class="${fuerte ? 'bg-slate-50' : ''}"><td class="rubro-sticky px-3 py-1.5 ${fuerte ? 'bg-slate-50' : 'bg-white'} border-t-2 border-slate-300 font-bold text-slate-900">${titulo}</td>`;
+    meses.forEach(m => { s += `<td class="num px-3 py-1.5 border-t-2 border-slate-300 font-bold">${erCFmt(fn(m.periodo))}</td>`; });
+    s += `<td class="num px-3 py-1.5 border-t-2 border-slate-300 font-bold">${erCFmt(fnT())}</td></tr>`;
+    return s;
+  };
+  const pctRow = (titulo, fn, fnT) => {
+    let s = `<tr><td class="rubro-sticky px-3 py-1 bg-white text-slate-500 font-medium">${titulo}</td>`;
+    meses.forEach(m => { s += `<td class="num px-3 py-1 text-slate-500">${erCPct(fn(m.periodo))}</td>`; });
+    s += `<td class="num px-3 py-1 text-slate-500 font-semibold">${erCPct(fnT())}</td></tr>`;
+    return s;
+  };
+  b += secBlock('ingresos_ventas', 'Ingresos operacionales');
+  b += secBlock('ingresos_ajustes_favor', 'Ajustes a favor');
+  b += totRow('TOTAL INGRESOS', m => kpi('total_ingresos', m), () => kpiT('total_ingresos'), true);
+  b += secBlock('costos_ventas_directas', 'Costo mercancia vendida');
+  b += secBlock('costos_ajustes_contra', 'Ajustes en contra');
+  b += totRow('TOTAL COSTO MERCANCIA', m => kpi('total_costo_mercancia', m), () => kpiT('total_costo_mercancia'), false);
+  b += totRow('MARGEN DE CONTRIBUCION', m => kpi('margen_contribucion', m), () => kpiT('margen_contribucion'), true);
+  b += pctRow('Margen %', m => kpi('margen_contribucion_pct', m), () => kpiT('margen_contribucion_pct'));
+  b += secBlock('costos_operativos', 'Costos operativos');
+  b += totRow('UTILIDAD OPERATIVA', m => kpi('utilidad_operativa', m), () => kpiT('utilidad_operativa'), true);
+  b += pctRow('Margen operativo %', m => kpi('utilidad_operativa_pct', m), () => kpiT('utilidad_operativa_pct'));
+  b += secBlock('gastos_operacionales', 'Gastos operacionales');
+  b += secBlock('no_operacionales_ingresos', 'Ingresos no operacionales');
+  b += secBlock('no_operacionales_gastos', 'Gastos no operacionales');
+  b += totRow('RESULTADO NETO', m => kpi('resultado_neto', m), () => kpiT('resultado_neto'), true);
+  b += pctRow('Margen neto %', m => kpi('resultado_neto_pct', m), () => kpiT('resultado_neto_pct'));
+  body.innerHTML = b;
+}
+document.addEventListener('DOMContentLoaded', () => { erCMesesInit(); erCCargar(); });
+</script>
+</body>
+</html>

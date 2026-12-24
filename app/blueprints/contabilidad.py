@@ -2351,6 +2351,55 @@ def admin_contabilidad(negocio_id, tab_name=None):
         return f"Error: {e}", 500
 
 
+@bp.route('/estado-resultados-comparativo')
+@bp.route('/estado-resultados-comparativo/<int:negocio_id>')
+def er_comparativo_standalone(negocio_id=None):
+    """Vista sobria desk: PyG comparativo multi-mes lado a lado."""
+    if not session.get('usuario_id'):
+        return __import__('flask').redirect('/login')
+    from ..db import get_db_connection
+    try:
+        conn = get_db_connection()
+        _asegurar_tablas(conn)
+        if not negocio_id:
+            negocio_activo = session.get('negocio_activo')
+            if negocio_activo and isinstance(negocio_activo, dict) and negocio_activo.get('id'):
+                negocio_id = negocio_activo['id']
+            elif session.get('negocio_id'):
+                negocio_id = session.get('negocio_id')
+            else:
+                n_row = conn.execute("SELECT id FROM negocios WHERE activo = TRUE ORDER BY id ASC LIMIT 1").fetchone()
+                if not n_row:
+                    n_row = conn.execute("SELECT id FROM terceros WHERE (es_empresa = TRUE OR es_proveedor = TRUE OR tipo_tercero = 'negocio') ORDER BY id ASC LIMIT 1").fetchone()
+                if n_row:
+                    negocio_id = n_row['id']
+                else:
+                    conn.close()
+                    return "No hay negocios registrados", 404
+        negocio = conn.execute(
+            "SELECT nombre FROM terceros WHERE id=%s LIMIT 1",
+            (negocio_id,)
+        ).fetchone()
+        negocio_nombre = negocio['nombre'] if (negocio and negocio['nombre']) else f"Negocio #{negocio_id}"
+        centros_rows = conn.execute("""
+            SELECT id, codigo, nombre, tipo, color_badge, imagen_url, telefono, direccion
+            FROM centros_utilidad
+            WHERE negocio_id = %s AND activo = TRUE
+            ORDER BY id ASC
+        """, (negocio_id,)).fetchall()
+        centros = [dict(c) for c in centros_rows]
+        conn.close()
+        return render_template('estado_resultados_comparativo.html',
+                               negocio_id=negocio_id,
+                               negocio_nombre=negocio_nombre,
+                               centros_utilidad=centros,
+                               volver_url='/inicio')
+    except Exception as e:
+        try: conn.close()
+        except Exception: pass
+        return f"Error: {e}", 500
+
+
 @bp.route('/tesoreria')
 @bp.route('/tesoreria/<int:negocio_id>')
 @bp.route('/desembolsos')
@@ -11105,6 +11154,176 @@ def api_estado_resultados_get(negocio_id):
     except Exception as e:
         try: conn.close()
         except: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+_ER_COMP_SECS = ['ingresos_ventas', 'ingresos_ajustes_favor', 'costos_ventas_directas',
+                 'costos_ajustes_contra', 'costos_operativos', 'gastos_operacionales',
+                 'no_operacionales_ingresos', 'no_operacionales_gastos']
+
+
+def _er_comp_seccion(cod):
+    """Mapeo cuenta->seccion PyG (espejo de api_estado_resultados_get)."""
+    if cod.startswith('4141'):
+        return 'ingresos_ajustes_favor'
+    if cod.startswith('41'):
+        return 'ingresos_ventas'
+    if cod.startswith('42') or cod.startswith('48'):
+        return 'no_operacionales_ingresos'
+    if cod.startswith('4'):
+        return 'ingresos_ventas'
+    if cod.startswith('6140'):
+        return 'costos_ventas_directas'
+    if cod.startswith('6141'):
+        return 'costos_ajustes_contra'
+    if cod.startswith('6') or cod.startswith('7'):
+        return 'costos_operativos'
+    if cod.startswith('53') or cod.startswith('54') or cod.startswith('59'):
+        return 'no_operacionales_gastos'
+    return 'gastos_operacionales'
+
+
+def _er_comp_kpis(iv, ia, cv, ca, co, ga, ni, ng):
+    """KPIs PyG (espejo de api_estado_resultados_get)."""
+    ti = round(iv + ia, 2)
+    tc = round(cv + ca, 2)
+    mc = round(ti - tc, 2)
+    cop = round(co, 2)
+    uo = round(mc - cop, 2)
+    tg = round(ga, 2)
+    uan = round(uo - tg, 2)
+    tni = round(ni, 2)
+    tng = round(ng, 2)
+    rn = round(uan + tni - tng, 2)
+    return {
+        'total_ingresos': ti,
+        'total_costo_mercancia': tc,
+        'margen_contribucion': mc,
+        'margen_contribucion_pct': round(mc / ti * 100, 2) if ti > 0 else 0.0,
+        'total_costos_operativos': cop,
+        'utilidad_operativa': uo,
+        'utilidad_operativa_pct': round(uo / ti * 100, 2) if ti > 0 else 0.0,
+        'total_gastos': tg,
+        'total_no_op_ingresos': tni,
+        'total_no_op_gastos': tng,
+        'resultado_neto': rn,
+        'resultado_neto_pct': round(rn / ti * 100, 2) if ti > 0 else 0.0,
+    }
+
+
+@bp.route('/api/contabilidad/<int:negocio_id>/estado-resultados-comparativo', methods=['GET'])
+def api_estado_resultados_comparativo(negocio_id):
+    """PyG comparativo multi-mes. Espejo de api_estado_resultados_get: mismas
+    clases 4-7, sin cierres, mismo mapeo de secciones por prefijo y mismos
+    KPIs; matriz por mes para la pagina sobria desk."""
+    if not session.get('usuario_id'):
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    import re as _re
+    from datetime import datetime as _dtm, date as _date, timedelta as _td
+    meses_q = (request.args.get('meses') or '').strip()
+    meses = [m.strip() for m in meses_q.split(',') if m.strip()]
+    if not meses:
+        hoy = _dtm.now().date()
+        meses = []
+        yy, mm = hoy.year, hoy.month
+        for _ in range(3):
+            meses.append("%04d-%02d" % (yy, mm))
+            mm -= 1
+            if mm < 1:
+                mm = 12
+                yy -= 1
+        meses.reverse()
+    if len(meses) > 6:
+        return jsonify({'ok': False, 'error': 'Maximo 6 meses por consulta'}), 400
+    if any(not _re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', m) for m in meses):
+        return jsonify({'ok': False, 'error': 'Mes invalido (AAAA-MM)'}), 400
+    centro_id = None
+    _cu = request.args.get('centro_utilidad_id')
+    if _cu and _cu.strip() not in ('', 'todas', 'todos', 'consolidado'):
+        try:
+            centro_id = int(_cu)
+        except (ValueError, TypeError):
+            centro_id = None
+    from ..db import get_db_connection
+    conn = get_db_connection()
+    try:
+        _MESES = ["", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+                  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
+        rangos = {}
+        for p in meses:
+            yy, mm = int(p[:4]), int(p[5:7])
+            d1 = _date(yy, mm, 1)
+            nxt = _date(yy + (1 if mm == 12 else 0), 1 if mm == 12 else mm + 1)
+            rangos[p] = (d1.isoformat(), (nxt - _td(days=1)).isoformat())
+        cond_cu = ""
+        params = [negocio_id, rangos[meses[0]][0], rangos[meses[-1]][1]]
+        if centro_id:
+            cond_cu = " AND mc.centro_utilidad_id = %s"
+            params.append(centro_id)
+        rows = conn.execute("""
+            SELECT p.id AS cuenta_id, p.codigo AS cuenta_codigo, p.nombre AS cuenta_nombre,
+                   to_char(mc.fecha, 'YYYY-MM') AS mes,
+                   COALESCE(SUM(CASE WHEN mc.tipo IN ('debito', 'D') THEN mc.monto ELSE 0 END), 0) AS deb,
+                   COALESCE(SUM(CASE WHEN mc.tipo IN ('credito', 'C') THEN mc.monto ELSE 0 END), 0) AS cred
+            FROM movimientos_contables mc
+            JOIN cuentas_puc p ON p.codigo = mc.cuenta
+            WHERE mc.negocio_id = %s
+              AND mc.fecha >= %s AND mc.fecha <= %s
+              AND (mc.origen_tipo != 'cierre' OR mc.origen_tipo IS NULL)
+              AND SUBSTRING(mc.cuenta, 1, 1) IN ('4', '5', '6', '7')
+              {cond_cu}
+            GROUP BY p.id, p.codigo, p.nombre, to_char(mc.fecha, 'YYYY-MM')
+            ORDER BY p.codigo ASC
+        """.replace('{cond_cu}', cond_cu), tuple(params)).fetchall()
+
+        cuentas = {}
+        for r in rows:
+            mes = r['mes']
+            if mes not in rangos:
+                continue
+            cod = str(r['cuenta_codigo']).strip()
+            d = float(r['deb'] or 0)
+            c = float(r['cred'] or 0)
+            neto = (c - d) if cod.startswith('4') else (d - c)
+            k = (cod, str(r['cuenta_nombre']).strip())
+            e = cuentas.setdefault(k, {'seccion': _er_comp_seccion(cod),
+                                      'valores': {m: 0.0 for m in meses}})
+            e['valores'][mes] = round(e['valores'][mes] + neto, 2)
+        filas = []
+        for (cod, nom), e in sorted(cuentas.items()):
+            tot = round(sum(e['valores'].values()), 2)
+            if abs(tot) < 0.005 and all(abs(v) < 0.005 for v in e['valores'].values()):
+                continue
+            filas.append({'seccion': e['seccion'], 'codigo': cod, 'nombre': nom,
+                          'valores': e['valores'], 'total': tot})
+
+        def _sub(sec):
+            per = {m: round(sum(f['valores'][m] for f in filas if f['seccion'] == sec), 2)
+                   for m in meses}
+            return {'meses': per, 'total': round(sum(per.values()), 2)}
+
+        sub = {s: _sub(s) for s in _ER_COMP_SECS}
+
+
+        kpis_meses = {m: _er_comp_kpis(*(sub[s]['meses'][m] for s in _ER_COMP_SECS)) for m in meses}
+        kpis_total = _er_comp_kpis(*(sub[s]['total'] for s in _ER_COMP_SECS))
+        meses_info = []
+        for p in meses:
+            yy, mm = int(p[:4]), int(p[5:7])
+            cer = conn.execute("SELECT comprobante_id FROM cierres_periodos WHERE negocio_id = %s AND periodo = %s",
+                               (negocio_id, p)).fetchone()
+            meses_info.append({'periodo': p, 'nombre': "%s %d" % (_MESES[mm], yy),
+                               'cerrado': bool(cer)})
+        conn.close()
+        return jsonify({'ok': True, 'meses': meses_info,
+                        'centro_utilidad_id': centro_id,
+                        'filas': filas, 'subtotales': sub,
+                        'kpis': {'meses': kpis_meses, 'total': kpis_total}})
+    except Exception as e:
+        try:
+            conn.close()
+        except Exception:
+            pass
         return jsonify({'ok': False, 'error': str(e)}), 500
 
 

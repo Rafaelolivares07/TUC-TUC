@@ -74,6 +74,7 @@
         </table>
       </div>
       <p id="er-c-vacio" class="hidden text-xs text-slate-500 font-medium py-6 text-center">Sin movimientos en los meses elegidos.</p>
+      <p id="er-c-error" class="hidden text-xs text-rose-700 font-semibold py-6 text-center"></p>
     </div>
   </main>
   <div id="er-c-toasts"></div>
@@ -92,6 +93,12 @@ const ER_C_SECCIONES = [
 ];
 const ER_C_MESES = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
+function erCError(msg) {
+  const box = document.getElementById('er-c-error');
+  box.textContent = msg;
+  box.classList.remove('hidden');
+  erCToast(msg);
+}
 function erCToast(msg) {
   const box = document.getElementById('er-c-toasts');
   const el = document.createElement('div');
@@ -131,12 +138,15 @@ async function erCCargar() {
   const centro = document.getElementById('er-c-centro').value;
   const qs = new URLSearchParams({meses: meses.join(',')});
   if (centro) qs.set('centro_utilidad_id', centro);
+  const errBox = document.getElementById('er-c-error');
+  errBox.classList.add('hidden');
   let d;
   try {
     const r = await fetch(`/api/contabilidad/${ER_C_NEGOCIO}/estado-resultados-comparativo?${qs.toString()}`);
-    d = await r.json();
-  } catch (e) { erCToast('Error de red'); return; }
-  if (!d.ok) { erCToast(d.error || 'Error'); return; }
+    d = await r.json().catch(() => null);
+    if (!d) throw new Error('HTTP ' + r.status);
+  } catch (e) { erCError('No se pudo cargar (' + e.message + '). Revisa tu sesión y recarga.'); return; }
+  if (!d.ok) { erCError('(' + (d.error || 'Error') + '). Recarga la página.'); return; }
   erCPintar(d);
 }
 function erCCelda(v) { return `<td class="num px-3 py-1.5 border-t border-slate-100">${erCFmt(v)}</td>`; }

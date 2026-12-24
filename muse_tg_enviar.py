@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """muse_tg_enviar: manda texto y/o audio a Rafa por Telegram.
 Uso:  muse_tg_enviar.py "texto" [--voz] [--solo-voz]
-- Credenciales desde BD (muse_tg_listener.read_token), nunca en disco.
+- Credenciales desde BD (muse_tg_listener.read_token) o del padre via
+  --base/--cid (solo memoria); nunca en disco.
 - Audio: muse_voz/habla_edge.py (Salome) + ffmpeg ogg-opus + sendVoice (nota de voz, sin playlist).
 Imprime message_id(s). Exit 1 si falla.
 """
@@ -64,19 +65,52 @@ def send_voice(base, cid, oggpath):
         return json.load(resp)
 
 
+def _parse_args(argv):
+    """argv -> {text, solo_voz, con_voz, base, cid}. --base/--cid del padre
+    evitan releer BD; sus valores nunca ensucian el texto."""
+    solo_voz = False
+    con_voz = False
+    base = None
+    cid = None
+    palabras = []
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == '--solo-voz':
+            solo_voz = True
+            con_voz = True
+        elif a == '--voz':
+            con_voz = True
+        elif a == '--base' and i + 1 < len(argv):
+            i += 1
+            base = argv[i]
+        elif a == '--cid' and i + 1 < len(argv):
+            i += 1
+            cid = argv[i]
+        elif not a.startswith('--'):
+            palabras.append(a)
+        i += 1
+    return {'text': ' '.join(palabras).strip(), 'solo_voz': solo_voz,
+            'con_voz': con_voz, 'base': base, 'cid': cid}
+
+
 def main(argv):
-    solo_voz = '--solo-voz' in argv
-    con_voz = solo_voz or '--voz' in argv
-    text = ' '.join(a for a in argv[1:] if not a.startswith('--')).strip()
+    args = _parse_args(argv)
+    solo_voz = args['solo_voz']
+    con_voz = args['con_voz']
+    text = args['text']
     if not text:
         print('uso: muse_tg_enviar.py "texto" [--voz] [--solo-voz]')
         return 1
-    creds = tg.read_token()
-    if creds is None:
-        print('sin credenciales (tunel/BD caido)')
-        return 1
-    token, cid = creds
-    base = 'https://api.telegram.org/bot' + token
+    if args['base'] and args['cid']:
+        base, cid = args['base'], str(args['cid'])
+    else:
+        creds = tg.read_token()
+        if creds is None:
+            print('sin credenciales (tunel/BD caido)')
+            return 1
+        token, cid = creds
+        base = 'https://api.telegram.org/bot' + token
     if not solo_voz:
         r = send_text(base, cid, text)
         print('texto_ok:', r.get('ok'), '| id:', r.get('result', {}).get('message_id'))

@@ -22,6 +22,8 @@ CLI_PID_FILE = os.path.join(tempfile.gettempdir(), 'muse_cli_pid.txt')
 TRIGGER = '__MUSE__'
 COOLDOWN_SEC = 30
 VERIFY_SEC = 90
+VOZ_INTENTOS = 3
+VOZ_ESPERAS = (5, 20)
 _started = False
 _last_wake = 0.0
 _wake_scheduled = False
@@ -355,37 +357,83 @@ def _orden_envio(voz):
     return ['voz', 'texto'] if voz else ['texto']
 
 
+def _linea_envio(nchars, voz_pedida, voz_ok):
+    """Linea final del outbox: exito identico al historico; fallo honesto."""
+    if voz_pedida and not voz_ok:
+        return 'outbox => telegram (%d chars) (voz fallo)' % nchars
+    return 'outbox => telegram (%d chars)%s' % (nchars, ' +voz' if voz_pedida else '')
+
+
+def _enviar_voz(contenido, base, cid, intentos=VOZ_INTENTOS, esperas=VOZ_ESPERAS):
+    """Manda el audio via hija con credenciales del padre. True si salio.
+    Reintenta con esperas; nunca explota (el texto igual se envia)."""
+    env = os.path.join(V2, 'muse_tg_enviar.py')
+    for i in range(1, intentos + 1):
+        try:
+            p = subprocess.run([sys.executable, env, contenido, '--solo-voz',
+                                '--base', base, '--cid', str(cid)],
+                               timeout=180)
+            if p.returncode == 0:
+                return True
+        except Exception:
+            pass
+        if i < intentos:
+            _l('outbox voz intento %d/%d fallo, reintento' % (i, intentos))
+            espera = esperas[i - 1] if i - 1 < len(esperas) else esperas[-1]
+            time.sleep(espera)
+    _l('outbox voz fallo tras %d intentos' % intentos)
+    return False
+
+
 def _outbox_loop(base_getter):
     import urllib.request
     import urllib.parse
+    import urllib.error
+    # Una respuesta en tránsito sobrevive a errores de red y reinicios.
+    inflight = OUTBOX + '.sending'
+    voice_attempted = False
+    retry = 2
     while True:
         try:
-            if os.path.exists(OUTBOX):
-                with open(OUTBOX, encoding='utf-8') as f:
+            if not os.path.exists(inflight) and os.path.exists(OUTBOX):
+                os.rename(OUTBOX, inflight)
+                voice_attempted = False
+            if os.path.exists(inflight):
+                with open(inflight, encoding='utf-8-sig') as f:
                     ob = json.load(f)
                 contenido = (ob.get('contenido') or '').strip()
                 voz = bool(ob.get('voz'))
-                os.unlink(OUTBOX)
+                voz_ok = False
                 if contenido:
                     base, cid = base_getter()
+                    if not base:
+                        raise RuntimeError('Telegram no disponible')
                     if base:
                         for paso in _orden_envio(voz):
                             if paso == 'voz':
-                                try:
-                                    env = os.path.join(V2, 'muse_tg_enviar.py')
-                                    subprocess.run([sys.executable, env, contenido, '--solo-voz'],
-                                                   timeout=180)
-                                except Exception:
-                                    _l('outbox voz fallo, sigo con texto')
+                                if voice_attempted:
+                                    continue
+                                voice_attempted = True
+                                voz_ok = _enviar_voz(contenido, base, cid)
                             else:
                                 data = urllib.parse.urlencode({'chat_id': cid, 'text': contenido}).encode()
                                 req = urllib.request.Request(base + '/sendMessage', data=data)
-                                urllib.request.urlopen(req, timeout=20).read()
-                        _l('outbox => telegram (%d chars)%s' % (len(contenido), ' +voz' if voz else ''))
+                                with urllib.request.urlopen(req, timeout=30) as response:
+                                    if not json.load(response).get('ok'):
+                                        raise RuntimeError('Telegram sin confirmación')
+                        _l(_linea_envio(len(contenido), voz, voz_ok))
+                os.unlink(inflight)
+                retry = 2
             time.sleep(2)
+        except (json.JSONDecodeError, urllib.error.HTTPError) as e:
+            if getattr(e, 'code', 400) in (400, 403) and os.path.exists(inflight):
+                os.rename(inflight, inflight + '.failed-' + str(time.time_ns()))
+                _l('outbox: respuesta rechazada, conservada para revisión')
+            time.sleep(5)
         except Exception as e:
             _l('outbox error %s' % type(e).__name__)
-            time.sleep(5)
+            time.sleep(retry)
+            retry = min(60, retry * 2)
 
 
 def ensure_started(logfn, base_getter):

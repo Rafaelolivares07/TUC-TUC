@@ -11211,6 +11211,14 @@ def _er_comp_kpis(iv, ia, cv, ca, co, ga, ni, ng):
     }
 
 
+def _er_comp_rango(periodo):
+    """(desde, hasta) ISO para 'AAAA-MM' (cubre diciembre->enero)."""
+    yy, mm = int(periodo[:4]), int(periodo[5:7])
+    d1 = _date(yy, mm, 1)
+    nxt = _date(yy + (1 if mm == 12 else 0), (1 if mm == 12 else mm + 1), 1)
+    return (d1.isoformat(), (nxt - _td(days=1)).isoformat())
+
+
 @bp.route('/api/contabilidad/<int:negocio_id>/estado-resultados-comparativo', methods=['GET'])
 def api_estado_resultados_comparativo(negocio_id):
     """PyG comparativo multi-mes. Espejo de api_estado_resultados_get: mismas
@@ -11251,10 +11259,7 @@ def api_estado_resultados_comparativo(negocio_id):
                   "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
         rangos = {}
         for p in meses:
-            yy, mm = int(p[:4]), int(p[5:7])
-            d1 = _date(yy, mm, 1)
-            nxt = _date(yy + (1 if mm == 12 else 0), 1 if mm == 12 else mm + 1)
-            rangos[p] = (d1.isoformat(), (nxt - _td(days=1)).isoformat())
+            rangos[p] = _er_comp_rango(p)
         cond_cu = ""
         params = [negocio_id, rangos[meses[0]][0], rangos[meses[-1]][1]]
         if centro_id:

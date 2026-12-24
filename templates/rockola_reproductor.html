@@ -17,9 +17,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Tuc Tuc Rockola · Reproductor</title>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-<script src="https://unpkg.com/qr-code-styling@1/lib/qr-code-styling.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<script defer src="https://unpkg.com/qr-code-styling@1/lib/qr-code-styling.js"></script>
 {% if tv_mode|default(false) %}
 <style>
 #tv-display { display: none; }
@@ -70,7 +70,7 @@ body.tv-mode #tv-start.visible { display: flex; }
 #tv-aviso-msg { font-size: clamp(16px, 1.8vw, 30px); color: #8aa0b8; }
 </style>
 {% endif %}
-<script src="https://www.youtube.com/iframe_api"></script>
+<script async src="https://www.youtube.com/iframe_api"></script>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -1681,6 +1681,11 @@ input:checked + .slider:before {
     <span style="font-weight:800; font-size:13px;">Estado Rockola</span>
     <span style="cursor:pointer; opacity:.5;" onclick="cerrarDebugPanel()">✕</span>
   </div>
+  <section style="background:#0b233a;padding:12px;border-radius:10px;line-height:1.55;margin-bottom:12px">
+    <strong style="color:#7aeaff;font-size:14px">Arranque de enlaces</strong>
+    <div id="arranque-datos" style="font-size:13px;margin:6px 0"></div>
+    Últimos 50 intentos en esta sala y este dispositivo. Se mide el avance del reloj en 30 s. Se excluyen cancelaciones y fundidos.
+  </section>
   <div id="debug-info"></div>
 </div>
 
@@ -2343,11 +2348,8 @@ async function verificarDispositivoSala() {
       if (btnReclamar) btnReclamar.style.display = 'none';
       if (deviceActions) deviceActions.classList.remove('visible');
 
-      // Transición fluida automática al reproductor sin necesidad de botón
-      // Breve pausa para mostrar la pantalla transitoria y desvanecerla
-      setTimeout(async () => {
-        await activar(true);
-      }, 700);
+      // La animación de entrada puede transcurrir mientras se verifica la cola.
+      activar(true).catch(() => setDeviceMessage('No se pudo conectar con la sala. Recarga para volver a intentar.', true));
     } else {
       setDeviceMessage(`Esta sala suena en ${sala.dispositivo_reproductor_nombre || 'otro dispositivo'}.`, true);
       if (btnReclamar) btnReclamar.style.display = 'inline-block';
@@ -2388,20 +2390,33 @@ async function reclamarReproductor() {
   if (await vincularEsteReproductor(true)) {
     if (btnReclamar) btnReclamar.style.display = 'none';
     setDeviceMessage('Control obtenido ✓ Conectando...');
-    setTimeout(async () => {
-      await activar(true);
-    }, 400);
+    await activar(true, true);
     return true;
   }
   return false;
 }
 
-async function activar(skipUnlock = false) {
+let activacionSala = null;
+async function activar(skipUnlock = false, vinculada = false) {
+  // El TV puede reclamar la sala a la vez que responde /info. Instalar un solo motor.
+  if (activacionSala) {
+    const anterior = activacionSala;
+    if (await anterior.catch(() => false) || !vinculada || activacionSala && activacionSala !== anterior) return;
+  }
+  activacionSala = iniciarMotorSala(skipUnlock, vinculada);
+  try {
+    if (!await activacionSala) activacionSala = null;
+  } catch (e) {
+    activacionSala = null;
+    throw e;
+  }
+}
+async function iniciarMotorSala(skipUnlock, vinculada) {
   if (!skipUnlock) {
     player.play().then(() => player.pause()).catch(() => {});
   }
   
-  if (!(await vincularEsteReproductor())) return;
+  if (!vinculada && !(await vincularEsteReproductor())) return false;
   marcarSesionEscucha();
 
   const pantActivar = document.getElementById('pantalla-activar');
@@ -2436,6 +2451,7 @@ async function activar(skipUnlock = false) {
   cargarBibliotecaLocal();
   cargarListasLocales();
   chequearYRestaurarDirectorio();
+  return true;
 }
 
 let atascoUltimoT = -1;
@@ -2727,8 +2743,6 @@ function extractYouTubeId(url) {
 }
 
 window.onYouTubeIframeAPIReady = function() {
-  ytPlayer1Ready = false;
-  ytPlayer2Ready = false;
   crearAmbosYtPlayers();
 };
 
@@ -2738,11 +2752,12 @@ if (window.YT && window.YT.Player) {
 
 function crearAmbosYtPlayers() {
   if (!window.YT || !window.YT.Player) return;
-  crearYtPlayerInstancia(1, activeYtIndex === 1 ? (window._pendingYtVideoId || null) : null);
-  crearYtPlayerInstancia(2, activeYtIndex === 2 ? (window._pendingYtVideoId || null) : null);
+  if (!ytPlayer1) crearYtPlayerInstancia(1);
+  if (!ytPlayer2) crearYtPlayerInstancia(2);
 }
 
 function crearYtPlayerInstancia(index, initialVideoId = null) {
+  if (typeof YT === 'undefined' || !YT.Player) return;
   const wrap = document.getElementById('yt-player-wrap-' + index);
   if (!wrap) return;
 
@@ -2759,8 +2774,8 @@ function crearYtPlayerInstancia(index, initialVideoId = null) {
   }
 
   try {
-    if (index === 1) ytPlayer1Ready = false;
-    else ytPlayer2Ready = false;
+    if (index === 1) { ytPlayer1Ready = false; ytPlayer1 = null; }
+    else { ytPlayer2Ready = false; ytPlayer2 = null; }
     const p = new YT.Player('yt-iframe-player-' + index, {
       height: '100%',
       width: '100%',
@@ -2778,9 +2793,12 @@ function crearYtPlayerInstancia(index, initialVideoId = null) {
       },
       events: {
         'onReady': function(event) {
+          // La disponibilidad del motor es independiente de que ya haya un pedido.
+          if (event.target === (index === 1 ? ytPlayer1 : ytPlayer2)) {
+            if (index === 1) ytPlayer1Ready = true;
+            else ytPlayer2Ready = true;
+          }
           if (descartarYtTardio(index, event.target)) return;
-          if (index === 1) ytPlayer1Ready = true;
-          if (index === 2) ytPlayer2Ready = true;
           try { event.target.setVolume(index === activeYtIndex ? volumenActual : 0); } catch(e) {}
           if (index === activeYtIndex && window._pendingYtVideoId) {
             try {
@@ -2850,7 +2868,8 @@ function reproducirVideoYouTube(vidId, c) {
     }
   } else {
     window._pendingYtVideoId = vidId;
-    crearYtPlayerInstancia(activeYtIndex, vidId);
+    // Si ya se está inicializando, onReady atenderá el pedido más reciente.
+    if (!activo) crearYtPlayerInstancia(activeYtIndex);
   }
 }
 
@@ -3166,6 +3185,7 @@ async function intentarReproducir(c) {
   if (!c || !c.id || (esperaPlay() && pistaPlay === c.id)) return;
   invalidarPlay();
   const intento = intentoPlay;
+  medirArranque(c);
   playPendiente = true;
   reproduciendo = false; // de cero: nada probado sonando hasta play()/PLAYING (2026-11-21: atorada en true varaba YT->YT)
   cancionActual = c.id;
@@ -3228,9 +3248,9 @@ async function intentarReproducir(c) {
     reproducirVideoYouTube(vidId, c);
     actualizarMediaSession(c.nombre);
 
-    // Watchdog: si en 5 segundos no arranca (bloqueo de autoplay en Safari/iPhone), activar fallback a /resolver
+    // No confundir un reloj sin inicializar con avance real.
     if (ytWatchdogTimer) clearTimeout(ytWatchdogTimer);
-    let ytT0 = -1;
+    let ytT0 = 0;
     try { const _yw0 = getYtPlayerActivo(); if (_yw0 && typeof _yw0.getCurrentTime === 'function') ytT0 = _yw0.getCurrentTime() || 0; } catch (eW0) {}
     ytWatchdogTimer = setTimeout(async () => {
       if (intento !== intentoPlay || resolviendoActual || requierePlay()) return;
@@ -3444,6 +3464,7 @@ async function prepararCancionEnPausa(c) {
     if (vidId) {
       const activo = getYtPlayerActivo();
       if (activo && typeof activo.cueVideoById === 'function') {
+        if (isYtActivoReady()) activo.setVolume(volumenActual);
         activo.cueVideoById(vidId);
       }
     }
@@ -7367,7 +7388,8 @@ window.addEventListener('offline', () => {
 verificarDispositivoSala();
 initProgressBarDrag();
 
-if (window.Sortable) {
+document.addEventListener('DOMContentLoaded', () => {
+  if (!window.Sortable) return;
   Sortable.create(listaCola, {
     animation: 150,
     handle: '.handle',
@@ -7421,7 +7443,7 @@ if (window.Sortable) {
       renderEditorLista();
     }
   });
-}
+}, {once:true});
 
 let isDraggingProgress = false;
 function actualizarProgreso() {
@@ -7532,6 +7554,72 @@ function initProgressBarDrag() {
 
 // Estado junto al botón. El sondeo de la sala no confirma que haya audio.
 let intentoPlay = 0;
+// Arranques de enlaces por sala y dispositivo. No se almacenan títulos ni URLs.
+let medicionEnlace = null;
+const historialEnlaces = [];
+function claveArranques() { return 'rk_arranque_v1:' + SALA; }
+function cargarArranques() {
+  try {
+    const previos = JSON.parse(localStorage.getItem(claveArranques()) || '[]');
+    for (const dato of previos.slice(-50)) {
+      if (['ok','fallo','bloqueo','cancelado'].includes(dato?.resultado) &&
+          Number.isFinite(dato.ms) && dato.ms >= 0) historialEnlaces.push({resultado:dato.resultado, ms:dato.ms});
+    }
+  } catch (_) {}
+}
+function pintarArranques() {
+  const validos = historialEnlaces.filter(d => d.resultado !== 'cancelado');
+  const tiempos = validos.filter(d => d.resultado === 'ok').map(d => d.ms).sort((a,b) => a-b);
+  const n = tiempos.length;
+  const mediana = n ? ((tiempos[(n-1)>>1] + tiempos[n>>1])/2000).toFixed(1) + ' s' : '—';
+  const bloqueos = validos.filter(d => d.resultado === 'bloqueo').length;
+  const total = validos.length;
+  const resumen = total ? n + ' de ' + total + ' arrancaron (' + Math.round(n*100/total) +
+    '%) · Mediana ' + mediana + ' · Bloqueos ' + bloqueos + ' · Fallos ' + (total-n-bloqueos)
+    : 'Aún no hay intentos completos.';
+  for (const id of ['arranque-datos','tv-arranque-datos']) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = resumen;
+  }
+}
+function cerrarArranque(resultado) {
+  if (!medicionEnlace) return;
+  const m = medicionEnlace;
+  medicionEnlace = null;
+  clearInterval(m.timer);
+  historialEnlaces.push({resultado,ms:Math.round(performance.now() - m.inicio)});
+  if (historialEnlaces.length > 50) historialEnlaces.shift();
+  try { localStorage.setItem(claveArranques(), JSON.stringify(historialEnlaces)); } catch (_) {}
+  pintarArranques();
+}
+function revisarArranque() {
+  const m = medicionEnlace;
+  if (!m) return;
+  if (m.id !== cancionActual || saltandoCancion) return cerrarArranque('cancelado');
+  if (performance.now() - m.inicio >= 30000) return cerrarArranque('fallo');
+  if (!reproduciendo) return;
+  try {
+    const fuente = esYouTubeActual ? getYtPlayerActivo() : player;
+    if (!fuente) return;
+    if (esYouTubeActual) {
+      if (fuente.getPlayerState() !== YT.PlayerState.PLAYING ||
+          fuente.getVideoData()?.video_id !== m.video) return;
+    } else if (fuente.paused || fuente.seeking || fuente.dataset.rockolaItemId !== m.id) return;
+    const t = esYouTubeActual ? fuente.getCurrentTime() : fuente.currentTime;
+    if (!Number.isFinite(t)) return;
+    if (fuente === m.fuente && t > m.pos && t - m.pos < 2) return cerrarArranque('ok');
+    m.fuente = fuente;
+    m.pos = t;
+  } catch (_) {} // El iframe puede empezar a informar su posición después del evento de inicio.
+}
+function medirArranque(c) {
+  if (medicionEnlace && medicionEnlace.id === c?.id) return;
+  cerrarArranque('cancelado');
+  if (!c?.youtube_url) return;
+  medicionEnlace = {id:c.id, video:extractYouTubeId(c.youtube_url), inicio:performance.now(),
+    timer:setInterval(revisarArranque, 200)};
+}
+
 let fasePlay = 'vacia', pistaPlay = null, relojPlay = null, inicioPlay = 0;
 function esperaPlay() {
   return pistaPlay === cancionActual && fasePlay === 'cargando';
@@ -7610,9 +7698,17 @@ function invalidarPlay() {
   resolviendoDesde = 0;
 }
 function falloPlay(bloqueado = false) {
+  cerrarArranque(bloqueado ? 'bloqueo' : 'fallo');
   invalidarPlay();
   reproduciendo = false;
   if (!bloqueado) {
+    // Un iframe que nunca avisó que estaba listo no puede bloquear el próximo intento.
+    if (esYouTubeActual && !isYtActivoReady()) {
+      const vencido = getYtPlayerActivo();
+      if (activeYtIndex === 1) ytPlayer1 = null;
+      else ytPlayer2 = null;
+      try { vencido?.destroy?.(); } catch (_) {}
+    }
     esYouTubeActual = false;
     detenerVideoYouTube();
     player.pause();
@@ -7662,6 +7758,7 @@ async function togglePlayPause(origen) {
     if (activo && isYtActivoReady() && typeof activo.getPlayerState === 'function') {
       const state = activo.getPlayerState();
       if (state === YT.PlayerState.PLAYING) {
+        cerrarArranque('cancelado');
         invalidarPlay();
         activo.pauseVideo();
         reproduciendo = false;
@@ -7669,6 +7766,7 @@ async function togglePlayPause(origen) {
         setVinylSpinning(false);
         actualizarPlayPauseBtn(false);
       } else {
+        if (state !== YT.PlayerState.PAUSED || requierePlay()) medirArranque(cancionActualObjeto);
         indicarPlay('cargando');
         if (state === YT.PlayerState.CUED || state === -1) {
           const c = cancionActualObjeto || (currentCola && currentCola[0]);
@@ -7699,6 +7797,7 @@ async function togglePlayPause(origen) {
     if (player.paused) {
       nuevoQuieto = false;
       const intento = ++intentoPlay;
+      if (requierePlay()) medirArranque(cancionActualObjeto);
       indicarPlay('cargando');
       player.play().then(async () => {
         if (intento !== intentoPlay || pulsada !== cancionActual || player.paused) return;
@@ -7730,6 +7829,7 @@ async function togglePlayPause(origen) {
         }
       });
     } else {
+      cerrarArranque('cancelado');
       invalidarPlay();
       player.pause();
       estadoEl.textContent = 'En pausa';
@@ -7802,6 +7902,7 @@ async function reintentarOSaltar(c = null) {
       await saltarActual(id);
       return;
     }
+    cerrarArranque('fallo');
     const hayMas = currentCola && currentCola.length > 1;
     if (!hayMas && cancionActualObjeto?.id === id && cancionActualObjeto.youtube_url) {
       falloPlay();
@@ -8609,6 +8710,8 @@ dibujarIdle('visualizer-canvas');
 /* ═══════════════════════════════════════════
    PANEL DE DEBUG / ESTADO
    ═══════════════════════════════════════════ */
+cargarArranques();
+pintarArranques();
 function abrirDebugPanel() {
   const panel = document.getElementById('debug-panel');
   const info = document.getElementById('debug-info');
@@ -8705,6 +8808,11 @@ function cerrarDebugPanel() {
       <div id="tv-sonando">--</div>
     <div class="estado-play" id="tv-estado-play" role="status">Agrega una canción para empezar</div>
     <button type="button" id="tv-play-manual" hidden onclick="togglePlayPause()">Activar audio</button>
+      <details style="color:#a9bfd6;font-size:clamp(13px,1.2vw,20px);margin:0 0 1vh">
+        <summary style="cursor:pointer">Arranque de enlaces</summary>
+        <div id="tv-arranque-datos"></div>
+        Últimos 50 intentos en este equipo · avance en 30 s · sin cancelaciones ni fundidos
+      </details>
       <div id="tv-owner"></div>
       <div id="tv-prog"><div id="tv-prog-fill"></div></div>
       <div id="tv-time"></div>
@@ -8941,7 +9049,10 @@ async function tvCopiarAviso() {
 (function tvInit() {
   const url = 'https://rockola.tuc-tuc.co/rockola/' + encodeURIComponent(SALA);
   document.getElementById('tv-url').textContent = url;
-  pintarQrSala(document.getElementById('tv-qr'), url, 150);
+  document.addEventListener('DOMContentLoaded', () => {
+    pintarQrSala(document.getElementById('tv-qr'), url, 150);
+    pintarArranques();
+  }, {once:true});
   document.getElementById('tv-btn-empezar').addEventListener('click', tvEmpezar);
   document.getElementById('tv-btn-copiar').addEventListener('click', tvCopiarAviso);
   document.getElementById('tv-diag').addEventListener('click', function() { this.classList.toggle('collapsed'); });

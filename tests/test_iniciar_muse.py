@@ -1,13 +1,18 @@
-"""Regression: INICIAR_MUSE.bat mudo -> FIRSTMSG bootstrap -> menu en chat.
+"""Regression: INICIAR_MUSE.bat -> FIRSTMSG bootstrap -> menu en chat + voz propia.
 
 Sin framework: asserts planos + exit code, solo stdlib. Uso:
   python tests/test_iniciar_muse.py [ruta_bat]
 Sin args prueba el launcher del repo.
-2026-11-18: el arranque ya NO pide tema previo ni habla (murieron los
-2 saludos falsos: Helena en autoarranque + Salome pre-tema). Muse carga
+2026-11-18: el arranque ya NO pide tema previo (murio el menu previo
+ELEGIR_TEMA + el saludo falso de Helena en autoarranque). Muse carga
 todo el contexto base y pide el tema en el chat al estar 100% listo.
-Falla autentico: este test contra INICIAR_MUSE.bat pre-2026-11-18
-(con menu previo ELEGIR_TEMA) falla en los pines de arranque mudo.
+2026-12-28 (orden Rafa): doctrina muda REVOCADA, era mala interpretacion.
+Muse habla siempre por voz; regla: nunca decir lista sin menu pintado.
+El vigilante menu-voz ya no se lanza (script queda en disco sin uso).
+Falla autentico: FIRSTMSG con 'NO uses la voz' o sin 'menu ya este pintado'.
+2026-12-28 (orden Rafa): modo dual AUTO/MANUAL. Boot (iniciar_merlin.ps1)
+llama al bat con AUTO: pestaña MUSE GLOBAL, FIRSTMSG global sin menu ni
+numero. Doble clic (.lnk sin args): FIRSTMSG manual con menu en chat.
 """
 import re
 import sys
@@ -31,7 +36,7 @@ marks = [f'[{i}/8]' for i in range(1, 9)]
 pos = [text.find(m) for m in marks]
 check('pasos [1/8]-[8/8] presentes y en orden', all(p >= 0 for p in pos) and pos == sorted(pos))
 
-# 2) [5/8] MUDO: muestra tema anterior, sin menu previo ni voz (2026-11-18)
+# 2) [5/8] muestra tema anterior, sin menu previo (2026-11-18)
 check('tema: no invoca selector', 'ELEGIR_TEMA' not in text and 'SELECTOR' not in text)
 check('tema: muestra anterior como referencia', 'Anterior: !TEMA_ANT!' in text and 'tema_activo.txt' in text)
 check('tema: avisa menu en chat al estar listo', 'en el chat al estar listo' in text)
@@ -132,7 +137,7 @@ if _ps1.exists():
     check('tema: -Choice directo + guarda puntero', 'param([int]$Choice' in _t and 'Set-Content $pointer' in _t)
 check('log: marcadores [N/8] a muse_arranque.log', text.count('>>"%LOG%"') >= 8 and 'WT_EXIT=' in text and 'FIN_OK' in text)
 
-# 10) autoarranque MUDO: cero SAPI, cero daemon vivo (2026-11-18)
+# 10) autoarranque: llama al bat en modo AUTO (2026-12-28; antes abria el .lnk)
 _merlin = BAT.parent.parent.parent / 'iniciar_merlin.ps1'
 if _merlin.exists():
     _m = _merlin.read_text(encoding='utf-8-sig')
@@ -142,39 +147,27 @@ if _merlin.exists():
     _vivas = [ln for ln in _m.splitlines()
               if 'DAEMON' in ln and 'Start-Process' in ln and not ln.lstrip().startswith('#')]
     check('autoarranque: daemon sin linea viva', not _vivas, '; '.join(_vivas))
-    check('autoarranque: abre INICIAR MUSE.lnk', 'INICIAR MUSE.lnk' in _m)
+    check('autoarranque: llama bat en modo AUTO',
+          'INICIAR_MUSE.bat' in _m and '"AUTO"' in _m and 'INICIAR MUSE.lnk' not in _m)
 else:
     check('autoarranque: sin sintesis SAPI', False)
     check('autoarranque: daemon sin linea viva', False)
-    check('autoarranque: abre INICIAR MUSE.lnk', False)
+    check('autoarranque: llama bat en modo AUTO', False)
 
-# 11) vigilante menu-voz: habla SOLO tras menu pintado (2026-11-18, orden Rafa)
-# Falla autentico: sin vigilante la voz salia antes del menu visible (turno
-# del 18-nov manana: "te deje el menu en pantalla" sin menu en pantalla).
-# Contrato: FIRSTMSG prohibe voz en arranque + ordena crear muse_menu_listo.mark
-# al pintar el menu; muse_menu_voz.py habla al verlo (falla-cierra: sin mark,
-# sin marca de boot, con respuesta de Rafa o con otro vigilante vivo = silencio).
-check('vigilante: FIRSTMSG prohibe voz en arranque',
-      fm and 'NO uses la voz' in fm[0])
-check('vigilante: FIRSTMSG ordena mark al pintar menu',
-      fm and 'muse_menu_listo.mark' in fm[0])
-check('vigilante: bat toca marca de boot', 'muse_boot.mark' in text)
-check('vigilante: bat lanza watcher oculto',
-      'muse_menu_voz.py' in text and 'pythonw' in text)
-_wv = BAT.parent / 'muse_menu_voz.py'
-check('vigilante: script existe', _wv.exists())
-if _wv.exists():
-    _w = _wv.read_text(encoding='utf-8')
-    check('vigilante: habla via hablar.ps1', 'hablar.ps1' in _w)
-    check('vigilante: lock instancia unica', 'muse_menu_voz.lock' in _w)
-    check('vigilante: timeout y falla-cierra (3+ salidas 0)',
-          'TIMEOUT_MIN' in _w and _w.count('return 0') >= 3)
-    check('vigilante: respeta respuesta de Rafa', 'user_intent' in _w)
-    import subprocess as _sp
-    _r = _sp.run([sys.executable, str(_wv), '--probar'],
-                 capture_output=True, text=True, timeout=60)
-    check('vigilante: self-test verde', _r.returncode == 0 and 'PROBAR: OK' in _r.stdout,
-          (_r.stdout + _r.stderr)[-200:])
+# 11) voz propia: Muse habla sola al quedar lista (2026-12-28, orden Rafa)
+# Revoca doctrina muda 2026-11-18 (mala interpretacion): FIRSTMSG ordenaba
+# silencio + mark y un vigilante hablaba por ella. Nuevo contrato: FIRSTMSG
+# ordena hablar por voz y prohibe decir lista sin menu pintado; el bat ya
+# no lanza vigilante (muse_menu_voz.py queda en disco sin uso).
+check('voz: FIRSTMSG ordena hablar por voz',
+      fm and 'por voz' in fm[0])
+check('voz: FIRSTMSG prohibe lista sin menu pintado',
+      fm and 'menu ya este pintado' in fm[0])
+check('voz: FIRSTMSG sin mark ni prohibicion vieja',
+      fm and 'muse_menu_listo.mark' not in fm[0] and 'NO uses la voz' not in fm[0])
+check('voz: bat toca marca de boot', 'muse_boot.mark' in text)
+check('vigilante: bat ya no lanza watcher',
+      'muse_menu_voz.py' not in text)
 
 # 12) titulo corto y verdad: MUSE + hora (2026-11-20, orden Rafa)
 # Falla autentico 1: doble arranque 16:08/16:09 titulo "90% coordinacion" en ambas.
@@ -184,6 +177,30 @@ check('titulo: corto MUSE + hora', 'set "ETIQUETA=MUSE !HHMM!"' in text)
 check('titulo: hora HH:MM con cero (sin espacio)', 'set "HHMM=%time:~0,5%"' in text and 'set "HHMM=!HHMM: =0!"' in text)
 check('titulo: sin cuota ni tema previo', 'CUOTATAG' not in text and '.upper()' not in text)
 check('titulo: compone antes de mostrar Titulo', 0 <= text.find('!HHMM!') < text.find('echo   Titulo: !ETIQUETA!'))
+
+# 13) sin dictador: autoarranque no lanza muse_dictador (2026-11-22, orden Rafa)
+# Falla autentica: dictador propio Alt+V (traga-tecla, doble-pito) resulto un
+# desastre; se retira y el autoarranque vuelve a tunel + escuchador solamente.
+_auto = (BAT.parent / 'muse_telegram_autostart.bat').read_bytes()
+check('autoarranque: sin dictador', b'dictador' not in _auto.lower())
+check('autoarranque: tunel + escuchador intactos',
+      b'muse-tg-listener' in _auto and b'5435' in _auto)
+
+# 14) modo dual AUTO/MANUAL (2026-12-28, orden Rafa)
+# Boot = bat AUTO (pestaña MUSE GLOBAL, FIRSTMSG global sin menu ni numero).
+# Doble clic = bat sin args (FIRSTMSG manual con menu en chat).
+fa = [ln for ln in text.splitlines() if 'set "FIRSTMSG=' in ln and 'AUTO' in ln]
+check('dual: FIRSTMSG global unica', len(fa) == 1)
+if fa:
+    check('dual: global anuncia modo global', 'modo global' in fa[0])
+    check('dual: global sin menu ni numero', 'ni pintas menu' in fa[0] and 'espera el numero' not in fa[0])
+    check('dual: global registra tablero global', 'tablero como global' in fa[0])
+    check('dual: global actualiza puntero', 'tema_activo.txt' in fa[0])
+    check('dual: global sin mark ni prohibicion vieja',
+          'muse_menu_listo.mark' not in fa[0] and 'NO uses la voz' not in fa[0])
+check('dual: titulo MUSE GLOBAL en modo AUTO', 'set "ETIQUETA=MUSE GLOBAL"' in text)
+check('dual: modo via arg %1', '"%~1"=="AUTO"' in text)
+check('dual: modo queda en log', 'MODO=%~1' in text)
 
 print('RESULTADO:', 'PASS' if not fails else f'FAIL ({len(fails)})')
 sys.exit(1 if fails else 0)

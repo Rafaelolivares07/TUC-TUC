@@ -2,8 +2,8 @@
 chcp 65001 >nul
 REM ============================================================
 REM  INICIAR_MUSE.bat - Arranque diario de Muse (TUC TUC V2)
-REM  Uso: doble clic cada dia. Chequea entorno, abre pestana WT
-REM  con titulo fijo e invoca muse --yolo. MUDO: cero voz aqui;
+REM  Uso: doble clic=MANUAL, arg AUTO=global. Chequea entorno, abre pestana WT
+REM  con titulo fijo e invoca muse --yolo. el script no habla; Muse habla por voz;
 REM  Muse pide el tema en el chat solo al tener todo cargado.
 REM  Idempotente. Directorio de trabajo: raiz (AGENTS.md + V2 + docs).
 REM  Regla cmd: cero parentesis literales en echos dentro de
@@ -18,7 +18,12 @@ set "CREDS=C:\Tools\muse-git-credentials"
 set "TEMA=%DOCS%\_conversacion\tema_activo.txt"
 set "LOG=%TEMP%\muse_arranque.log"
 echo [%date% %time%] INICIO>>"%LOG%"
+echo MODO=%~1>>"%LOG%"
 
+echo [0/8] Red lista WiFi
+echo [0/8]>>"%LOG%"
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Tools\muse_wifi_bootcheck.ps1
+if %errorlevel% neq 0 echo   AVISO: sin internet tras chequeo, sigo de todos modos.
 echo [1/8] Directorio: %CD%
 echo [1/8]>>"%LOG%"
 if not exist "%V2%" echo AVISO: falta %V2%
@@ -97,19 +102,20 @@ if not defined MUSECMD (pause & exit /b 1)
 
 echo [8/8] Abrir pestana
 echo [8/8]>>"%LOG%"
-set "FIRSTMSG=Carga todo tu contexto base en silencio: indice, estado, reglas, memorias, cuota, tablero y bridge. Solo al estar totalmente listo presenta el menu de temas en el chat y espera el numero. Al pintar el menu crea %TEMP%\muse_menu_listo.mark con la hora Bogota. NO uses la voz en el arranque: el vigilante habla al ver tu menu. Si Rafa ordena otra cosa, trabaja en eso con el tema anterior."
+set "FIRSTMSG=Carga todo tu contexto base en silencio: indice, estado, reglas, memorias, cuota, tablero y bridge. Habla por voz siempre que le hables a Rafa; al estar totalmente listo presenta el menu de temas en el chat y espera el numero. Anuncia el menu por voz. Solo di que estas lista cuando el menu ya este pintado. Si Rafa ordena otra cosa, trabaja en eso con el tema anterior."
+if /i "%~1"=="AUTO" set "FIRSTMSG=Carga todo tu contexto base en silencio: indice, estado, reglas, memorias, cuota, tablero y bridge. Habla por voz siempre que le hables a Rafa. Quedas en modo global: sabes que los temas existen pero no pides elegir ninguno ni pintas menu. Anuncia por voz que estas lista en modo global. Registrate en el tablero como global y anota ahi los temas que te hablen con sus archivos. Actualiza tema_activo.txt con el ultimo tema hablado."
 C:\Tools\Python313\python.exe "%V2%\muse_cuota.py" 2>nul
 del "%TEMP%\muse_cuota_tag.txt" 2>nul
 set "HHMM=%time:~0,5%"
 set "HHMM=!HHMM: =0!"
 set "ETIQUETA=MUSE !HHMM!"
+if /i "%~1"=="AUTO" set "ETIQUETA=MUSE GLOBAL"
 echo   Titulo: !ETIQUETA!
 echo !ETIQUETA!>%TEMP%\muse_tab_title.txt
 if defined MUSE_TAG echo !ETIQUETA!>%TEMP%\muse_tab_title_!MUSE_TAG!.txt
 echo BOOT>%TEMP%\muse_boot.mark
 del "%TEMP%\muse_menu_listo.mark" 2>nul
-start "" /min C:\Tools\Python313\pythonw.exe "%V2%\muse_menu_voz.py"
-echo   vigilante menu-voz lanzado
+REM vigilante voz retirado 2026-12-28 (Muse habla sola)
 where wt >nul 2>nul
 if %errorlevel% neq 0 goto :sin_wt
 echo   wt --title "!ETIQUETA!" --suppressApplicationTitle -d "%CD%" cmd /k !MUSECMD! --yolo "!FIRSTMSG!"

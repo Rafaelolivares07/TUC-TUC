@@ -176,6 +176,161 @@ def api_domotica_config_presencia():
                     'inactividad_seg': row['presencia_inactividad_seg']})
 
 
+
+def _asegurar_domotica_switches(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS domotica_switches (
+            id SERIAL PRIMARY KEY,
+            nombre TEXT NOT NULL,
+            tuya_device_id TEXT UNIQUE NOT NULL,
+            local_key TEXT DEFAULT '',
+            ip TEXT DEFAULT '',
+            estado_actual BOOLEAN DEFAULT FALSE,
+            ultima_accion TIMESTAMP NULL
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS domotica_ordenes (
+            id SERIAL PRIMARY KEY,
+            switch_id INTEGER REFERENCES domotica_switches(id),
+            accion TEXT NOT NULL,
+            estado TEXT DEFAULT 'pendiente',
+            creada_en TIMESTAMP DEFAULT NOW(),
+            entregada_en TIMESTAMP NULL
+        )
+    """)
+    conn.commit()
+
+
+@bp.route('/api/domotica/switch', methods=['POST'])
+def api_domotica_switch_upsert():
+    if session.get('rol') != 'Administrador':
+        return jsonify({'ok': False, 'error': 'Sin acceso'}), 403
+    data = request.get_json(silent=True) or {}
+    nombre = (data.get('nombre') or '').strip()
+    dev = (data.get('tuya_device_id') or '').strip()
+    if not nombre or not dev:
+        return jsonify({'ok': False, 'error': 'nombre + tuya_device_id exigidos'}), 400
+    key = (data.get('local_key') or '').strip()
+    ip = (data.get('ip') or '').strip()
+    with get_db_connection() as conn:
+        _asegurar_domotica_switches(conn)
+        row = conn.execute(
+            'INSERT INTO domotica_switches (nombre, tuya_device_id, local_key, ip)'
+            ' VALUES (%s, %s, %s, %s)'
+            ' ON CONFLICT (tuya_device_id) DO UPDATE SET nombre = EXCLUDED.nombre,'
+            ' local_key = EXCLUDED.local_key, ip = EXCLUDED.ip RETURNING id',
+            (nombre, dev, key, ip),
+        ).fetchone()
+        conn.commit()
+    return jsonify({'ok': True, 'sid': row['id']})
+
+
+@bp.route('/api/domotica/switches', methods=['GET'])
+def api_domotica_switches():
+    if not _hb_autorizado():
+        return jsonify({'ok': False, 'error': 'Sin acceso'}), 403
+    with get_db_connection() as conn:
+        _asegurar_domotica_switches(conn)
+        rows = conn.execute(
+            'SELECT id, nombre, tuya_device_id, ip, estado_actual, ultima_accion'
+            ' FROM domotica_switches ORDER BY id'
+        ).fetchall()
+    return jsonify({'ok': True, 'switches': [{
+        'sid': r['id'], 'nombre': r['nombre'], 'tuya_device_id': r['tuya_device_id'],
+        'ip': r['ip'], 'estado': bool(r['estado_actual']),
+        'ultima_accion': r['ultima_accion'].replace(tzinfo=_BOGOTA).isoformat() if r['ultima_accion'] else None,
+    } for r in rows]})
+
+
+@bp.route('/api/domotica/switch/<int:sid>/toggle', methods=['POST'])
+def api_domotica_switch_toggle(sid):
+    if session.get('rol') != 'Administrador':
+        return jsonify({'ok': False, 'error': 'Sin acceso'}), 403
+    data = request.get_json(silent=True) or {}
+    accion = (data.get('accion') or '').strip().lower()
+    if accion not in ('on', 'off'):
+        return jsonify({'ok': False, 'error': 'accion = on|off'}), 400
+    with get_db_connection() as conn:
+        _asegurar_domotica_switches(conn)
+        sw = conn.execute('SELECT id FROM domotica_switches WHERE id = %s', (sid,)).fetchone()
+        if not sw:
+            return jsonify({'ok': False, 'error': 'Switch inexistente'}), 404
+        row = conn.execute(
+            "INSERT INTO domotica_ordenes (switch_id, accion) VALUES (%s, %s) RETURNING id",
+            (sid, accion),
+        ).fetchone()
+        conn.execute(
+            'DELETE FROM domotica_ordenes WHERE id NOT IN'
+            ' (SELECT id FROM domotica_ordenes ORDER BY id DESC LIMIT 100)'
+        )
+        conn.commit()
+    return jsonify({'ok': True, 'orden_id': row['id'], 'sid': sid, 'accion': accion})
+
+
+@bp.route('/api/domotica/agente/config', methods=['GET'])
+def api_domotica_agente_config():
+    if request.args.get('token') != _HB_TOKEN:
+        return jsonify({'ok': False, 'error': 'Token invalido'}), 403
+    with get_db_connection() as conn:
+        _asegurar_domotica_switches(conn)
+        rows = conn.execute(
+            'SELECT id, tuya_device_id, local_key, ip FROM domotica_switches ORDER BY id'
+        ).fetchall()
+    return jsonify({'ok': True, 'switches': [{
+        'sid': r['id'], 'device_id': r['tuya_device_id'],
+        'local_key': r['local_key'] or '', 'ip': r['ip'] or '',
+    } for r in rows]})
+
+
+@bp.route('/api/domotica/agente/ordenes', methods=['GET'])
+def api_domotica_agente_ordenes():
+    if request.args.get('token') != _HB_TOKEN:
+        return jsonify({'ok': False, 'error': 'Token invalido'}), 403
+    with get_db_connection() as conn:
+        _asegurar_domotica_switches(conn)
+        rows = conn.execute(
+            "SELECT o.id, o.switch_id, o.accion, s.tuya_device_id, s.local_key, s.ip"
+            " FROM domotica_ordenes o JOIN domotica_switches s ON s.id = o.switch_id"
+            " WHERE o.estado = 'pendiente' ORDER BY o.id"
+        ).fetchall()
+        if rows:
+            conn.execute(
+                "UPDATE domotica_ordenes SET estado = 'entregada', entregada_en = NOW()"
+                " WHERE id = ANY(%s)", ([r['id'] for r in rows],),
+            )
+            conn.commit()
+    return jsonify({'ok': True, 'ordenes': [{
+        'id': r['id'], 'sid': r['switch_id'], 'accion': r['accion'],
+        'device_id': r['tuya_device_id'], 'local_key': r['local_key'] or '', 'ip': r['ip'] or '',
+    } for r in rows]})
+
+
+@bp.route('/api/domotica/agente/estados', methods=['POST'])
+def api_domotica_agente_estados():
+    if request.args.get('token') != _HB_TOKEN:
+        return jsonify({'ok': False, 'error': 'Token invalido'}), 403
+    data = request.get_json(silent=True) or {}
+    estados = data.get('estados') or {}
+    if not isinstance(estados, dict):
+        return jsonify({'ok': False, 'error': 'estados = {sid: 0|1}'}), 400
+    n = 0
+    with get_db_connection() as conn:
+        _asegurar_domotica_switches(conn)
+        for sid, val in estados.items():
+            try:
+                sid_i = int(sid)
+            except (TypeError, ValueError):
+                continue
+            if val not in (0, 1, True, False, '0', '1'):
+                continue
+            conn.execute(
+                'UPDATE domotica_switches SET estado_actual = %s, ultima_accion = NOW() WHERE id = %s',
+                (val in (1, True, '1'), sid_i),
+            )
+            n += 1
+        conn.commit()
+    return jsonify({'ok': True, 'actualizados': n})
 def job_verificar_switches():
-    """Tarea APScheduler — Fase 2 (switches LAN)."""
+    """Tarea APScheduler — Reglas presencia->switches (pdte diseno)."""
     pass

@@ -1249,6 +1249,14 @@ def api_chat_ia_iniciar():
         return jsonify({'ok': False, 'error': str(e)}), 500
 
 
+def _origenes_motor(motor):
+    """Hilos que atiende el motor: ia:motor + legado 'merlin' si es default."""
+    orgs = [f'ia:{motor}']
+    if motor == IA_PROVEEDOR_DEFAULT:
+        orgs.append('merlin')
+    return orgs
+
+
 @bp.route('/api/chat/ia/pendientes', methods=['GET'])
 def api_chat_ia_pendientes():
     if not get_chat_tercero_id():
@@ -1275,7 +1283,7 @@ def api_chat_ia_pendientes():
             FROM mensajes m
             JOIN conversaciones c ON c.id = m.conversacion_id
             JOIN terceros t ON t.id = m.remitente_id
-            WHERE c.origen = %s AND c.activa = TRUE
+                        WHERE c.origen = ANY(%s) AND c.activa = TRUE
               AND m.destinatario_id = %s AND m.remitente_id != %s
               AND NOT EXISTS (
                   SELECT 1 FROM mensajes r
@@ -1284,7 +1292,7 @@ def api_chat_ia_pendientes():
               )
             ORDER BY m.fecha ASC, m.id ASC
             LIMIT 50
-        """, (f'ia:{motor}', cara_id, cara_id, cara_id)).fetchall()
+        """, (_origenes_motor(motor), cara_id, cara_id, cara_id)).fetchall()
         conn.close()
         out = []
         for r in rows:
@@ -1331,7 +1339,7 @@ def api_chat_ia_responder():
                 "SELECT * FROM conversaciones WHERE id = %s AND activa = TRUE",
                 (conv_id,)
             ).fetchone()
-        if not conv or conv['origen'] != f'ia:{motor}':
+        if not conv or conv['origen'] not in _origenes_motor(motor):
             conn.close()
             return jsonify({'ok': False, 'error': 'Conversacion IA no encontrada'}), 404
         if cara_id not in (conv['creador_id'], conv['invitado_id']):
@@ -1494,11 +1502,11 @@ def api_chat_ia_escuchar():
                 FROM mensajes m
                 JOIN conversaciones c ON c.id = m.conversacion_id
                 JOIN terceros t ON t.id = m.remitente_id
-                WHERE c.origen = %s AND c.activa = TRUE AND m.id > %s
+                WHERE c.origen = ANY(%s) AND c.activa = TRUE AND m.id > %s
                   AND m.destinatario_id = %s AND m.remitente_id != %s
                 ORDER BY m.id ASC
                 LIMIT 20
-            """, (f'ia:{motor}', desde_id, cara_id, cara_id)).fetchall()
+            """, (_origenes_motor(motor), desde_id, cara_id, cara_id)).fetchall()
             if rows or _time.monotonic() >= limite:
                 break
             _time.sleep(2)

@@ -1132,6 +1132,202 @@ def api_chat_merlin_iniciar():
         return jsonify({'ok': False, 'error': str(e)}), 500
 
 
+# ── Soporte IA: despachador multi-proveedor (t13+t6) ──────────────────────────
+# El chat nunca llama a una IA por su nombre: llama al despachador, que resuelve
+# que proveedor (tercero tipo 'ia') atiende cada conversacion (origen='ia').
+# Hoy: muse. Manana: las que se registren en IA_PROVEEDORES.
+
+IA_PROVEEDORES = {
+    'muse': {'nombre': 'Muse', 'capacidades': ['soporte']},
+}
+IA_PROVEEDOR_DEFAULT = 'muse'
+
+
+def _buscar_ia_tercero(conn, proveedor):
+    info = IA_PROVEEDORES.get((proveedor or '').strip().lower())
+    if not info:
+        return None, None
+    row = conn.execute(
+        "SELECT id FROM terceros WHERE tipo_tercero = 'ia' AND nombre = %s LIMIT 1",
+        (info['nombre'],)
+    ).fetchone()
+    return (row['id'] if row else None), info
+
+
+def _asegurar_ia_tercero(conn, proveedor):
+    ia_id, info = _buscar_ia_tercero(conn, proveedor)
+    if info is None:
+        return None, None
+    if ia_id is None:
+        ia_id = conn.execute(
+            "INSERT INTO terceros (nombre, tipo_tercero) VALUES (%s, 'ia') RETURNING id",
+            (info['nombre'],)
+        ).fetchone()['id']
+        conn.commit()
+    return ia_id, info
+
+
+@bp.route('/api/chat/ia/proveedores', methods=['GET'])
+def api_chat_ia_proveedores():
+    if not get_chat_tercero_id():
+        return jsonify({'ok': False, 'error': 'No autenticado'}), 401
+    return jsonify({'ok': True, 'default': IA_PROVEEDOR_DEFAULT,
+                    'proveedores': [{'id': k, 'nombre': v['nombre'],
+                                     'capacidades': v['capacidades']}
+                                    for k, v in IA_PROVEEDORES.items()]})
+
+
+@bp.route('/api/chat/ia/iniciar', methods=['POST'])
+def api_chat_ia_iniciar():
+    usuario_id = get_chat_tercero_id()
+    if not usuario_id:
+        return jsonify({'ok': False, 'error': 'No autenticado'}), 401
+    data = request.get_json(silent=True) or {}
+    proveedor = (data.get('proveedor') or IA_PROVEEDOR_DEFAULT).strip().lower()
+    if proveedor not in IA_PROVEEDORES:
+        return jsonify({'ok': False, 'error': 'Proveedor IA desconocido'}), 400
+    conn = None
+    try:
+        conn = get_db_connection()
+        _asegurar_schema_chat(conn)
+        ia_id, info = _asegurar_ia_tercero(conn, proveedor)
+        conv = conn.execute(
+            """SELECT token FROM conversaciones
+               WHERE creador_id = %s AND invitado_id = %s AND origen = 'ia'
+                 AND activa = TRUE LIMIT 1""",
+            (usuario_id, ia_id)
+        ).fetchone()
+        if conv:
+            conn.close()
+            host = request.host_url.rstrip('/')
+            return jsonify({'ok': True, 'token': conv['token'],
+                            'link': f"{host}/chat/{conv['token']}", 'nuevo': False,
+                            'proveedor': proveedor})
+        token = _sec.token_urlsafe(12)
+        conn.execute(
+            """INSERT INTO conversaciones (creador_id, invitado_id, token, nombre_invitado, origen)
+               VALUES (%s, %s, %s, %s, 'ia')""",
+            (usuario_id, ia_id, token, info['nombre'])
+        )
+        conn.commit()
+        conn.close()
+        host = request.host_url.rstrip('/')
+        return jsonify({'ok': True, 'token': token,
+                        'link': f"{host}/chat/{token}", 'nuevo': True,
+                        'proveedor': proveedor})
+    except Exception as e:
+        if conn:
+            try: conn.rollback(); conn.close()
+            except Exception: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@bp.route('/api/chat/ia/pendientes', methods=['GET'])
+def api_chat_ia_pendientes():
+    if not get_chat_tercero_id():
+        return jsonify({'ok': False, 'error': 'No autenticado'}), 401
+    proveedor = (request.args.get('proveedor') or IA_PROVEEDOR_DEFAULT).strip().lower()
+    if proveedor not in IA_PROVEEDORES:
+        return jsonify({'ok': False, 'error': 'Proveedor IA desconocido'}), 400
+    conn = None
+    try:
+        from zoneinfo import ZoneInfo
+        _bogota = ZoneInfo('America/Bogota')
+        conn = get_db_connection()
+        _asegurar_schema_chat(conn)
+        ia_id, _info = _buscar_ia_tercero(conn, proveedor)
+        if not ia_id:
+            conn.close()
+            return jsonify({'ok': True, 'proveedor': proveedor, 'pendientes': []})
+        rows = conn.execute("""
+            SELECT m.id, m.mensaje, m.tipo, m.fecha, m.conversacion_id,
+                   c.token AS conv_token, t.nombre AS usuario_nombre
+            FROM mensajes m
+            JOIN conversaciones c ON c.id = m.conversacion_id
+            JOIN terceros t ON t.id = m.remitente_id
+            WHERE c.origen = 'ia' AND c.activa = TRUE
+              AND m.destinatario_id = %s AND m.remitente_id != %s
+              AND NOT EXISTS (
+                  SELECT 1 FROM mensajes r
+                  WHERE r.conversacion_id = m.conversacion_id
+                    AND r.remitente_id = %s AND r.id > m.id
+              )
+            ORDER BY m.fecha ASC, m.id ASC
+            LIMIT 50
+        """, (ia_id, ia_id, ia_id)).fetchall()
+        conn.close()
+        out = []
+        for r in rows:
+            d = dict(r)
+            if d.get('fecha') and hasattr(d['fecha'], 'replace'):
+                d['fecha'] = d['fecha'].replace(tzinfo=_bogota).isoformat()
+            out.append(d)
+        return jsonify({'ok': True, 'proveedor': proveedor, 'pendientes': out})
+    except Exception as e:
+        if conn:
+            try: conn.rollback(); conn.close()
+            except Exception: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@bp.route('/api/chat/ia/responder', methods=['POST'])
+def api_chat_ia_responder():
+    if not get_chat_tercero_id():
+        return jsonify({'ok': False, 'error': 'No autenticado'}), 401
+    data = request.get_json(silent=True) or {}
+    proveedor = (data.get('proveedor') or IA_PROVEEDOR_DEFAULT).strip().lower()
+    texto = (data.get('mensaje') or '').strip()
+    token = (data.get('token') or '').strip()
+    conv_id = data.get('conversacion_id')
+    if proveedor not in IA_PROVEEDORES:
+        return jsonify({'ok': False, 'error': 'Proveedor IA desconocido'}), 400
+    if not texto:
+        return jsonify({'ok': False, 'error': 'Mensaje vacio'}), 400
+    if not token and not conv_id:
+        return jsonify({'ok': False, 'error': 'Falta token o conversacion_id'}), 400
+    conn = None
+    try:
+        conn = get_db_connection()
+        _asegurar_schema_chat(conn)
+        ia_id, info = _asegurar_ia_tercero(conn, proveedor)
+        if token:
+            conv = conn.execute(
+                "SELECT * FROM conversaciones WHERE token = %s AND activa = TRUE",
+                (token,)
+            ).fetchone()
+        else:
+            conv = conn.execute(
+                "SELECT * FROM conversaciones WHERE id = %s AND activa = TRUE",
+                (conv_id,)
+            ).fetchone()
+        if not conv or conv['origen'] != 'ia':
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Conversacion IA no encontrada'}), 404
+        if ia_id not in (conv['creador_id'], conv['invitado_id']):
+            conn.close()
+            return jsonify({'ok': False, 'error': 'Ese proveedor no atiende esta conversacion'}), 403
+        humano_id = conv['creador_id'] if ia_id == conv['invitado_id'] else conv['invitado_id']
+        nuevo = conn.execute("""
+            INSERT INTO mensajes (remitente_id, destinatario_id, mensaje, tipo,
+                                  conversacion_id, estado, fecha)
+            VALUES (%s, %s, %s, 'texto', %s, 'pendiente', CURRENT_TIMESTAMP)
+            RETURNING id, fecha
+        """, (ia_id, humano_id, texto, conv['id'])).fetchone()
+        conn.commit()
+        cuerpo = texto if len(texto) <= 120 else texto[:117] + '...'
+        _despachar_push_asincrono(humano_id, f"\U0001F4AC {info['nombre']} en TUC TUC",
+                                  cuerpo, token=conv['token'],
+                                  url=f"/chat2?open_token={conv['token']}")
+        conn.close()
+        return jsonify({'ok': True, 'id': nuevo['id'], 'proveedor': proveedor,
+                        'remitente_id': ia_id, 'fecha': str(nuevo['fecha'])})
+    except Exception as e:
+        if conn:
+            try: conn.rollback(); conn.close()
+            except Exception: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
 # ── Cards de negocios ──────────────────────────────────────────────────────
 
 @bp.route('/api/chat/merlin/enviar-mensaje', methods=['GET', 'POST'])
@@ -1413,7 +1609,7 @@ def api_chat_usuarios_buscar():
             FROM terceros t
             WHERE t.id != %(mid)s
               AND COALESCE(t.nombre, '') != ''
-              AND COALESCE(t.tipo_tercero, '') NOT IN ('negocio', 'merlin')
+              AND COALESCE(t.tipo_tercero, '') NOT IN ('negocio', 'merlin', 'ia')
               AND (
                   COALESCE(t.tipo_tercero, '') != 'invitado'
                   OR (t.telefono IS NOT NULL AND t.telefono != '')

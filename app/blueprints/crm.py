@@ -154,6 +154,7 @@ def _asegurar_schema_chat_impl(conn):
         "ALTER TABLE mensajes ADD COLUMN IF NOT EXISTS url_archivo TEXT",
         "ALTER TABLE mensajes ADD COLUMN IF NOT EXISTS conversacion_id INTEGER",
         "ALTER TABLE mensajes ADD COLUMN IF NOT EXISTS card_payload JSONB",
+        "ALTER TABLE mensajes ADD COLUMN IF NOT EXISTS motor_ia TEXT",
         "ALTER TABLE terceros ADD COLUMN IF NOT EXISTS foto_perfil TEXT",
         "ALTER TABLE terceros ADD COLUMN IF NOT EXISTS token_chat VARCHAR(100)",
         "ALTER TABLE conversaciones ADD COLUMN IF NOT EXISTS origen TEXT",
@@ -606,7 +607,7 @@ def api_chat_invitado_mensajes(token):
             return jsonify({'ok': False, 'error': 'Conversación no encontrada'}), 404
         desde_id = request.args.get('desde', 0, type=int)
         mensajes = conn.execute('''
-            SELECT m.id, m.remitente_id, m.mensaje, m.tipo, m.url_archivo, m.estado, m.fecha,
+            SELECT m.id, m.remitente_id, m.mensaje, m.tipo, m.url_archivo, m.estado, m.motor_ia, m.fecha,
                    m.card_payload,
                    t.nombre as remitente_nombre, t.tipo_tercero as remitente_tipo
             FROM mensajes m
@@ -1135,7 +1136,7 @@ def api_chat_merlin_iniciar():
 # ── Soporte IA: despachador multi-proveedor (t13+t6) ──────────────────────────
 # El chat nunca llama a una IA por su nombre: llama al despachador, que resuelve
 # que proveedor (tercero tipo 'ia') atiende cada conversacion (origen='ia').
-# Hoy: muse. Manana: las que se registren en IA_PROVEEDORES.
+# Cara: Merlin siempre (doctrina Rafa). Motores en IA_PROVEEDORES (hoy muse).
 
 IA_PROVEEDORES = {
     'muse': {'nombre': 'Muse', 'capacidades': ['soporte', 'facturar']},
@@ -1167,11 +1168,25 @@ def _asegurar_ia_tercero(conn, proveedor):
     return ia_id, info
 
 
+def _asegurar_merlin_cara(conn):
+    """Tercero cara Merlin (el usuario siempre ve a Merlin)."""
+    row = conn.execute(
+        "SELECT id FROM terceros WHERE tipo_tercero = 'merlin' LIMIT 1"
+    ).fetchone()
+    if row:
+        return row['id']
+    cara_id = conn.execute(
+        "INSERT INTO terceros (nombre, tipo_tercero) VALUES ('Merlin', 'merlin') RETURNING id"
+    ).fetchone()['id']
+    conn.commit()
+    return cara_id
+
+
 @bp.route('/api/chat/ia/proveedores', methods=['GET'])
 def api_chat_ia_proveedores():
     if not get_chat_tercero_id():
         return jsonify({'ok': False, 'error': 'No autenticado'}), 401
-    return jsonify({'ok': True, 'default': IA_PROVEEDOR_DEFAULT,
+    return jsonify({'ok': True, 'cara': 'Merlin', 'default': IA_PROVEEDOR_DEFAULT,
                     'proveedores': [{'id': k, 'nombre': v['nombre'],
                                      'capacidades': v['capacidades']}
                                     for k, v in IA_PROVEEDORES.items()]})
@@ -1179,42 +1194,54 @@ def api_chat_ia_proveedores():
 
 @bp.route('/api/chat/ia/iniciar', methods=['POST'])
 def api_chat_ia_iniciar():
+    """Cara Merlin + motor por dentro. Adopta hilo legado 'merlin' (origen->ia:motor)."""
     usuario_id = get_chat_tercero_id()
     if not usuario_id:
         return jsonify({'ok': False, 'error': 'No autenticado'}), 401
     data = request.get_json(silent=True) or {}
-    proveedor = (data.get('proveedor') or IA_PROVEEDOR_DEFAULT).strip().lower()
-    if proveedor not in IA_PROVEEDORES:
+    motor = (data.get('proveedor') or data.get('motor') or IA_PROVEEDOR_DEFAULT).strip().lower()
+    if motor not in IA_PROVEEDORES:
         return jsonify({'ok': False, 'error': 'Proveedor IA desconocido'}), 400
     conn = None
     try:
         conn = get_db_connection()
         _asegurar_schema_chat(conn)
-        ia_id, info = _asegurar_ia_tercero(conn, proveedor)
+        cara_id = _asegurar_merlin_cara(conn)
+        _asegurar_ia_tercero(conn, motor)
         conv = conn.execute(
-            """SELECT token FROM conversaciones
-               WHERE creador_id = %s AND invitado_id = %s AND origen = 'ia'
-                 AND activa = TRUE LIMIT 1""",
-            (usuario_id, ia_id)
+            """SELECT token, origen FROM conversaciones
+               WHERE creador_id = %s AND invitado_id = %s AND activa = TRUE LIMIT 1""",
+            (usuario_id, cara_id)
         ).fetchone()
         if conv:
+            origen = conv['origen'] or ''
+            adoptado = False
+            if origen == 'merlin':
+                conn.execute("UPDATE conversaciones SET origen = %s WHERE token = %s",
+                             (f'ia:{motor}', conv['token']))
+                conn.commit()
+                adoptado = True
+                origen = f'ia:{motor}'
+            motor_real = origen[3:] if origen.startswith('ia:') else motor
             conn.close()
             host = request.host_url.rstrip('/')
             return jsonify({'ok': True, 'token': conv['token'],
                             'link': f"{host}/chat/{conv['token']}", 'nuevo': False,
-                            'proveedor': proveedor})
+                            'adoptado': adoptado, 'cara': 'Merlin', 'motor': motor_real,
+                            'proveedor': motor_real})
         token = _sec.token_urlsafe(12)
         conn.execute(
             """INSERT INTO conversaciones (creador_id, invitado_id, token, nombre_invitado, origen)
-               VALUES (%s, %s, %s, %s, 'ia')""",
-            (usuario_id, ia_id, token, info['nombre'])
+               VALUES (%s, %s, %s, 'Merlin', %s)""",
+            (usuario_id, cara_id, token, f'ia:{motor}')
         )
         conn.commit()
         conn.close()
         host = request.host_url.rstrip('/')
         return jsonify({'ok': True, 'token': token,
                         'link': f"{host}/chat/{token}", 'nuevo': True,
-                        'proveedor': proveedor})
+                        'adoptado': False, 'cara': 'Merlin', 'motor': motor,
+                        'proveedor': motor})
     except Exception as e:
         if conn:
             try: conn.rollback(); conn.close()
@@ -1226,8 +1253,8 @@ def api_chat_ia_iniciar():
 def api_chat_ia_pendientes():
     if not get_chat_tercero_id():
         return jsonify({'ok': False, 'error': 'No autenticado'}), 401
-    proveedor = (request.args.get('proveedor') or IA_PROVEEDOR_DEFAULT).strip().lower()
-    if proveedor not in IA_PROVEEDORES:
+    motor = (request.args.get('proveedor') or IA_PROVEEDOR_DEFAULT).strip().lower()
+    if motor not in IA_PROVEEDORES:
         return jsonify({'ok': False, 'error': 'Proveedor IA desconocido'}), 400
     conn = None
     try:
@@ -1235,17 +1262,20 @@ def api_chat_ia_pendientes():
         _bogota = ZoneInfo('America/Bogota')
         conn = get_db_connection()
         _asegurar_schema_chat(conn)
-        ia_id, _info = _buscar_ia_tercero(conn, proveedor)
-        if not ia_id:
+        cara = conn.execute(
+            "SELECT id FROM terceros WHERE tipo_tercero = 'merlin' LIMIT 1"
+        ).fetchone()
+        if not cara:
             conn.close()
-            return jsonify({'ok': True, 'proveedor': proveedor, 'pendientes': []})
+            return jsonify({'ok': True, 'proveedor': motor, 'pendientes': []})
+        cara_id = cara['id']
         rows = conn.execute("""
             SELECT m.id, m.mensaje, m.tipo, m.fecha, m.conversacion_id,
                    c.token AS conv_token, t.nombre AS usuario_nombre
             FROM mensajes m
             JOIN conversaciones c ON c.id = m.conversacion_id
             JOIN terceros t ON t.id = m.remitente_id
-            WHERE c.origen = 'ia' AND c.activa = TRUE
+            WHERE c.origen = %s AND c.activa = TRUE
               AND m.destinatario_id = %s AND m.remitente_id != %s
               AND NOT EXISTS (
                   SELECT 1 FROM mensajes r
@@ -1254,7 +1284,7 @@ def api_chat_ia_pendientes():
               )
             ORDER BY m.fecha ASC, m.id ASC
             LIMIT 50
-        """, (ia_id, ia_id, ia_id)).fetchall()
+        """, (f'ia:{motor}', cara_id, cara_id, cara_id)).fetchall()
         conn.close()
         out = []
         for r in rows:
@@ -1262,7 +1292,7 @@ def api_chat_ia_pendientes():
             if d.get('fecha') and hasattr(d['fecha'], 'replace'):
                 d['fecha'] = d['fecha'].replace(tzinfo=_bogota).isoformat()
             out.append(d)
-        return jsonify({'ok': True, 'proveedor': proveedor, 'pendientes': out})
+        return jsonify({'ok': True, 'proveedor': motor, 'pendientes': out})
     except Exception as e:
         if conn:
             try: conn.rollback(); conn.close()
@@ -1275,11 +1305,11 @@ def api_chat_ia_responder():
     if not get_chat_tercero_id():
         return jsonify({'ok': False, 'error': 'No autenticado'}), 401
     data = request.get_json(silent=True) or {}
-    proveedor = (data.get('proveedor') or IA_PROVEEDOR_DEFAULT).strip().lower()
+    motor = (data.get('proveedor') or IA_PROVEEDOR_DEFAULT).strip().lower()
     texto = (data.get('mensaje') or '').strip()
     token = (data.get('token') or '').strip()
     conv_id = data.get('conversacion_id')
-    if proveedor not in IA_PROVEEDORES:
+    if motor not in IA_PROVEEDORES:
         return jsonify({'ok': False, 'error': 'Proveedor IA desconocido'}), 400
     if not texto:
         return jsonify({'ok': False, 'error': 'Mensaje vacio'}), 400
@@ -1289,7 +1319,8 @@ def api_chat_ia_responder():
     try:
         conn = get_db_connection()
         _asegurar_schema_chat(conn)
-        ia_id, info = _asegurar_ia_tercero(conn, proveedor)
+        cara_id = _asegurar_merlin_cara(conn)
+        _asegurar_ia_tercero(conn, motor)
         if token:
             conv = conn.execute(
                 "SELECT * FROM conversaciones WHERE token = %s AND activa = TRUE",
@@ -1300,27 +1331,28 @@ def api_chat_ia_responder():
                 "SELECT * FROM conversaciones WHERE id = %s AND activa = TRUE",
                 (conv_id,)
             ).fetchone()
-        if not conv or conv['origen'] != 'ia':
+        if not conv or conv['origen'] != f'ia:{motor}':
             conn.close()
             return jsonify({'ok': False, 'error': 'Conversacion IA no encontrada'}), 404
-        if ia_id not in (conv['creador_id'], conv['invitado_id']):
+        if cara_id not in (conv['creador_id'], conv['invitado_id']):
             conn.close()
             return jsonify({'ok': False, 'error': 'Ese proveedor no atiende esta conversacion'}), 403
-        humano_id = conv['creador_id'] if ia_id == conv['invitado_id'] else conv['invitado_id']
+        humano_id = conv['creador_id'] if cara_id == conv['invitado_id'] else conv['invitado_id']
         nuevo = conn.execute("""
             INSERT INTO mensajes (remitente_id, destinatario_id, mensaje, tipo,
-                                  conversacion_id, estado, fecha)
-            VALUES (%s, %s, %s, 'texto', %s, 'pendiente', CURRENT_TIMESTAMP)
+                                  conversacion_id, estado, fecha, motor_ia)
+            VALUES (%s, %s, %s, 'texto', %s, 'pendiente', CURRENT_TIMESTAMP, %s)
             RETURNING id, fecha
-        """, (ia_id, humano_id, texto, conv['id'])).fetchone()
+        """, (cara_id, humano_id, texto, conv['id'], motor)).fetchone()
         conn.commit()
         cuerpo = texto if len(texto) <= 120 else texto[:117] + '...'
-        _despachar_push_asincrono(humano_id, f"\U0001F4AC {info['nombre']} en TUC TUC",
+        _despachar_push_asincrono(humano_id, "\U0001F4AC Merlin en TUC TUC",
                                   cuerpo, token=conv['token'],
                                   url=f"/chat2?open_token={conv['token']}")
         conn.close()
-        return jsonify({'ok': True, 'id': nuevo['id'], 'proveedor': proveedor,
-                        'remitente_id': ia_id, 'fecha': str(nuevo['fecha'])})
+        return jsonify({'ok': True, 'id': nuevo['id'], 'proveedor': motor,
+                        'cara': 'Merlin', 'motor': motor, 'remitente_id': cara_id,
+                        'fecha': str(nuevo['fecha'])})
     except Exception as e:
         if conn:
             try: conn.rollback(); conn.close()

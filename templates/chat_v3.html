@@ -3223,7 +3223,7 @@ async function subirFotoPerfil(input) {
 
 async function abrirChatMerlin() {
   try {
-    const r = await fetch('/api/chat/merlin/iniciar', { method: 'POST' });
+    const r = await fetch('/api/chat/ia/iniciar', { method: 'POST' });
     const data = await r.json();
     if (data.ok && data.token) {
       await cargarConversaciones();

@@ -1138,7 +1138,7 @@ def api_chat_merlin_iniciar():
 # Hoy: muse. Manana: las que se registren en IA_PROVEEDORES.
 
 IA_PROVEEDORES = {
-    'muse': {'nombre': 'Muse', 'capacidades': ['soporte']},
+    'muse': {'nombre': 'Muse', 'capacidades': ['soporte', 'facturar']},
 }
 IA_PROVEEDOR_DEFAULT = 'muse'
 
@@ -1321,6 +1321,98 @@ def api_chat_ia_responder():
         conn.close()
         return jsonify({'ok': True, 'id': nuevo['id'], 'proveedor': proveedor,
                         'remitente_id': ia_id, 'fecha': str(nuevo['fecha'])})
+    except Exception as e:
+        if conn:
+            try: conn.rollback(); conn.close()
+            except Exception: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+# Capacidad declarada -> pantallas que la respaldan (el permiso real lo otorga
+# cada empresa en /admin/permisos, igual que a cualquier empleado).
+IA_CAPACIDAD_PANTALLAS = {
+    'facturar': ['caja_pos'],
+}
+
+
+def _ia_puede(conn, proveedor, negocio_id, permiso):
+    """True si el tercero IA tiene grant para permiso (capacidad, clave o endpoint)."""
+    ia_id, _info = _buscar_ia_tercero(conn, proveedor)
+    if not ia_id or not negocio_id or not (permiso or '').strip():
+        return False
+    claves = IA_CAPACIDAD_PANTALLAS.get(permiso.strip().lower(), [permiso.strip()])
+    row = conn.execute("""
+        SELECT 1 FROM permisos_terceros pt
+        JOIN pantallas p ON p.id = pt.pantalla_id
+        WHERE pt.tercero_id = %s AND pt.negocio_id = %s
+          AND (p.clave = ANY(%s) OR p.endpoint = ANY(%s))
+        LIMIT 1
+    """, (ia_id, negocio_id, claves, claves)).fetchone()
+    return row is not None
+
+
+@bp.route('/api/chat/ia/puede', methods=['GET'])
+def api_chat_ia_puede():
+    if not get_chat_tercero_id():
+        return jsonify({'ok': False, 'error': 'No autenticado'}), 401
+    proveedor = (request.args.get('proveedor') or IA_PROVEEDOR_DEFAULT).strip().lower()
+    permiso = (request.args.get('permiso') or '').strip()
+    try:
+        negocio_id = int(request.args.get('negocio_id') or 0)
+    except (TypeError, ValueError):
+        negocio_id = 0
+    if proveedor not in IA_PROVEEDORES:
+        return jsonify({'ok': False, 'error': 'Proveedor IA desconocido'}), 400
+    if not negocio_id or not permiso:
+        return jsonify({'ok': False, 'error': 'Falta negocio_id o permiso'}), 400
+    conn = None
+    try:
+        conn = get_db_connection()
+        _asegurar_schema_chat(conn)
+        puede = _ia_puede(conn, proveedor, negocio_id, permiso)
+        conn.close()
+        return jsonify({'ok': True, 'proveedor': proveedor,
+                        'negocio_id': negocio_id, 'permiso': permiso, 'puede': puede})
+    except Exception as e:
+        if conn:
+            try: conn.rollback(); conn.close()
+            except Exception: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@bp.route('/api/chat/ia/permisos', methods=['GET'])
+def api_chat_ia_permisos():
+    if not get_chat_tercero_id():
+        return jsonify({'ok': False, 'error': 'No autenticado'}), 401
+    proveedor = (request.args.get('proveedor') or IA_PROVEEDOR_DEFAULT).strip().lower()
+    try:
+        negocio_id = int(request.args.get('negocio_id') or 0)
+    except (TypeError, ValueError):
+        negocio_id = 0
+    if proveedor not in IA_PROVEEDORES:
+        return jsonify({'ok': False, 'error': 'Proveedor IA desconocido'}), 400
+    if not negocio_id:
+        return jsonify({'ok': False, 'error': 'Falta negocio_id'}), 400
+    conn = None
+    try:
+        conn = get_db_connection()
+        _asegurar_schema_chat(conn)
+        ia_id, _info = _buscar_ia_tercero(conn, proveedor)
+        if not ia_id:
+            conn.close()
+            return jsonify({'ok': True, 'proveedor': proveedor,
+                            'negocio_id': negocio_id, 'permisos': []})
+        rows = conn.execute("""
+            SELECT p.clave, p.nombre, p.endpoint
+            FROM permisos_terceros pt
+            JOIN pantallas p ON p.id = pt.pantalla_id
+            WHERE pt.tercero_id = %s AND pt.negocio_id = %s
+            ORDER BY p.orden, p.id
+        """, (ia_id, negocio_id)).fetchall()
+        conn.close()
+        return jsonify({'ok': True, 'proveedor': proveedor,
+                        'negocio_id': negocio_id,
+                        'permisos': [dict(r) for r in rows]})
     except Exception as e:
         if conn:
             try: conn.rollback(); conn.close()

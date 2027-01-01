@@ -165,10 +165,10 @@ def _asegurar_schema_chat_impl(conn):
         # Fix secuencias SERIAL rotas (tabla preexistente sin DEFAULT en id)
         "CREATE SEQUENCE IF NOT EXISTS mensajes_id_seq",
         "ALTER TABLE mensajes ALTER COLUMN id SET DEFAULT nextval('mensajes_id_seq')",
-        "SELECT setval('mensajes_id_seq', COALESCE((SELECT MAX(id) FROM mensajes), 0) + 1, false)",
+        "SELECT setval('mensajes_id_seq', GREATEST(COALESCE((SELECT MAX(id) FROM mensajes), 0), (SELECT last_value FROM mensajes_id_seq)))",
         "CREATE SEQUENCE IF NOT EXISTS conversaciones_id_seq",
         "ALTER TABLE conversaciones ALTER COLUMN id SET DEFAULT nextval('conversaciones_id_seq')",
-        "SELECT setval('conversaciones_id_seq', COALESCE((SELECT MAX(id) FROM conversaciones), 0) + 1, false)",
+        "SELECT setval('conversaciones_id_seq', GREATEST(COALESCE((SELECT MAX(id) FROM conversaciones), 0), (SELECT last_value FROM conversaciones_id_seq)))",
         """CREATE TABLE IF NOT EXISTS chat_push_subscriptions (
             id SERIAL PRIMARY KEY,
             tercero_id INTEGER NOT NULL,

@@ -1028,14 +1028,16 @@
     }
     #modal-foto.open { display: flex !important; }
     #galeria-foto-wrap {
-      width: 280px; height: 280px;
+      width: 100%; height: min(70vh, 700px);
       border-radius: 18px;
-      overflow: hidden;
-      background: var(--surface2);
-      display: flex; align-items: center; justify-content: center;
-      font-size: 72px; font-weight: 700; color: #fcf9f3;
+      overflow: auto;
+      background: #000;
+      text-align: center;
+      touch-action: pan-x pan-y;
     }
-    #galeria-foto-wrap img { width: 100%; height: 100%; object-fit: cover; }
+    #modal-foto { touch-action: pan-x pan-y; }
+    #galeria-foto-wrap img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
+    #galeria-foto-wrap .galeria-empty { color: #fcf9f3; padding: 40px; }
 
     /* Modal cards */
     #modal-card .sheet-modal {
@@ -1165,13 +1167,13 @@
   </div>
 
   <div style="position:relative;display:flex;align-items:center;justify-content:center;
-              width:100%;max-width:320px;flex:1;padding:16px 0"
+              width:100%;max-width:min(94vw,1000px);flex:1;padding:16px 0"
        onclick="event.stopPropagation()">
     <button id="btn-gal-prev" onclick="galeriaNav(-1)"
             style="display:none;position:absolute;left:0;z-index:10;
                    width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,0.5);
                    color:#fff;font-size:20px;align-items:center;justify-content:center">‹</button>
-    <div id="galeria-foto-wrap"></div>
+    <div id="galeria-foto-wrap" onwheel="if(event.ctrlKey){event.preventDefault();fotoZoomCambio(event.deltaY<0?0.5:-0.5)}" ontouchstart="fotoPinchInicio(event)" ontouchmove="fotoPinchMover(event)" ontouchend="fotoPinchFin()"></div>
     <button id="btn-gal-next" onclick="galeriaNav(1)"
             style="display:none;position:absolute;right:0;z-index:10;
                    width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,0.5);
@@ -1180,6 +1182,15 @@
 
   <div style="display:flex;flex-direction:column;align-items:center;gap:12px;width:100%;max-width:320px"
        onclick="event.stopPropagation()">
+    <div style="display:flex;gap:8px;align-items:center">
+      <button onclick="fotoZoomCambio(-0.5)" title="Reducir"
+              style="width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,0.12);color:#fff;font-size:20px">−</button>
+      <span id="foto-zoom-nivel" style="color:#9a9285;font-size:12px;min-width:44px;text-align:center">100%</span>
+      <button onclick="fotoZoomCambio(0.5)" title="Ampliar"
+              style="width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,0.12);color:#fff;font-size:20px">+</button>
+      <button onclick="fotoZoomReset()" title="Ajustar a ventana"
+              style="height:36px;padding:0 14px;border-radius:18px;background:rgba(255,255,255,0.12);color:#fff;font-size:13px">Ajustar</button>
+    </div>
     <div id="galeria-dots" style="display:flex;gap:6px;min-height:8px"></div>
     <div style="display:flex;gap:10px">
       <button id="btn-galeria-agregar"
@@ -1553,7 +1564,7 @@ document.getElementById('modal-foto').addEventListener('touchstart', e => { _swi
 document.getElementById('modal-foto').addEventListener('touchend', e => {
   if (_swipeX === null) return;
   const dx = e.changedTouches[0].clientX - _swipeX;
-  if (Math.abs(dx) > 40) galeriaNav(dx < 0 ? 1 : -1);
+  if (Math.abs(dx) > 40 && _fotoZoom <= 1) galeriaNav(dx < 0 ? 1 : -1);
   _swipeX = null;
 });
 
@@ -3472,7 +3483,8 @@ function galeriaRender() {
     return;
   }
   const f = _galeriaFotos[_galeriaIdx];
-  wrap.innerHTML = `<img src="${f.url}" class="galeria-img" onclick="verMiFotoGrande('${f.url}')">`;
+  wrap.innerHTML = `<img src="${f.url}" class="galeria-img" onclick="fotoZoomToggle()" title="Toca para zoom">`;
+  fotoZoomReset();
   if (counter) counter.textContent = `${_galeriaIdx + 1} / ${_galeriaFotos.length}`;
 }
 
@@ -3513,6 +3525,40 @@ function verFotoGrande(url) {
   modal.dataset.modo = 'grande';
   modal.classList.add('open');
 }
+
+let _fotoZoom = 1;
+function fotoZoomAplicar() {
+  const img = document.querySelector('#galeria-foto-wrap img');
+  const lbl = document.getElementById('foto-zoom-nivel');
+  if (img) {
+    img.style.transform = `scale(${_fotoZoom})`;
+    img.style.transformOrigin = 'center center';
+    img.style.cursor = _fotoZoom > 1 ? 'zoom-out' : 'zoom-in';
+  }
+  if (lbl) lbl.textContent = Math.round(_fotoZoom * 100) + '%';
+}
+function fotoZoomReset() { _fotoZoom = 1; fotoZoomAplicar(); }
+function fotoZoomCambio(d) {
+  _fotoZoom = Math.min(4, Math.max(1, Math.round((_fotoZoom + d) * 10) / 10));
+  fotoZoomAplicar();
+}
+function fotoZoomToggle() { _fotoZoom = _fotoZoom > 1 ? 1 : 2.5; fotoZoomAplicar(); }
+let _pinchD0 = 0, _pinchZ0 = 1;
+function _pinchDist(t) {
+  const dx = t[0].clientX - t[1].clientX, dy = t[0].clientY - t[1].clientY;
+  return Math.hypot(dx, dy);
+}
+function fotoPinchInicio(e) {
+  if (e.touches.length === 2) { _pinchD0 = _pinchDist(e.touches); _pinchZ0 = _fotoZoom; }
+}
+function fotoPinchMover(e) {
+  if (e.touches.length === 2 && _pinchD0 > 0) {
+    e.preventDefault();
+    _fotoZoom = Math.min(4, Math.max(1, Math.round(_pinchZ0 * _pinchDist(e.touches) / _pinchD0 * 10) / 10));
+    fotoZoomAplicar();
+  }
+}
+function fotoPinchFin() { _pinchD0 = 0; }
 
 function verMiFotoGrande(url) { verFotoGrande(url); }
 

@@ -1452,6 +1452,74 @@ def api_chat_ia_permisos():
         return jsonify({'ok': False, 'error': str(e)}), 500
 
 
+@bp.route('/api/chat/ia/escuchar', methods=['GET'])
+def api_chat_ia_escuchar():
+    """Linea directa al motor: espera hasta `espera`s y responde al instante
+    cuando cae mensaje de usuario en hilos ia:motor. Sin intervalos."""
+    if not get_chat_tercero_id():
+        return jsonify({'ok': False, 'error': 'No autenticado'}), 401
+    import time as _time
+    motor = (request.args.get('proveedor') or IA_PROVEEDOR_DEFAULT).strip().lower()
+    try:
+        desde_id = int(request.args.get('desde_id') or 0)
+    except (TypeError, ValueError):
+        desde_id = 0
+    try:
+        espera = int(request.args.get('espera') or 45)
+    except (TypeError, ValueError):
+        espera = 45
+    espera = max(5, min(50, espera))
+    if motor not in IA_PROVEEDORES:
+        return jsonify({'ok': False, 'error': 'Proveedor IA desconocido'}), 400
+    conn = None
+    try:
+        from zoneinfo import ZoneInfo
+        _bogota = ZoneInfo('America/Bogota')
+        conn = get_db_connection()
+        _asegurar_schema_chat(conn)
+        cara = conn.execute(
+            "SELECT id FROM terceros WHERE tipo_tercero = 'merlin' LIMIT 1"
+        ).fetchone()
+        if not cara:
+            conn.close()
+            return jsonify({'ok': True, 'proveedor': motor, 'desde_id': desde_id,
+                            'hasta_id': desde_id, 'mensajes': []})
+        cara_id = cara['id']
+        limite = _time.monotonic() + espera
+        rows = []
+        while True:
+            rows = conn.execute("""
+                SELECT m.id, m.mensaje, m.tipo, m.fecha, m.conversacion_id,
+                       c.token AS conv_token, t.nombre AS usuario_nombre
+                FROM mensajes m
+                JOIN conversaciones c ON c.id = m.conversacion_id
+                JOIN terceros t ON t.id = m.remitente_id
+                WHERE c.origen = %s AND c.activa = TRUE AND m.id > %s
+                  AND m.destinatario_id = %s AND m.remitente_id != %s
+                ORDER BY m.id ASC
+                LIMIT 20
+            """, (f'ia:{motor}', desde_id, cara_id, cara_id)).fetchall()
+            if rows or _time.monotonic() >= limite:
+                break
+            _time.sleep(2)
+        conn.close()
+        out = []
+        hasta = desde_id
+        for r in rows:
+            d = dict(r)
+            hasta = max(hasta, d['id'])
+            if d.get('fecha') and hasattr(d['fecha'], 'replace'):
+                d['fecha'] = d['fecha'].replace(tzinfo=_bogota).isoformat()
+            out.append(d)
+        return jsonify({'ok': True, 'proveedor': motor, 'desde_id': desde_id,
+                        'hasta_id': hasta, 'mensajes': out})
+    except Exception as e:
+        if conn:
+            try: conn.rollback(); conn.close()
+            except Exception: pass
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
 # ── Cards de negocios ──────────────────────────────────────────────────────
 
 @bp.route('/api/chat/merlin/enviar-mensaje', methods=['GET', 'POST'])

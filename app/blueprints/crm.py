@@ -1419,10 +1419,36 @@ def api_chat_ia_responder():
         _despachar_push_asincrono(humano_id, "\U0001F4AC Merlin en TUC TUC",
                                   cuerpo, token=conv['token'],
                                   url=f"/chat2?open_token={conv['token']}")
+        audios = []
+        audio_error = ''
+        if data.get('audio', True):
+            try:
+                from ..chat_audio import hablable, trocear, sintetizar, subir
+                for trozo in trocear(hablable(texto)):
+                    try:
+                        url = subir(sintetizar(trozo))
+                    except Exception as e:
+                        audio_error = str(e)[:200]
+                        break
+                    ma = conn.execute("""
+                        INSERT INTO mensajes (remitente_id, destinatario_id, mensaje, tipo,
+                                              url_archivo, conversacion_id, estado, fecha, motor_ia)
+                        VALUES (%s, %s, %s, 'audio', %s, %s, 'pendiente', CURRENT_TIMESTAMP, %s)
+                        RETURNING id, fecha
+                    """, (cara_id, humano_id, trozo, url, conv['id'], motor)).fetchone()
+                    conn.commit()
+                    audios.append({'id': ma['id'], 'url': url})
+                    _despachar_push_asincrono(humano_id, "\U0001F3A4 Merlin en TUC TUC",
+                                              'Mensaje de voz',
+                                              token=conv['token'],
+                                              url=f"/chat2?open_token={conv['token']}")
+            except Exception as e:
+                audio_error = str(e)[:200]
         conn.close()
         return jsonify({'ok': True, 'id': nuevo['id'], 'proveedor': motor,
                         'cara': 'Merlin', 'motor': motor, 'remitente_id': cara_id,
-                        'fecha': str(nuevo['fecha'])})
+                        'fecha': str(nuevo['fecha']), 'audios': audios,
+                        'audio_error': audio_error})
     except Exception as e:
         if conn:
             try: conn.rollback(); conn.close()

@@ -16,3 +16,4 @@ if %errorlevel% neq 0 start "muse-tunel-5435" /min ssh -i "%PEM%" -L 5435:localh
 
 REM Escuchador (no duplica si ya vive)
 start "muse-tg-listener" "%PY%" "%V2%\muse_tg_listener.py"
+start "muse-ia-escucha" "%PY%" "%V2%\muse_ia_escucha.py" --motor muse

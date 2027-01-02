@@ -137,7 +137,8 @@ def _asegurar_schema_chat_impl(conn):
             activa BOOLEAN DEFAULT TRUE,
             creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             invitacion_usada BOOLEAN DEFAULT FALSE,
-            invitacion_usada_en TIMESTAMP
+            invitacion_usada_en TIMESTAMP,
+            negocio_id INTEGER
         )""",
         """CREATE TABLE IF NOT EXISTS mensajes (
             id SERIAL PRIMARY KEY,
@@ -162,6 +163,7 @@ def _asegurar_schema_chat_impl(conn):
         "ALTER TABLE conversaciones ADD COLUMN IF NOT EXISTS nombre_invitado VARCHAR(200)",
         "ALTER TABLE conversaciones ADD COLUMN IF NOT EXISTS invitacion_usada BOOLEAN DEFAULT FALSE",
         "ALTER TABLE conversaciones ADD COLUMN IF NOT EXISTS invitacion_usada_en TIMESTAMP",
+        "ALTER TABLE conversaciones ADD COLUMN IF NOT EXISTS negocio_id INTEGER",
         # Fix secuencias SERIAL rotas (tabla preexistente sin DEFAULT en id)
         "CREATE SEQUENCE IF NOT EXISTS mensajes_id_seq",
         "ALTER TABLE mensajes ALTER COLUMN id SET DEFAULT nextval('mensajes_id_seq')",
@@ -1200,6 +1202,7 @@ def api_chat_ia_iniciar():
         return jsonify({'ok': False, 'error': 'No autenticado'}), 401
     data = request.get_json(silent=True) or {}
     motor = (data.get('proveedor') or data.get('motor') or IA_PROVEEDOR_DEFAULT).strip().lower()
+    negocio_id = _negocio_contexto(data)
     if motor not in IA_PROVEEDORES:
         return jsonify({'ok': False, 'error': 'Proveedor IA desconocido'}), 400
     conn = None
@@ -1209,7 +1212,7 @@ def api_chat_ia_iniciar():
         cara_id = _asegurar_merlin_cara(conn)
         _asegurar_ia_tercero(conn, motor)
         conv = conn.execute(
-            """SELECT token, origen FROM conversaciones
+            """SELECT token, origen, negocio_id FROM conversaciones
                WHERE creador_id = %s AND invitado_id = %s AND activa = TRUE LIMIT 1""",
             (usuario_id, cara_id)
         ).fetchone()
@@ -1222,6 +1225,10 @@ def api_chat_ia_iniciar():
                 conn.commit()
                 adoptado = True
                 origen = f'ia:{motor}'
+            if negocio_id and conv['negocio_id'] != negocio_id:
+                conn.execute("UPDATE conversaciones SET negocio_id = %s WHERE token = %s",
+                                 (negocio_id, conv['token']))
+                conn.commit()
             motor_real = origen[3:] if origen.startswith('ia:') else motor
             conn.close()
             host = request.host_url.rstrip('/')
@@ -1231,9 +1238,9 @@ def api_chat_ia_iniciar():
                             'proveedor': motor_real})
         token = _sec.token_urlsafe(12)
         conn.execute(
-            """INSERT INTO conversaciones (creador_id, invitado_id, token, nombre_invitado, origen)
-               VALUES (%s, %s, %s, 'Merlin', %s)""",
-            (usuario_id, cara_id, token, f'ia:{motor}')
+            """INSERT INTO conversaciones (creador_id, invitado_id, token, nombre_invitado, origen, negocio_id)
+               VALUES (%s, %s, %s, 'Merlin', %s, %s)""",
+            (usuario_id, cara_id, token, f'ia:{motor}', negocio_id)
         )
         conn.commit()
         conn.close()
@@ -1247,6 +1254,22 @@ def api_chat_ia_iniciar():
             try: conn.rollback(); conn.close()
             except Exception: pass
         return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+def _negocio_contexto(data):
+    """negocio_id desde cliente o sesion (dict negocio_activo / negocio_id). None si no hay."""
+    try:
+        v = (data or {}).get('negocio_id')
+        if v:
+            return int(v)
+        na = session.get('negocio_activo')
+        if isinstance(na, dict) and na.get('id'):
+            return int(na['id'])
+        if session.get('negocio_id'):
+            return int(session.get('negocio_id'))
+    except (TypeError, ValueError):
+        pass
+    return None
 
 
 def _origenes_motor(motor):
@@ -1279,10 +1302,12 @@ def api_chat_ia_pendientes():
         cara_id = cara['id']
         rows = conn.execute("""
             SELECT m.id, m.mensaje, m.tipo, m.fecha, m.conversacion_id,
-                   c.token AS conv_token, t.nombre AS usuario_nombre
+                   c.token AS conv_token, t.nombre AS usuario_nombre,
+                   c.negocio_id AS negocio_id, n.nombre AS negocio_nombre
             FROM mensajes m
             JOIN conversaciones c ON c.id = m.conversacion_id
             JOIN terceros t ON t.id = m.remitente_id
+            LEFT JOIN terceros n ON n.id = c.negocio_id
                         WHERE c.origen = ANY(%s) AND c.activa = TRUE
               AND m.destinatario_id = %s AND m.remitente_id != %s
               AND NOT EXISTS (
@@ -1498,10 +1523,12 @@ def api_chat_ia_escuchar():
         while True:
             rows = conn.execute("""
                 SELECT m.id, m.mensaje, m.tipo, m.fecha, m.conversacion_id,
-                       c.token AS conv_token, t.nombre AS usuario_nombre
+                       c.token AS conv_token, t.nombre AS usuario_nombre,
+                       c.negocio_id AS negocio_id, n.nombre AS negocio_nombre
                 FROM mensajes m
                 JOIN conversaciones c ON c.id = m.conversacion_id
                 JOIN terceros t ON t.id = m.remitente_id
+                LEFT JOIN terceros n ON n.id = c.negocio_id
                 WHERE c.origen = ANY(%s) AND c.activa = TRUE AND m.id > %s
                   AND m.destinatario_id = %s AND m.remitente_id != %s
                 ORDER BY m.id ASC

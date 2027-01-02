@@ -220,5 +220,27 @@ if len(wt) == 1 and len(fm_all) == 2:
         _cmd = _cmd.replace('%CD%', 'C:\\x').replace('!MUSECMD!', 'muse')
         check(f'wt: comando expandido sin punto y coma ({_tag})', ';' not in _cmd)
 
+# 16) canales se levantan solos + negocio en avisos IA (2027-01-02, orden Rafa)
+# Falla autentica: escucha IA muerta + amarre/receptor en tag muerto -> avisos
+# del chat no llegaban. Autostart levanta escucha (sin --para fijo: sigue al
+# receptor vivo); lock rancio se roba; carta trae negocio.
+_auto_t = _auto.decode('utf-8', 'replace')
+check('auto: autostart levanta escucha IA',
+      'muse-ia-escucha' in _auto_t and 'muse_ia_escucha.py" --motor muse' in _auto_t)
+check('auto: escucha sin --para fijo (sigue receptor vivo)',
+      '--para' not in _auto_t)
+_esc = (BAT.parent / 'muse_ia_escucha.py').read_text(encoding='utf-8')
+check('auto: carta trae negocio', 'def formato_carta' in _esc and 'negocio_nombre' in _esc)
+check('auto: para dinamico por ronda',
+      'para_fijo' in _esc and 'receptor_telegram() or para' in _esc)
+check('auto: lock rancio se roba', 'def lock_vivo' in _esc and '_snapshot' in _esc)
+_crm = (BAT.parent / 'app' / 'blueprints' / 'crm.py').read_text(encoding='utf-8')
+check('negocio: columna en schema (create+alter)',
+      'negocio_id INTEGER' in _crm and 'ADD COLUMN IF NOT EXISTS negocio_id' in _crm)
+check('negocio: iniciar guarda contexto',
+      '_negocio_contexto(data)' in _crm and 'SET negocio_id' in _crm)
+check('negocio: escuchar+pendientes devuelven negocio',
+      _crm.count('n.nombre AS negocio_nombre') == 2)
+
 print('RESULTADO:', 'PASS' if not fails else f'FAIL ({len(fails)})')
 sys.exit(1 if fails else 0)

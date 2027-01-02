@@ -60,11 +60,34 @@ def escuchar(op, base, motor, desde, espera):
     return json.loads(r.read().decode("utf-8", "replace"))
 
 
+def formato_carta(m):
+    """[Merlin] usuario (negocio): mensaje. Sin negocio, forma corta."""
+    usuario = m.get("usuario_nombre") or "?"
+    negocio = m.get("negocio_nombre") or ""
+    base = "[Merlin] %s" % usuario
+    if negocio:
+        base += " (%s)" % negocio
+    return "%s: %s" % (base, m.get("mensaje") or "")
+
+
+def lock_vivo():
+    """True si el lock apunta a un pid vivo. Pid muerto/archivo roto = rancio."""
+    try:
+        pid = int(open(LOCK, encoding="utf-8").read().strip())
+    except (OSError, ValueError):
+        return False
+    try:
+        import muse_wake
+        return pid in muse_wake._snapshot()
+    except Exception:
+        return True
+
+
 def entregar(motor, mensajes, para):
     import muse_wake as wake
     n = 0
     for m in mensajes:
-        texto = "[Merlin] %s: %s" % (m.get("usuario_nombre") or "?", m.get("mensaje") or "")
+        texto = formato_carta(m)
         try:
             if wake.notify(texto, m.get("conv_token"), m.get("id"), "merlin-chat", para):
                 n += 1
@@ -73,10 +96,13 @@ def entregar(motor, mensajes, para):
     return n
 
 
-def run(motor, espera, para, una_vez, probar):
-    if os.path.exists(LOCK) and not probar:
-        log("otra escucha viva, salgo")
-        return 2
+def run(motor, espera, para, una_vez, probar, para_fijo=False):
+    if not probar:
+        if lock_vivo():
+            log("otra escucha viva, salgo")
+            return 2
+        if os.path.exists(LOCK):
+            log("lock rancio (pid muerto), lo tomo")
     if not probar:
         open(LOCK, "w").write(str(os.getpid()))
     from muse_prod import sesion
@@ -84,6 +110,12 @@ def run(motor, espera, para, una_vez, probar):
     log("escucha %s (espera %ds)%s" % (motor, espera, " PROBAR" if probar else ""))
     try:
         while True:
+            if not para_fijo and not probar:
+                try:
+                    import muse_bus
+                    para = muse_bus.receptor_telegram() or para
+                except Exception:
+                    pass
             desde = cargar_desde(motor)
             try:
                 d = escuchar(op, base, motor, desde, espera)
@@ -128,13 +160,14 @@ def main(argv=None):
     ap.add_argument("--una-vez", action="store_true")
     ap.add_argument("--probar", action="store_true")
     a = ap.parse_args(argv)
-    if not a.para and not a.probar:
+    fijo = bool(a.para)
+    if not fijo and not a.probar:
         try:
             import muse_bus
             a.para = muse_bus.receptor_telegram() or ""
         except Exception:
             a.para = ""
-    return run(a.motor, max(5, min(50, a.espera)), a.para, a.una_vez, a.probar)
+    return run(a.motor, max(5, min(50, a.espera)), a.para, a.una_vez, a.probar, fijo)
 
 
 if __name__ == "__main__":

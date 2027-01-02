@@ -1039,6 +1039,9 @@
     #modal-foto { touch-action: pan-x pan-y; }
     #galeria-foto-wrap img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
     #galeria-foto-wrap .galeria-empty { color: #fcf9f3; padding: 40px; }
+    #modal-foto:fullscreen, #modal-foto:-webkit-full-screen { padding: 12px; }
+    #modal-foto:fullscreen > div, #modal-foto:-webkit-full-screen > div { max-width: 100% !important; }
+    #modal-foto:fullscreen #galeria-foto-wrap, #modal-foto:-webkit-full-screen #galeria-foto-wrap { height: 100%; max-height: none; }
 
     /* Modal cards */
     #modal-card .sheet-modal {
@@ -2656,6 +2659,7 @@ function renderMensajes(msgs, cont) {
   if (!msgs || !msgs.length) return;
   const esInicio = ultimoMsgId === 0;
   let hayMsgAjeno = false;
+  const seguirAbajo = esInicio || (cont.scrollHeight - cont.scrollTop - cont.clientHeight < 160);
 
   msgs.forEach((m, idx) => {
     if (idsRenderizados.has(m.id)) return;
@@ -2815,10 +2819,12 @@ function renderMensajes(msgs, cont) {
     }
   });
 
-  const _fin = () => { cont.scrollTop = cont.scrollHeight; };
+  const _fin = () => { if (seguirAbajo) cont.scrollTop = cont.scrollHeight; };
   requestAnimationFrame(() => requestAnimationFrame(_fin));
   cont.querySelectorAll('img').forEach(img => {
-    if (!img.complete) img.addEventListener('load', _fin, { once: true });
+    if (!img.complete) img.addEventListener('load', () => {
+      if (seguirAbajo || cont.scrollHeight - cont.scrollTop - cont.clientHeight < 160) cont.scrollTop = cont.scrollHeight;
+    }, { once: true });
   });
   if (hayMsgAjeno) sonarNotificacion();
 }

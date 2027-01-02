@@ -1257,19 +1257,52 @@ def api_chat_ia_iniciar():
 
 
 def _negocio_contexto(data):
-    """negocio_id desde cliente o sesion (dict negocio_activo / negocio_id). None si no hay."""
+    """negocio_id explicito del cliente. La sesion NO vale (puede mirar otro negocio)."""
     try:
         v = (data or {}).get('negocio_id')
         if v:
             return int(v)
-        na = session.get('negocio_activo')
-        if isinstance(na, dict) and na.get('id'):
-            return int(na['id'])
-        if session.get('negocio_id'):
-            return int(session.get('negocio_id'))
     except (TypeError, ValueError):
         pass
     return None
+
+
+def _negocio_acceso_unico(conn, tercero_id):
+    """(id, nombre) si el usuario accede a UN solo negocio; si no, (None, None).
+    Acceso = union explicita (vendedor_negocios, tienda_vendedores, admin, nomina).
+    Admin-tipo ve todos (multi). Sin tablas, la fuente se omite."""
+    if not tercero_id:
+        return (None, None)
+    try:
+        ids = set()
+        tp = conn.execute("SELECT tipo_tercero FROM terceros WHERE id = %s", (tercero_id,)).fetchone()
+        if tp and (tp['tipo_tercero'] or '').strip().lower() == 'admin':
+            rows = conn.execute("""SELECT tercero_id AS id FROM restaurantes WHERE COALESCE(activo, TRUE) = TRUE AND tercero_id IS NOT NULL
+                                   UNION SELECT tercero_id AS id FROM tiendas WHERE COALESCE(activo, TRUE) = TRUE AND tercero_id IS NOT NULL""").fetchall()
+            ids.update(r['id'] for r in rows if r['id'])
+        else:
+            for sql, prm in (
+                ("SELECT negocio_id AS id FROM vendedor_negocios WHERE vendedor_id = %s AND activo = TRUE", (tercero_id,)),
+                ("""SELECT ti.tercero_id AS id FROM tienda_vendedores tv JOIN tiendas ti ON ti.id = tv.tienda_id
+                    WHERE tv.vendedor_id = %s AND tv.activo = TRUE""", (tercero_id,)),
+                ("""SELECT tercero_id AS id FROM restaurantes WHERE admin_id = %s AND COALESCE(activo, TRUE) = TRUE
+                    UNION SELECT tercero_id AS id FROM tiendas WHERE admin_id = %s AND COALESCE(activo, TRUE) = TRUE""",
+                 (tercero_id, tercero_id)),
+                ("SELECT negocio_id AS id FROM nomina_empleados WHERE tercero_id = %s AND activo = TRUE", (tercero_id,)),
+            ):
+                try:
+                    rows = conn.execute(sql, prm).fetchall()
+                except Exception:
+                    continue
+                ids.update(r['id'] for r in rows if r['id'])
+        uniq = sorted(ids)
+        if len(uniq) == 1:
+            r = conn.execute("SELECT id, nombre FROM terceros WHERE id = %s", (uniq[0],)).fetchone()
+            if r:
+                return (r['id'], r['nombre'])
+    except Exception:
+        pass
+    return (None, None)
 
 
 def _origenes_motor(motor):
@@ -1302,6 +1335,7 @@ def api_chat_ia_pendientes():
         cara_id = cara['id']
         rows = conn.execute("""
             SELECT m.id, m.mensaje, m.tipo, m.fecha, m.conversacion_id,
+                   m.remitente_id AS remitente_id,
                    c.token AS conv_token, t.nombre AS usuario_nombre,
                    c.negocio_id AS negocio_id, n.nombre AS negocio_nombre
             FROM mensajes m
@@ -1318,13 +1352,16 @@ def api_chat_ia_pendientes():
             ORDER BY m.fecha ASC, m.id ASC
             LIMIT 50
         """, (_origenes_motor(motor), cara_id, cara_id, cara_id)).fetchall()
-        conn.close()
         out = []
         for r in rows:
             d = dict(r)
+            if not d.get('negocio_id'):
+                _nid, _nom = _negocio_acceso_unico(conn, d.get('remitente_id'))
+                d['negocio_id'], d['negocio_nombre'] = _nid, _nom
             if d.get('fecha') and hasattr(d['fecha'], 'replace'):
                 d['fecha'] = d['fecha'].replace(tzinfo=_bogota).isoformat()
             out.append(d)
+        conn.close()
         return jsonify({'ok': True, 'proveedor': motor, 'pendientes': out})
     except Exception as e:
         if conn:
@@ -1523,6 +1560,7 @@ def api_chat_ia_escuchar():
         while True:
             rows = conn.execute("""
                 SELECT m.id, m.mensaje, m.tipo, m.fecha, m.conversacion_id,
+                       m.remitente_id AS remitente_id,
                        c.token AS conv_token, t.nombre AS usuario_nombre,
                        c.negocio_id AS negocio_id, n.nombre AS negocio_nombre
                 FROM mensajes m
@@ -1537,15 +1575,18 @@ def api_chat_ia_escuchar():
             if rows or _time.monotonic() >= limite:
                 break
             _time.sleep(2)
-        conn.close()
         out = []
         hasta = desde_id
         for r in rows:
             d = dict(r)
+            if not d.get('negocio_id'):
+                _nid, _nom = _negocio_acceso_unico(conn, d.get('remitente_id'))
+                d['negocio_id'], d['negocio_nombre'] = _nid, _nom
             hasta = max(hasta, d['id'])
             if d.get('fecha') and hasattr(d['fecha'], 'replace'):
                 d['fecha'] = d['fecha'].replace(tzinfo=_bogota).isoformat()
             out.append(d)
+        conn.close()
         return jsonify({'ok': True, 'proveedor': motor, 'desde_id': desde_id,
                         'hasta_id': hasta, 'mensajes': out})
     except Exception as e:

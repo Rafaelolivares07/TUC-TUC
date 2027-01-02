@@ -242,5 +242,21 @@ check('negocio: iniciar guarda contexto',
 check('negocio: escuchar+pendientes devuelven negocio',
       _crm.count('n.nombre AS negocio_nombre') == 2)
 
+# 17) negocio = hilo manda + acceso unico (2027-01-02, precision Rafa)
+# La variable/sesion NO vale (puede mirar otro negocio). Acceso = union
+# explicita (vendedor/tienda/admin/nomina); un solo negocio => ese; multi => NULL.
+check('acceso: existe resolver', 'def _negocio_acceso_unico' in _crm)
+_rs = _crm.split('def _negocio_acceso_unico')[1].split('\ndef _origenes_motor')[0] if 'def _negocio_acceso_unico' in _crm else ''
+check('acceso: resolver con 4 fuentes',
+      all(s in _rs for s in ('vendedor_negocios', 'tienda_vendedores', 'admin_id', 'nomina_empleados')))
+check('acceso: admin-tipo ve todos', "tipo_tercero'] or '').strip().lower() == 'admin'" in _rs)
+check('acceso: regla un solo negocio', 'len(uniq) == 1' in _rs)
+check('acceso: endpoints resuelven por mensaje',
+      _crm.count("_negocio_acceso_unico(conn, d.get('remitente_id')") == 2)
+check('acceso: remitente en SELECTs',
+      _crm.count('m.remitente_id AS remitente_id') == 2)
+_cx = _crm.split('def _negocio_contexto')[1].split('def _negocio_acceso_unico')[0] if 'def _negocio_contexto' in _crm and 'def _negocio_acceso_unico' in _crm else ''
+check('acceso: sesion no vale como fuente', _cx != '' and 'session' not in _cx)
+
 print('RESULTADO:', 'PASS' if not fails else f'FAIL ({len(fails)})')
 sys.exit(1 if fails else 0)

@@ -1031,6 +1031,7 @@
       width: 100%; height: min(70vh, 700px);
       border-radius: 18px;
       overflow: auto;
+      overscroll-behavior: contain;
       background: #000;
       text-align: center;
       touch-action: pan-x pan-y;
@@ -1190,6 +1191,8 @@
               style="width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,0.12);color:#fff;font-size:20px">+</button>
       <button onclick="fotoZoomReset()" title="Ajustar a ventana"
               style="height:36px;padding:0 14px;border-radius:18px;background:rgba(255,255,255,0.12);color:#fff;font-size:13px">Ajustar</button>
+      <button onclick="fotoPantallaCompleta()" title="Pantalla completa"
+              style="width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,0.12);color:#fff;font-size:18px">⛶</button>
     </div>
     <div id="galeria-dots" style="display:flex;gap:6px;min-height:8px"></div>
     <div style="display:flex;gap:10px">
@@ -3528,12 +3531,28 @@ function verFotoGrande(url) {
 
 let _fotoZoom = 1;
 function fotoZoomAplicar() {
+  const wrap = document.getElementById('galeria-foto-wrap');
   const img = document.querySelector('#galeria-foto-wrap img');
   const lbl = document.getElementById('foto-zoom-nivel');
+  let rx = 0.5, ry = 0.5;
+  if (wrap && wrap.scrollWidth > wrap.clientWidth + 1) rx = (wrap.scrollLeft + wrap.clientWidth / 2) / wrap.scrollWidth;
+  if (wrap && wrap.scrollHeight > wrap.clientHeight + 1) ry = (wrap.scrollTop + wrap.clientHeight / 2) / wrap.scrollHeight;
   if (img) {
-    img.style.transform = `scale(${_fotoZoom})`;
-    img.style.transformOrigin = 'center center';
+    img.style.transform = '';
+    if (_fotoZoom > 1) {
+      img.style.width = (_fotoZoom * 100) + '%';
+      img.style.height = 'auto';
+      img.style.maxWidth = 'none';
+    } else {
+      img.style.width = '';
+      img.style.height = '';
+      img.style.maxWidth = '';
+    }
     img.style.cursor = _fotoZoom > 1 ? 'zoom-out' : 'zoom-in';
+  }
+  if (wrap && _fotoZoom > 1) {
+    wrap.scrollLeft = Math.max(0, rx * wrap.scrollWidth - wrap.clientWidth / 2);
+    wrap.scrollTop = Math.max(0, ry * wrap.scrollHeight - wrap.clientHeight / 2);
   }
   if (lbl) lbl.textContent = Math.round(_fotoZoom * 100) + '%';
 }
@@ -3559,6 +3578,20 @@ function fotoPinchMover(e) {
   }
 }
 function fotoPinchFin() { _pinchD0 = 0; }
+function fotoPantallaCompleta() {
+  const modal = document.getElementById('modal-foto');
+  if (!modal) return;
+  if (document.fullscreenElement) {
+    const p = document.exitFullscreen();
+    if (p && p.catch) p.catch(()=>{});
+    return;
+  }
+  const req = modal.requestFullscreen || modal.webkitRequestFullscreen;
+  if (req) {
+    const p = req.call(modal);
+    if (p && p.catch) p.catch(()=>{});
+  }
+}
 
 function verMiFotoGrande(url) { verFotoGrande(url); }
 

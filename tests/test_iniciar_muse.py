@@ -202,5 +202,23 @@ check('dual: titulo MUSE GLOBAL en modo AUTO', 'set "ETIQUETA=MUSE GLOBAL"' in t
 check('dual: modo via arg %1', '"%~1"=="AUTO"' in text)
 check('dual: modo queda en log', 'MODO=%~1' in text)
 
+# 15) wt parte pestanas por ';' aunque vaya entre comillas (microsoft/terminal#13264).
+# Falla autentica 2027-01-02 (reporte Rafa): ';' en FIRSTMSG manual abria una
+# segunda pestana que intentaba ejecutar ' al estar...' -> error 2147942402
+# (0x80070002). El mensaje inicial NUNCA lleva punto y coma.
+fm_all = [ln for ln in text.splitlines() if 'set "FIRSTMSG=' in ln]
+check('wt: dos FIRSTMSG (manual + AUTO)', len(fm_all) == 2)
+check('wt: FIRSTMSG sin punto y coma',
+      all(';' not in ln.split('set "FIRSTMSG=', 1)[1] for ln in fm_all))
+wt = [ln for ln in text.splitlines() if ln.startswith('wt --title')]
+check('wt: linea wt unica', len(wt) == 1)
+if len(wt) == 1 and len(fm_all) == 2:
+    for _ln in fm_all:
+        _tag = 'AUTO' if 'AUTO' in _ln else 'manual'
+        _val = _ln.split('set "FIRSTMSG=', 1)[1]
+        _cmd = wt[0].replace('!FIRSTMSG!', _val).replace('!ETIQUETA!', 'MUSE 09:19')
+        _cmd = _cmd.replace('%CD%', 'C:\\x').replace('!MUSECMD!', 'muse')
+        check(f'wt: comando expandido sin punto y coma ({_tag})', ';' not in _cmd)
+
 print('RESULTADO:', 'PASS' if not fails else f'FAIL ({len(fails)})')
 sys.exit(1 if fails else 0)

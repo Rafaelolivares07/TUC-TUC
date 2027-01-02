@@ -102,7 +102,7 @@ if not defined MUSECMD (pause & exit /b 1)
 
 echo [8/8] Abrir pestana
 echo [8/8]>>"%LOG%"
-set "FIRSTMSG=Carga todo tu contexto base en silencio: indice, estado, reglas, memorias, cuota, tablero y bridge. Habla por voz siempre que le hables a Rafa; al estar totalmente listo presenta el menu de temas en el chat y espera el numero. Anuncia el menu por voz. Solo di que estas lista cuando el menu ya este pintado. Si Rafa ordena otra cosa, trabaja en eso con el tema anterior."
+set "FIRSTMSG=Carga todo tu contexto base en silencio: indice, estado, reglas, memorias, cuota, tablero y bridge. Habla por voz siempre que le hables a Rafa. Al estar totalmente listo presenta el menu de temas en el chat y espera el numero. Anuncia el menu por voz. Solo di que estas lista cuando el menu ya este pintado. Si Rafa ordena otra cosa, trabaja en eso con el tema anterior."
 if /i "%~1"=="AUTO" set "FIRSTMSG=Carga todo tu contexto base en silencio: indice, estado, reglas, memorias, cuota, tablero y bridge. Habla por voz siempre que le hables a Rafa. Quedas en modo global: sabes que los temas existen pero no pides elegir ninguno ni pintas menu. Anuncia por voz que estas lista en modo global. Registrate en el tablero como global y anota ahi los temas que te hablen con sus archivos. Actualiza tema_activo.txt con el ultimo tema hablado."
 C:\Tools\Python313\python.exe "%V2%\muse_cuota.py" 2>nul
 del "%TEMP%\muse_cuota_tag.txt" 2>nul
